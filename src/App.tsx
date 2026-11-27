@@ -24,7 +24,17 @@ import { SubmissionsPage } from "@/portal/pages/SubmissionsPage";
 import { NewSubmissionPage } from "@/portal/pages/NewSubmissionPage";
 import { VerificationPage as PortalVerificationPage } from "@/portal/pages/VerificationPage";
 import { BudgetPage } from "@/portal/pages/BudgetPage";
-import { PlaceholderPage } from "@/portal/pages/PlaceholderPage";
+import { StatusTrackingPage } from "@/portal/pages/StatusTrackingPage";
+import { DocumentsPage } from "@/portal/pages/DocumentsPage";
+import { ReportsPage } from "@/portal/pages/ReportsPage";
+import { EventsPage } from "@/portal/pages/EventsPage";
+import { InboxPage } from "@/portal/pages/InboxPage";
+import {
+  CompliancePage,
+  AlertsPage,
+  CouncilManagementPage,
+  AuditLogPage,
+} from "@/portal/pages/AdminPages";
 
 function CreateShell() {
   return (
@@ -71,7 +81,7 @@ export default function App() {
       <Route element={<PortalProvider><AppLayout /></PortalProvider>}>
         <Route path="/app" element={<Navigate to="/app/overview" replace />} />
         <Route path="/app/overview" element={<OverviewPage />} />
-        <Route path="/app/inbox" element={<PlaceholderPage title="Inbox Messenger" />} />
+        <Route path="/app/inbox" element={<InboxPage />} />
         <Route path="/app/government-structure" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/new" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/:id" element={<GovernmentStructurePage />} />
@@ -81,16 +91,16 @@ export default function App() {
         <Route path="/app/submissions/:id/edit" element={<NewSubmissionPage />} />
         <Route path="/app/verification" element={<PortalVerificationPage />} />
         <Route path="/app/verification/:id" element={<PortalVerificationPage />} />
-        <Route path="/app/status-tracking" element={<PlaceholderPage title="Status Tracking" />} />
-        <Route path="/app/documents" element={<PlaceholderPage title="Documents" />} />
-        <Route path="/app/reports" element={<PlaceholderPage title="Reports" />} />
+        <Route path="/app/status-tracking" element={<StatusTrackingPage />} />
+        <Route path="/app/documents" element={<DocumentsPage />} />
+        <Route path="/app/reports" element={<ReportsPage />} />
         <Route path="/app/budget" element={<BudgetPage />} />
-        <Route path="/app/budget/requests/:id" element={<PlaceholderPage title="Release Request Review" />} />
-        <Route path="/app/events" element={<PlaceholderPage title="Events" />} />
-        <Route path="/app/admin/compliance" element={<PlaceholderPage title="Compliance" />} />
-        <Route path="/app/admin/alerts" element={<PlaceholderPage title="Alerts" />} />
-        <Route path="/app/admin/councils" element={<PlaceholderPage title="Council Management" />} />
-        <Route path="/app/admin/audit-log" element={<PlaceholderPage title="Audit Log" />} />
+        <Route path="/app/budget/requests/:id" element={<BudgetPage />} />
+        <Route path="/app/events" element={<EventsPage />} />
+        <Route path="/app/admin/compliance" element={<CompliancePage />} />
+        <Route path="/app/admin/alerts" element={<AlertsPage />} />
+        <Route path="/app/admin/councils" element={<CouncilManagementPage />} />
+        <Route path="/app/admin/audit-log" element={<AuditLogPage />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>
