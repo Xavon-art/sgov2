@@ -1,0 +1,66 @@
+﻿CLEANUP REPORT (Phase 1 recon)
+
+Supabase target
+- Project ref: knlasorjxyqvhdecrubm (masked)
+- Project name: smartgov-xavon
+- Region: South Asia (Mumbai)
+- Created: 2026-11-24
+- Assessment: single active project; treat as production-like. No separate staging/dev project found.
+- Available DB tools: Supabase MCP (connected), Supabase CLI (linked to project ref above), pg driver with DATABASE_URL/POSTGRES_URL, PostgreSQL 18 pg_dump/pg_dumpall installed, no psql on PATH.
+
+Repo metrics
+- Tracked+untracked files excluding node_modules and .next: 940
+- Total size excluding node_modules and .next: 14554080 bytes
+- supabase/migrations: 138 files
+- npm dependencies: 32 (20 dependencies + 12 devDependencies)
+
+Dead-code scan
+- knip: 7 unused files, 10 unused dependencies, 2 unused devDependencies, 16 unused exports, 8 unused types.
+- depcheck: 10 unused dependencies, 4 unused devDependencies.
+- All candidates below were cross-checked with rg.
+
+SAFE TO DELETE
+1. dbg-upload.mjs - temporary debug upload script; no source references.
+2. capture1.js, capture2.js, capture3.js, capture4.js, capture_ai.js, capture_ai2.js, probe_owner.js - temporary capture/probe scripts; only gitignore/eslint references.
+3. scripts/apply-migration.mjs - old utility; docs only.
+4. src/components/create/OtpBoxes.tsx - unused component; no references.
+5. src/components/fx/SwapText.tsx - unused component; no references.
+6. src/components/ui/CountdownChip.tsx - unused component; no references.
+7. src/lib/deadlines.ts - only used by CountdownChip; can delete together.
+8. design/OLD_DOCUMENTS.ts.txt, design/OLD_DOCUMENTS_FULL.ts.txt, design/OLD_FILES_ROUTE.ts.txt, design/OLD_LARGE_OBJECTS.ts.txt - temporary extracted source; safe.
+9. design/KNIP_OUTPUT.txt, design/DEPCHECK_OUTPUT.txt - temporary tool output; safe.
+10. tsconfig.tsbuildinfo - generated build info; safe if ignored.
+11. Unused dependencies (no src references): @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, afinn-165, jszip, mammoth, orgchart, pdfjs-dist, read-excel-file, zod.
+12. Unused devDependencies with evidence: @tailwindcss/postcss? (keep if PostCSS config uses it), playwright (used for manual tests but no npm script), tsx (no remaining tsx scripts), tailwindcss (used by globals.css import via build).
+
+PROTECTED / KEEP
+- auth, login, session, workspace, rpc libs
+- AppShell and DashboardProvider
+- globals.css and src/components/ui/*
+- landing page, /create/** wizard, invite and activation routes
+- /central/** centralized mode
+- tours, notifications, profile API, email/OTP system
+- Slice 2A tasks, uploads, documents, large-objects, and related API routes
+- package.json scripts needed by app: dev, build, start, lint, check:reveal, check:navigation
+- .gitignore, design/*.md specs, CHANGELOG_SYSTEM_REDESIGN.txt, BUILD_PROGRESS.md
+- supabase/migrations (kept for now; see ledger comparison)
+- .vercel deployment link
+- README.md
+
+UNCERTAIN (ask before deleting)
+- src/lib/tasks-server.ts (unused according to knip, but may be intended for server-side task helpers)
+- src/lib/deadlines.ts and CountdownChip if Slice 2B deadlines may need them
+- design/SLICE_2A_* probe/audit .md files (useful audit evidence)
+- PHASE_B_REPORT.txt, PLAN.md, SYSTEM_FEATURE_MAP.txt, system.txt, CLAUDE.md (stale docs but may retain project history)
+- capture1.js, capture2.js, capture3.js, capture4.js, capture_ai.js, capture_ai2.js, probe_owner.js, dbg-upload.mjs (temporary scripts; safe candidate but ask)
+- scripts/apply-migration.mjs (old utility; ask)
+- Unused devDependencies tailwindcss, @tailwindcss/postcss, playwright, tsx (build/test tooling; ask before removing)
+- Unzipped design/stitch images if any (not found in recon; ask if they appear)
+
+Database workflow / ledger comparison
+- Local migration files: 138
+- Remote smartgov.applied_migrations rows: 122; latest: 20260101004450_owner_manages_all_structures.sql
+- Remote supabase_migrations.schema_migrations rows: 4; versions: 20260101999999, 20260102000000, 20260102000001, 20260102000002
+- Difference: local migration file set does not match the remote ledger. Do not move, reset, or edit the ledger. Keep supabase/migrations as-is until a schema snapshot and workflow are approved.
+
+STOP GATE 1: review this summary and tell me which UNCERTAIN items to delete. No files were deleted. Nothing was pushed or deployed.
