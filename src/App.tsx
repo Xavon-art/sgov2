@@ -19,6 +19,11 @@ import ActivateCompletePage from "@/pages/activate/complete/page";
 import { AppLayout } from "@/portal/AppLayout";
 import { PortalProvider } from "@/portal/PortalContext";
 import { OverviewPage } from "@/portal/pages/OverviewPage";
+import { GovernmentStructurePage } from "@/portal/pages/GovernmentStructurePage";
+import { SubmissionsPage } from "@/portal/pages/SubmissionsPage";
+import { NewSubmissionPage } from "@/portal/pages/NewSubmissionPage";
+import { VerificationPage as PortalVerificationPage } from "@/portal/pages/VerificationPage";
+import { BudgetPage } from "@/portal/pages/BudgetPage";
 import { PlaceholderPage } from "@/portal/pages/PlaceholderPage";
 
 function CreateShell() {
@@ -67,17 +72,19 @@ export default function App() {
         <Route path="/app" element={<Navigate to="/app/overview" replace />} />
         <Route path="/app/overview" element={<OverviewPage />} />
         <Route path="/app/inbox" element={<PlaceholderPage title="Inbox Messenger" />} />
-        <Route path="/app/government-structure" element={<PlaceholderPage title="Government Structure" />} />
-        <Route path="/app/government-structure/new" element={<PlaceholderPage title="Create Government Structure" />} />
-        <Route path="/app/submissions" element={<PlaceholderPage title="Submissions" />} />
-        <Route path="/app/submissions/new" element={<PlaceholderPage title="New submission" />} />
-        <Route path="/app/submissions/:id/edit" element={<PlaceholderPage title="Edit submission" />} />
-        <Route path="/app/verification" element={<PlaceholderPage title="Verification & Feedback" />} />
-        <Route path="/app/verification/:id" element={<PlaceholderPage title="Review submission" />} />
+        <Route path="/app/government-structure" element={<GovernmentStructurePage />} />
+        <Route path="/app/government-structure/new" element={<GovernmentStructurePage />} />
+        <Route path="/app/government-structure/:id" element={<GovernmentStructurePage />} />
+        <Route path="/app/government-structure/:id/edit" element={<GovernmentStructurePage />} />
+        <Route path="/app/submissions" element={<SubmissionsPage />} />
+        <Route path="/app/submissions/new" element={<NewSubmissionPage />} />
+        <Route path="/app/submissions/:id/edit" element={<NewSubmissionPage />} />
+        <Route path="/app/verification" element={<PortalVerificationPage />} />
+        <Route path="/app/verification/:id" element={<PortalVerificationPage />} />
         <Route path="/app/status-tracking" element={<PlaceholderPage title="Status Tracking" />} />
         <Route path="/app/documents" element={<PlaceholderPage title="Documents" />} />
         <Route path="/app/reports" element={<PlaceholderPage title="Reports" />} />
-        <Route path="/app/budget" element={<PlaceholderPage title="Budget" />} />
+        <Route path="/app/budget" element={<BudgetPage />} />
         <Route path="/app/budget/requests/:id" element={<PlaceholderPage title="Release Request Review" />} />
         <Route path="/app/events" element={<PlaceholderPage title="Events" />} />
         <Route path="/app/admin/compliance" element={<PlaceholderPage title="Compliance" />} />

@@ -20,7 +20,7 @@ type PortalContextValue = PortalSnapshot & {
   pollTick: number;
   triggerRefresh: () => void;
   toasts: Toast[];
-  pushToast: (title: string, detail: string, tone?: ToastTone) => void;
+  pushToast: (title: string, detail?: string, tone?: ToastTone) => void;
   dismissToast: (id: string) => void;
   viewingCouncilId: string | null;
   setViewingCouncilId: (id: string | null) => void;
@@ -147,7 +147,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setPollTick((tick) => tick + 1);
   }, []);
 
-  const pushToast = useCallback((title: string, detail: string, tone: ToastTone = "info") => {
+  const pushToast = useCallback((title: string, detail?: string, tone: ToastTone = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setToasts((current) => [...current, { id, title, detail, tone }]);
     setTimeout(() => {
@@ -267,6 +267,7 @@ export function useScope() {
   return {
     councils: portal.councils,
     isUsg: portal.isUsg,
+    isLsg: portal.user.role === 'lsg_president',
     isReadOnlyView: portal.isReadOnlyView,
     effectiveCouncilId: portal.effectiveCouncilId,
     setViewingCouncilId: portal.setViewingCouncilId,

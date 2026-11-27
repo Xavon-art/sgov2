@@ -1,0 +1,150 @@
+import type { DocumentRecord, GovernmentStructure } from "./sourceDomain";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
+  }
+  if (!res.ok) {
+    throw new ApiError(
+      typeof data.message === "string" ? data.message : `Request failed with status ${res.status}`,
+      res.status,
+    );
+  }
+  return data as T;
+}
+
+export const api = {
+  structures: {
+    list: (councilId?: string) => {
+      const qs = councilId ? `?councilId=${encodeURIComponent(councilId)}` : "";
+      return request<{ structures: GovernmentStructure[] }>(`/api/structures${qs}`);
+    },
+    get: (id: string) =>
+      request<{ structure: GovernmentStructure; documents: DocumentRecord[] }>(
+        `/api/structures/${encodeURIComponent(id)}`,
+      ),
+    create: (payload: {
+      id?: string;
+      title: string;
+      academicYear: string;
+      summary: string;
+      rootNode: unknown;
+      supportingDocIds: string[];
+      submitNow: boolean;
+    }) =>
+      request<{ structure: GovernmentStructure }>("/api/structures", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    update: (
+      id: string,
+      payload: Partial<{
+        title: string;
+        academicYear: string;
+        summary: string;
+        rootNode: unknown;
+        supportingDocIds: string[];
+        updateNote: string;
+        submitUpdate: boolean;
+      }>,
+    ) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    deleteDraft: (id: string) =>
+      request<{ ok: boolean }>(`/api/structures/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    submit: (id: string) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/submit`, {
+        method: "POST",
+      }),
+    resubmit: (id: string, note?: string) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/resubmit`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      }),
+    startReview: (id: string) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/start-review`, {
+        method: "POST",
+      }),
+    advanceStep: (
+      id: string,
+      payload: { step: 1 | 2 | 3 | 4; checklist?: unknown; comment?: string },
+    ) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/step`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    review: (
+      id: string,
+      payload: { decision: "Approved" | "Revision Requested" | "Rejected"; comment: string; checklist?: unknown },
+    ) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    undoDecision: (id: string, reason: string) =>
+      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/undo`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+  },
+  documents: {
+    upload: async (
+      file: File,
+      options: { submissionId: string; slotKey?: string; parentDocumentId?: string },
+      onProgress?: (pct: number) => void,
+    ): Promise<DocumentRecord> => {
+      onProgress?.(10);
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("submissionId", options.submissionId);
+      if (options.slotKey) formData.append("slotKey", options.slotKey);
+      if (options.parentDocumentId) formData.append("parentDocumentId", options.parentDocumentId);
+
+      const res = await fetch("/api/documents/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const text = await res.text();
+      const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      if (!res.ok || !data.document) {
+        throw new ApiError(
+          typeof data.message === "string" ? data.message : "Upload failed.",
+          res.status,
+        );
+      }
+      onProgress?.(100);
+      return data.document as DocumentRecord;
+    },
+    fetchBlobUrl: async (docId: string, mode: "preview" | "download", version?: number): Promise<string> => {
+      const qs = version ? `?version=${version}` : "";
+      const res = await fetch(`/api/documents/${encodeURIComponent(docId)}/${mode}${qs}`);
+      if (!res.ok) throw new ApiError("Unable to load document file.", res.status);
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    },
+  },
+};

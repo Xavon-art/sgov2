@@ -1,0 +1,287 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Calendar,
+  Camera,
+  Edit3,
+  Hash,
+  Plus,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { api } from '../../api';
+import type { GovStructureNode } from '../../sourceDomain';
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'OF';
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+}
+
+export const OfficerPhoto: React.FC<{
+  docId?: string;
+  name: string;
+  sizeClass?: string;
+}> = ({ docId, name, sizeClass = 'w-12 h-12' }) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    if (!docId) {
+      const timer = setTimeout(() => setBlobUrl(null), 0);
+      return () => clearTimeout(timer);
+    }
+    api.documents
+      .fetchBlobUrl(docId, 'preview')
+      .then((url) => {
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        objectUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (active) setBlobUrl(null);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [docId]);
+
+  if (blobUrl) {
+    return (
+      <img
+        src={blobUrl}
+        alt={name || 'Officer portrait'}
+        className={`${sizeClass} rounded-[10px] object-cover hairline-border bg-[#F4F2EA] shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} rounded-[10px] bg-[#16324F] text-[#E7D3A1] flex items-center justify-center text-[13px] font-semibold shrink-0`}
+    >
+      {getInitials(name)}
+    </div>
+  );
+};
+
+interface OrgChartTreeProps {
+  rootNode: GovStructureNode;
+  editable?: boolean;
+  onEditNode?: (node: GovStructureNode) => void;
+  onAddChild?: (parentId: string) => void;
+  onRemoveNode?: (nodeId: string) => void;
+}
+
+export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
+  rootNode,
+  editable = false,
+  onEditNode,
+  onAddChild,
+  onRemoveNode,
+}) => {
+  const [zoom, setZoom] = useState<0.85 | 1>(1);
+
+  const countNodes = (node: GovStructureNode): number =>
+    1 + node.children.reduce((acc, c) => acc + countNodes(c), 0);
+
+  const renderBranch = (node: GovStructureNode, isRoot: boolean): React.ReactNode => {
+    const hasChildren = node.children && node.children.length > 0;
+    const incomplete =
+      !node.name ||
+      !node.courseYearSection ||
+      !node.studentNumber ||
+      !node.position ||
+      !node.dateAppointed ||
+      !node.termEndDate;
+
+    return (
+      <div key={node.id} className="flex flex-col items-center">
+        {/* Officer Box ("Kahon") */}
+        <div
+          className={`w-[260px] rounded-[14px] bg-white transition-shadow ${
+            incomplete && editable
+              ? 'border border-[#B8693A]/60'
+              : 'hairline-border'
+          } p-3.5 text-left shadow-[0_1px_2px_rgba(13,33,53,0.04)]`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="relative">
+              <OfficerPhoto docId={node.photoDocId} name={node.name} sizeClass="w-12 h-12" />
+              {editable && onEditNode && (
+                <button
+                  type="button"
+                  onClick={() => onEditNode(node)}
+                  title="Update photo & box details"
+                  className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#F4F2EA] hairline-border text-[#16324F] flex items-center justify-center hover:bg-[#E7D3A1] cursor-pointer"
+                >
+                  <Camera className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#A8822F] truncate">
+                {node.position || 'Position not set'}
+              </p>
+              <h4 className="text-[14px] font-semibold text-[#0D2135] leading-snug truncate mt-0.5">
+                {node.name || 'Unnamed Officer'}
+              </h4>
+              <p className="text-[12px] font-medium text-[#16324F] mt-0.5 truncate">
+                {node.courseYearSection || 'Course / Yr & Sec'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 pt-2.5 border-t border-[rgba(22,50,79,0.08)] space-y-1 text-[11px] text-[#4A6580]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[#7D8EA1]">
+                <Hash className="w-3 h-3" />
+                Student No.
+              </span>
+              <span className="font-mono font-medium text-[#0D2135] tabular-nums">
+                {node.studentNumber || '—'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[#7D8EA1]">
+                <Calendar className="w-3 h-3" />
+                Appointed
+              </span>
+              <span className="font-medium text-[#0D2135] tabular-nums">
+                {node.dateAppointed || '—'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[#7D8EA1]">
+                <Calendar className="w-3 h-3" />
+                Term Ends
+              </span>
+              <span className="font-medium text-[#0D2135] tabular-nums">
+                {node.termEndDate || '—'}
+              </span>
+            </div>
+          </div>
+
+          {editable && (
+            <div className="mt-3 pt-2.5 border-t border-[rgba(22,50,79,0.08)] flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() => onAddChild?.(node.id)}
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[11px] font-medium hover:bg-[#0D2135] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Galamay</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onEditNode?.(node)}
+                title="Edit officer box"
+                className="p-1.5 rounded-[8px] bg-[#F4F2EA] text-[#16324F] hover:bg-[#E7D3A1]/50 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              {!isRoot && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveNode?.(node.id)}
+                  title="Remove box & branch"
+                  className="p-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] hover:bg-[#f5d5d5] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Connector & Child Branches ("Galamay") */}
+        {hasChildren && (
+          <div className="flex flex-col items-center">
+            {/* Vertical trunk down from parent */}
+            <div className="w-px h-6 bg-[rgba(22,50,79,0.28)]" />
+            <div className="flex items-start justify-center">
+              {node.children.map((child, idx) => {
+                const isFirst = idx === 0;
+                const isLast = idx === node.children.length - 1;
+                const isSingle = node.children.length === 1;
+
+                return (
+                  <div key={child.id} className="relative flex flex-col items-center px-3 pt-6">
+                    {/* Horizontal rail connecting siblings */}
+                    {!isSingle && (
+                      <>
+                        {!isFirst && (
+                          <div className="absolute top-0 left-0 right-1/2 h-px bg-[rgba(22,50,79,0.28)]" />
+                        )}
+                        {!isLast && (
+                          <div className="absolute top-0 left-1/2 right-0 h-px bg-[rgba(22,50,79,0.28)]" />
+                        )}
+                      </>
+                    )}
+                    {/* Vertical drop into child box */}
+                    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-6 bg-[rgba(22,50,79,0.28)]" />
+                    {renderBranch(child, false)}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="text-[12px] text-[#4A6580]">
+          Total Officer Boxes:{' '}
+          <span className="font-semibold text-[#0D2135] tabular-nums">
+            {countNodes(rootNode)}
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1 bg-[#F4F2EA] p-1 rounded-[8px]">
+          <button
+            type="button"
+            onClick={() => setZoom(0.85)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-[11px] font-medium cursor-pointer ${
+              zoom === 0.85 ? 'bg-white text-[#0D2135] shadow-xs' : 'text-[#4A6580]'
+            }`}
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+            <span>85%</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-[11px] font-medium cursor-pointer ${
+              zoom === 1 ? 'bg-white text-[#0D2135] shadow-xs' : 'text-[#4A6580]'
+            }`}
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+            <span>100%</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="w-full overflow-x-auto rounded-[14px] bg-[#F4F2EA]/65 hairline-border p-6">
+        <div
+          className="inline-flex min-w-full justify-center origin-top transition-transform"
+          style={zoom === 0.85 ? { transform: 'scale(0.85)', transformOrigin: 'top center' } : undefined}
+        >
+          {renderBranch(rootNode, true)}
+        </div>
+      </div>
+    </div>
+  );
+};

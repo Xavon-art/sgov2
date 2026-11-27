@@ -26,6 +26,15 @@ import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
 import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
+import * as api_structuresRoute from "@/pages/api/structures/route";
+import * as api_structures_idRoute from "@/pages/api/structures/[id]/route";
+import * as api_structures_id_renewRoute from "@/pages/api/structures/[id]/renew/route";
+import * as api_structures_id_resubmitRoute from "@/pages/api/structures/[id]/resubmit/route";
+import * as api_structures_id_reviewRoute from "@/pages/api/structures/[id]/review/route";
+import * as api_structures_id_start_reviewRoute from "@/pages/api/structures/[id]/start-review/route";
+import * as api_structures_id_stepRoute from "@/pages/api/structures/[id]/step/route";
+import * as api_structures_id_submitRoute from "@/pages/api/structures/[id]/submit/route";
+import * as api_structures_id_undoRoute from "@/pages/api/structures/[id]/undo/route";
 import * as api_tasks_id_decisionRoute from "@/pages/api/tasks/[id]/decision/route";
 import * as api_tasks_id_discardRoute from "@/pages/api/tasks/[id]/discard/route";
 import * as api_tasks_id_openRoute from "@/pages/api/tasks/[id]/open/route";
@@ -66,7 +75,15 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/organization", module: api_organizationRoute },
   { path: "/api/portal/session", module: api_portal_sessionRoute },
-  { path: "/api/tasks/:id/decision", module: api_tasks_id_decisionRoute },
+  { path: "/api/structures", module: api_structuresRoute },
+  { path: "/api/structures/:id", module: api_structures_idRoute },
+  { path: "/api/structures/:id/renew", module: api_structures_id_renewRoute },
+  { path: "/api/structures/:id/resubmit", module: api_structures_id_resubmitRoute },
+  { path: "/api/structures/:id/review", module: api_structures_id_reviewRoute },
+  { path: "/api/structures/:id/start-review", module: api_structures_id_start_reviewRoute },
+  { path: "/api/structures/:id/step", module: api_structures_id_stepRoute },
+  { path: "/api/structures/:id/submit", module: api_structures_id_submitRoute },
+  { path: "/api/structures/:id/undo", module: api_structures_id_undoRoute },  { path: "/api/tasks/:id/decision", module: api_tasks_id_decisionRoute },
   { path: "/api/tasks/:id/discard", module: api_tasks_id_discardRoute },
   { path: "/api/tasks/:id/open", module: api_tasks_id_openRoute },
   { path: "/api/tasks/:id/publish", module: api_tasks_id_publishRoute },
