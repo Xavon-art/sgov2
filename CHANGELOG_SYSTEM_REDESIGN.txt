@@ -161,4 +161,18 @@ Phase 10 - Quality checks
 - Static checks pass: check:navigation, check:tours 329/329, check:interactions 55/55, check:features 136/136, check:requested 61/61, check:federated 48/48, check:units 308/308, check:reveal 21/21, and check:compliance all pass.
 - check:budget-isolation passes 23 static checks; the dynamic probe is skipped because DATABASE_URL is not configured in this environment.
 - Browser E2E is blocked until the app is running on localhost:3000; test:phase10:e2e currently fails at page.goto with net::ERR_CONNECTION_REFUSED before reaching any fixture or UI assertion.
+
+SLICE 2A - task lifecycle core
+- Added supabase/migrations/20260102000000_task_lifecycle_core.sql.
+- Added supabase/migrations/20260102000001_task_review_flow_fix.sql.
+- Added supabase/migrations/20260102000002_task_lifecycle_fixes.sql.
+- Implemented routes: /lsg/tasks, /lsg/tasks/[id], /usg/tasks/new, /usg/review, /usg/review/[id], /api/tasks, /api/tasks/[id], /api/tasks/[id]/decision, /api/tasks/[id]/discard, /api/tasks/[id]/open, /api/tasks/[id]/publish, /api/tasks/[id]/requirements/[reqId]/answer, /api/tasks/[id]/requirements/[reqId]/review, /api/tasks/[id]/submit, /api/tasks/[id]/withdraw, /api/usg/review-queue.
+- Verification: npx tsc --noEmit passes; npm run lint passes with 2 warnings and 0 errors; npm run build compiles successfully; git diff --check clean.
 - Full npm run lint remains at the pre-existing baseline of 14 errors and 26 warnings from org-chart editor files and established unused-variable/img rules; Phase 10 introduced no new lint findings.
+
+SLICE 2A - task requirement file upload
+- Added src/lib/documents.ts, src/lib/large-objects.ts, src/lib/upload-client.ts.
+- Added /api/uploads and /api/tasks/[id]/requirements/[reqId]/file.
+- Wired LSG requirement answers and USG review download links for uploaded files.
+- Verification: npx tsc --noEmit passes; npm run lint passes; npm run build compiles successfully.
+

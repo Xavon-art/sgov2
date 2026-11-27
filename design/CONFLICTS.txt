@@ -1,0 +1,75 @@
+SmartGov Stitch vs System Rules / Existing Code Conflicts
+
+1. Design theme differs from current globals.css
+- Stitch project theme: colorMode LIGHT, font NEWSREADER, roundness ROUND_FULL, customColor #0d2135, background #fcf9f2, primary_container #0d2135, secondary #775a09.
+- Current codebase: src/app/globals.css uses "Paper & Brass Institutional": canvas #fafaf7, ink #16324f, ink-deep #0d2135, brass #c9a24b, line #e5e1d6, Fraunces display + Inter body, radius-card 1.125rem.
+- Conflict: Stitch visual identity is not the same as the implemented theme. Decision needed before UI rebuild.
+
+2. Role/identity mismatch on LSG screens
+- Stitch screens "LSG Request List" and "LSG Budget" show profile "Hon. Patricia Ramos (USG Owner)" with "Main Campus • Engineering Council", while their headers say College of Engineering LSG.
+- Conflict: LSG screens must show the LSG officer identity, not the USG owner. This could imply wrong session/role handling.
+
+3. Duplicate sidebar entry
+- Stitch "USG Create Mandate" sidebar lists "Events & Reports" under both Workspace and Governance.
+- Conflict: duplicate navigation entry; needs deduplication.
+
+4. Missing USG inbox screen
+- Stitch USG sidebar has Inbox (3), but the provided screen set has only "LSG Inbox". No USG inbox screen is listed.
+- Conflict/gap: either USG inbox is omitted or must be designed. UNCERTAIN.
+
+5. Forms/surveys reintroduction conflicts with reset
+- The dashboard reset removed public feedback/survey surfaces and APIs. Stitch includes "LSG Forms" and form intake.
+- Conflict: reintroducing forms requires an explicit decision and security review, especially public endpoints.
+
+6. KPI/count inconsistencies
+- "USG Review Queue": KPI says "Extension Motions 2", tab says "Extension Requests (3)".
+- "USG Review Queue": KPI "SLA Critical 3 (<24h)" but visible rows show 2 clearly critical (Nursing due 6h, CAL due 14h); possible pagination.
+- "LSG Forms": stats say "Active Forms 6" but only 5 form cards are visible.
+- "LSG Overview": "Awaiting submission 4" while the task list shows 6 rows with mixed statuses; likely aggregate vs visible list.
+- These may be design/data inconsistencies or pagination; flag for verification.
+
+7. Redundant/overlapping screens
+- U1 Overview and U5 Request & Mandate Overview both show compliance and mandate progress.
+- U2 Review Queue and U5 both surface review-related actions.
+- L1 Overview and L3 Request List both show task rows; L3 adds filters and petition form.
+- U6 USG Budget and L4 LSG Budget duplicate budget concepts at different scopes; this is expected but UI patterns must stay consistent.
+
+8. Settings scope overlap
+- U9 includes "Global Roles & Permissions" while U8 manages units/appointments. Role/permission management ownership is not clearly separated.
+- L10 includes key rotation, emergency freeze, and audit logs; security-sensitive and may duplicate U9 institutional controls.
+
+9. Color/font conflict
+- Stitch theme uses Newsreader display font and warm secondary #775a09; current globals.css uses Fraunces + Inter and brass #c9a24b.
+- If the Stitch look is adopted, globals.css and Tailwind tokens must be updated deliberately.
+
+10. Existing codebase mismatch
+- Current src/app has only placeholders for /usg and /lsg; all feature routes/APIs were removed.
+- Therefore every Stitch screen currently maps to missing UI and, for most features, missing API wrappers even though many Supabase migrations exist.
+- Notifications and organization APIs survive; invites/locations/auth survive; most feature APIs do not.
+
+11. Potential status misuse
+- The design correctly keeps "Under Review" behind submission, but any implementation must ensure the status cannot be set directly by LSG before submit.
+- "Approve & Seal Gazetting" is disabled when a requirement is flagged; implementation must enforce computed result, not just UI disable.
+
+12. Budget isolation risk
+- U6 shows all units to USG; L4 shows one unit. Any API for L4 must be strictly unit-scoped. A shared endpoint with client-side filtering would violate the rule.
+
+13. Public intake risk
+- L9 forms and any survey/public feedback endpoints must be isolated from internal data. The reset removed these surfaces; reintroduction needs explicit security review.
+
+14. Resolved by product decisions
+- Theme: keep Paper & Brass Institutional; globals.css is the single source of truth. Stitch supplies layout/hierarchy only.
+- USG Inbox: needed; reuse LSG Inbox component with recipient picker for all LSG accounts.
+- Duplicate sidebar entry: treat as Stitch error; use final nav trees from system rules.
+- Identity: user name, role chip, unit, and campus always come from session; Stitch sample names/numbers are placeholders.
+- Forms/surveys/public intake: deferred to last slice with security checklist.
+- Out-of-scope items: demurrage, budget freeze, key rotation, emergency freeze are not system goals.
+- Counts/KPIs: all computed from the database; Stitch mismatches are placeholder data.
+- Backups: emergency-only; no restore unless justified.
+
+15. Placeholder data mismatches
+- U2 KPI "Extension Motions 2" vs tab "Extension Requests (3)".
+- U2 KPI "SLA Critical 3" vs two visibly critical rows (possible pagination).
+- L9 "Active Forms 6" vs 5 visible form cards.
+- L1 "Awaiting submission 4" vs 6 visible task rows.
+- All Stitch counts/totals are placeholders, not requirements.

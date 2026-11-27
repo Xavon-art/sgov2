@@ -170,6 +170,11 @@ const RPC_MESSAGES: Record<string, string> = {
   not_your_message: "Only the person who sent this message can unsend it.",
   invalid_reaction: "That reaction is not one of the four available.",
   invalid_narrative: "Write what was accomplished in at least 10 characters.",
+
+  // ---- task lifecycle (SLICE 2A)
+  cannot_withdraw: "This submission can no longer be withdrawn.",
+  incomplete_review: "Review every required item before sending a decision.",
+  not_draft: "Only a draft task can be published or discarded.",
   invalid_highlights: "Keep the highlights under 2000 characters.",
   duplicate_report:
     "A report for this event has already been filed. Wait for it to be returned before revising it.",
