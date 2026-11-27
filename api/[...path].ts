@@ -1,4 +1,4 @@
-import { createApp } from "../server/app";
+import { createApp } from "../server/app.js";
 
 /**
  * Vercel entrypoint for the Vite + Express app.

@@ -2,6 +2,7 @@
   "name": "smartgov1",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "concurrently -n web,api -c cyan,green \"npm:dev:web\" \"npm:dev:api\"",
     "dev:web": "vite",
