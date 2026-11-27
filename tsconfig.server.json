@@ -4,6 +4,6 @@
     "types": ["node", "vite/client"],
     "noEmit": true
   },
-  "include": ["server/**/*.ts", "src/lib/**/*.ts", "src/pages/**/route.ts", "src/types/**/*.ts"],
+  "include": ["api/**/*.ts", "server/**/*.ts", "src/lib/**/*.ts", "src/pages/**/route.ts", "src/types/**/*.ts"],
   "exclude": ["node_modules", "dist", "dist-server", ".next"]
 }
