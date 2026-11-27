@@ -28,7 +28,7 @@ function Handoff() {
       return;
     }
     markBooted();
-    router.replace("/");
+    router.replace("/app/overview");
     router.refresh();
   }, [router, token]);
 
