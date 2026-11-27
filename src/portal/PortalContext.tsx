@@ -1,0 +1,279 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { buildPortalSnapshot, type PortalSnapshot } from "./adapter";
+import type { Council, NotificationItem, PortalPermissions } from "./types";
+
+type ToastTone = "success" | "error" | "warning" | "info";
+type Toast = { id: string; title: string; detail?: string; tone: ToastTone };
+
+type PortalContextValue = PortalSnapshot & {
+  loading: boolean;
+  error: string | null;
+  pollTick: number;
+  triggerRefresh: () => void;
+  toasts: Toast[];
+  pushToast: (title: string, detail: string, tone?: ToastTone) => void;
+  dismissToast: (id: string) => void;
+  viewingCouncilId: string | null;
+  setViewingCouncilId: (id: string | null) => void;
+  isReadOnlyView: boolean;
+  effectiveCouncilId: string;
+  ownCouncil: Council | null;
+  viewedCouncil: Council | null;
+  signOut: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+};
+
+const EMPTY_NOW = "1970-01-01T00:00:00.000Z";
+
+const EMPTY_PERMISSIONS: PortalPermissions = {
+  reviewSubmissions: false,
+  bulkReview: false,
+  allocateBudget: false,
+  approveReleases: false,
+  reviewBudgetReleases: false,
+  flagOverdueLiquidation: false,
+  manageUsers: false,
+  broadcastAnnouncement: false,
+  exportUniversityReport: false,
+  viewAdminPages: false,
+  createDraft: false,
+  submitFinal: false,
+  requestBudgetRelease: false,
+};
+
+const EMPTY_SNAPSHOT: PortalSnapshot = {
+  user: {
+    id: "",
+    councilId: "",
+    name: "",
+    email: "",
+    role: "lsg_president",
+    title: "",
+    active: false,
+    createdBy: "",
+    createdAt: "",
+    updatedAt: "",
+  },
+  councils: [],
+  submissions: [],
+  budgets: [],
+  pool: {
+    id: "",
+    academicYear: "",
+    periodType: "annual",
+    periodLabel: "",
+    totalPool: 0,
+    updatedBy: "",
+    updatedAt: "",
+  },
+  budgetSummary: {
+    totalPool: 0,
+    totalCouncilAllocated: 0,
+    totalEventAllocated: 0,
+    unallocatedPool: 0,
+    totalReleased: 0,
+    totalSpent: 0,
+    totalRemaining: 0,
+    overAllocated: false,
+  },
+  requests: [],
+  events: [],
+  requirements: [],
+  announcements: [],
+  notifications: [],
+  unreadCount: 0,
+  featuredSummary: null,
+  permissions: EMPTY_PERMISSIONS,
+  isUsg: false,
+  isAdmin: false,
+  ownCouncilId: "",
+  scopeLabel: "",
+  roleBadge: "",
+  serverNow: EMPTY_NOW,
+};
+
+const PortalContext = createContext<PortalContextValue | null>(null);
+
+export function PortalProvider({ children }: { children: ReactNode }) {
+  const [snapshot, setSnapshot] = useState<PortalSnapshot>(EMPTY_SNAPSHOT);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [pollTick, setPollTick] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [viewingCouncilId, setViewingCouncilId] = useState<string | null>(null);
+
+  const load = useEffectEvent(async () => {
+    try {
+      const response = await fetch("/api/portal/session", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) {
+        setSnapshot(EMPTY_SNAPSHOT);
+        setError(payload.message ?? "Sign in to continue.");
+        return;
+      }
+      setSnapshot(buildPortalSnapshot(payload));
+      setError(null);
+    } catch {
+      setSnapshot(EMPTY_SNAPSHOT);
+      setError("We could not reach the server. Check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pollTick]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setPollTick((tick) => tick + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const triggerRefresh = useCallback(() => {
+    setPollTick((tick) => tick + 1);
+  }, []);
+
+  const pushToast = useCallback((title: string, detail: string, tone: ToastTone = "info") => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setToasts((current) => [...current, { id, title, detail, tone }]);
+    setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+    }, 5_000);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }, []);
+
+  const isReadOnlyView = Boolean(
+    snapshot.isUsg && viewingCouncilId && viewingCouncilId !== snapshot.ownCouncilId,
+  );
+  const effectiveCouncilId = isReadOnlyView
+    ? (viewingCouncilId as string)
+    : snapshot.ownCouncilId;
+  const ownCouncil =
+    snapshot.councils.find((council) => council.id === snapshot.ownCouncilId) ?? null;
+  const viewedCouncil = viewingCouncilId
+    ? (snapshot.councils.find((council) => council.id === viewingCouncilId) ?? null)
+    : null;
+
+  const signOut = useCallback(async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      setSnapshot(EMPTY_SNAPSHOT);
+      setViewingCouncilId(null);
+    }
+  }, []);
+
+  const markNotificationRead = useCallback(
+    async (id: string) => {
+      await fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" });
+      triggerRefresh();
+    },
+    [triggerRefresh],
+  );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    await fetch("/api/notifications/read-all", { method: "POST" });
+    triggerRefresh();
+  }, [triggerRefresh]);
+
+  const value = useMemo<PortalContextValue>(
+    () => ({
+      ...snapshot,
+      loading,
+      error,
+      pollTick,
+      triggerRefresh,
+      toasts,
+      pushToast,
+      dismissToast,
+      viewingCouncilId,
+      setViewingCouncilId,
+      isReadOnlyView,
+      effectiveCouncilId,
+      ownCouncil,
+      viewedCouncil,
+      signOut,
+      markNotificationRead,
+      markAllNotificationsRead,
+    }),
+    [
+      snapshot,
+      loading,
+      error,
+      pollTick,
+      triggerRefresh,
+      toasts,
+      pushToast,
+      dismissToast,
+      viewingCouncilId,
+      isReadOnlyView,
+      effectiveCouncilId,
+      ownCouncil,
+      viewedCouncil,
+      signOut,
+      markNotificationRead,
+      markAllNotificationsRead,
+    ],
+  );
+
+  return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;
+}
+
+export function usePortal(): PortalContextValue {
+  const context = useContext(PortalContext);
+  if (!context) throw new Error("usePortal must be used inside PortalProvider.");
+  return context;
+}
+
+/** Source-compatible auth hook surface used by the ported dashboard shell. */
+export function useAuth() {
+  const portal = usePortal();
+  return {
+    user: portal.user.id ? portal.user : null,
+    notifications: portal.notifications as NotificationItem[],
+    unreadCount: portal.unreadCount,
+    announcements: portal.announcements,
+    pollTick: portal.pollTick,
+    toasts: portal.toasts,
+    pushToast: portal.pushToast,
+    dismissToast: portal.dismissToast,
+    triggerRefresh: portal.triggerRefresh,
+    signOut: portal.signOut,
+    markNotificationRead: portal.markNotificationRead,
+    markAllNotificationsRead: portal.markAllNotificationsRead,
+  };
+}
+
+/** Source-compatible scope hook surface used by the ported dashboard. */
+export function useScope() {
+  const portal = usePortal();
+  return {
+    councils: portal.councils,
+    isUsg: portal.isUsg,
+    isReadOnlyView: portal.isReadOnlyView,
+    effectiveCouncilId: portal.effectiveCouncilId,
+    setViewingCouncilId: portal.setViewingCouncilId,
+    ownCouncil: portal.ownCouncil,
+    viewedCouncil: portal.viewedCouncil,
+    scopeLabel: portal.scopeLabel,
+    roleBadge: portal.roleBadge,
+    can: portal.permissions,
+  };
+}

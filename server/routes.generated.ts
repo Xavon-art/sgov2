@@ -1,0 +1,82 @@
+﻿// GENERATED from src/pages/**/route.ts. Regenerate after adding a route handler.
+import type { RouteModule } from "./http";
+
+import * as activateRoute from "@/pages/activate/route";
+import * as api_auth_forgot_passwordRoute from "@/pages/api/auth/forgot-password/route";
+import * as api_auth_loginRoute from "@/pages/api/auth/login/route";
+import * as api_auth_logoutRoute from "@/pages/api/auth/logout/route";
+import * as api_auth_meRoute from "@/pages/api/auth/me/route";
+import * as api_auth_registerRoute from "@/pages/api/auth/register/route";
+import * as api_auth_resend_owner_codeRoute from "@/pages/api/auth/resend-owner-code/route";
+import * as api_auth_reset_passwordRoute from "@/pages/api/auth/reset-password/route";
+import * as api_cron_tickRoute from "@/pages/api/cron/tick/route";
+import * as api_dev_outboxRoute from "@/pages/api/dev/outbox/route";
+import * as api_invites_acceptRoute from "@/pages/api/invites/accept/route";
+import * as api_invites_cancelRoute from "@/pages/api/invites/cancel/route";
+import * as api_invites_probeRoute from "@/pages/api/invites/probe/route";
+import * as api_invites_resendRoute from "@/pages/api/invites/resend/route";
+import * as api_invites_resend_codeRoute from "@/pages/api/invites/resend-code/route";
+import * as api_invitesRoute from "@/pages/api/invites/route";
+import * as api_invites_verify_otpRoute from "@/pages/api/invites/verify-otp/route";
+import * as api_locationsRoute from "@/pages/api/locations/route";
+import * as api_notifications_id_deleteRoute from "@/pages/api/notifications/[id]/delete/route";
+import * as api_notifications_id_readRoute from "@/pages/api/notifications/[id]/read/route";
+import * as api_notifications_read_allRoute from "@/pages/api/notifications/read-all/route";
+import * as api_notificationsRoute from "@/pages/api/notifications/route";
+import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
+import * as api_organizationRoute from "@/pages/api/organization/route";
+import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
+import * as api_tasks_id_decisionRoute from "@/pages/api/tasks/[id]/decision/route";
+import * as api_tasks_id_discardRoute from "@/pages/api/tasks/[id]/discard/route";
+import * as api_tasks_id_openRoute from "@/pages/api/tasks/[id]/open/route";
+import * as api_tasks_id_publishRoute from "@/pages/api/tasks/[id]/publish/route";
+import * as api_tasks_id_requirements_reqId_answerRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/answer/route";
+import * as api_tasks_id_requirements_reqId_fileRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/file/route";
+import * as api_tasks_id_requirements_reqId_reviewRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/review/route";
+import * as api_tasks_id_Route from "@/pages/api/tasks/[id]/route";
+import * as api_tasks_id_submitRoute from "@/pages/api/tasks/[id]/submit/route";
+import * as api_tasks_id_withdrawRoute from "@/pages/api/tasks/[id]/withdraw/route";
+import * as api_tasksRoute from "@/pages/api/tasks/route";
+import * as api_unitsRoute from "@/pages/api/units/route";
+import * as api_uploadsRoute from "@/pages/api/uploads/route";
+
+export const routeModules: Array<{ path: string; module: RouteModule }> = [
+  { path: "/activate", module: activateRoute },
+  { path: "/api/auth/forgot-password", module: api_auth_forgot_passwordRoute },
+  { path: "/api/auth/login", module: api_auth_loginRoute },
+  { path: "/api/auth/logout", module: api_auth_logoutRoute },
+  { path: "/api/auth/me", module: api_auth_meRoute },
+  { path: "/api/auth/register", module: api_auth_registerRoute },
+  { path: "/api/auth/resend-owner-code", module: api_auth_resend_owner_codeRoute },
+  { path: "/api/auth/reset-password", module: api_auth_reset_passwordRoute },
+  { path: "/api/cron/tick", module: api_cron_tickRoute },
+  { path: "/api/dev/outbox", module: api_dev_outboxRoute },
+  { path: "/api/invites/accept", module: api_invites_acceptRoute },
+  { path: "/api/invites/cancel", module: api_invites_cancelRoute },
+  { path: "/api/invites/probe", module: api_invites_probeRoute },
+  { path: "/api/invites/resend", module: api_invites_resendRoute },
+  { path: "/api/invites/resend-code", module: api_invites_resend_codeRoute },
+  { path: "/api/invites", module: api_invitesRoute },
+  { path: "/api/invites/verify-otp", module: api_invites_verify_otpRoute },
+  { path: "/api/locations", module: api_locationsRoute },
+  { path: "/api/notifications/:id/delete", module: api_notifications_id_deleteRoute },
+  { path: "/api/notifications/:id/read", module: api_notifications_id_readRoute },
+  { path: "/api/notifications/read-all", module: api_notifications_read_allRoute },
+  { path: "/api/notifications", module: api_notificationsRoute },
+  { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
+  { path: "/api/organization", module: api_organizationRoute },
+  { path: "/api/portal/session", module: api_portal_sessionRoute },
+  { path: "/api/tasks/:id/decision", module: api_tasks_id_decisionRoute },
+  { path: "/api/tasks/:id/discard", module: api_tasks_id_discardRoute },
+  { path: "/api/tasks/:id/open", module: api_tasks_id_openRoute },
+  { path: "/api/tasks/:id/publish", module: api_tasks_id_publishRoute },
+  { path: "/api/tasks/:id/requirements/:reqId/answer", module: api_tasks_id_requirements_reqId_answerRoute },
+  { path: "/api/tasks/:id/requirements/:reqId/file", module: api_tasks_id_requirements_reqId_fileRoute },
+  { path: "/api/tasks/:id/requirements/:reqId/review", module: api_tasks_id_requirements_reqId_reviewRoute },
+  { path: "/api/tasks/:id", module: api_tasks_id_Route },
+  { path: "/api/tasks/:id/submit", module: api_tasks_id_submitRoute },
+  { path: "/api/tasks/:id/withdraw", module: api_tasks_id_withdrawRoute },
+  { path: "/api/tasks", module: api_tasksRoute },
+  { path: "/api/units", module: api_unitsRoute },
+  { path: "/api/uploads", module: api_uploadsRoute },
+];

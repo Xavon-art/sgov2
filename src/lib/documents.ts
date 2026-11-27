@@ -5,6 +5,8 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export function sanitizeFileName(fileName: string): string {
   const base = fileName
     .replace(/[\\/]/g, "-")
+    // Control characters are never legal in a stored file name.
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .replace(/^\.+/, "")
     .trim();

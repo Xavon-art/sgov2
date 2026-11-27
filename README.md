@@ -4,11 +4,12 @@ Centralized and Intelligent Governance Management System for the **federated (de
 
 ## Tech stack
 
-- Next.js (App Router) + TypeScript (strict)
+- Vite + React 19 + React Router + TypeScript (strict)
+- Express 5 + TypeScript server (`server/server.ts`)
 - Tailwind CSS v4
 - Supabase / Postgres (via `pg`)
 - Nodemailer (SMTP) with dev Outbox fallback
-- Recharts, ExcelJS, dnd-kit
+- dnd-kit
 
 ## Setup
 
@@ -25,7 +26,11 @@ Copy `.env.local.example` to `.env.local` and fill in:
 ```dotenv
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+# Optional Vite-prefixed aliases for the browser bundle:
+VITE_SUPABASE_URL=https://<project>.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+CRON_SECRET=<shared secret for /api/cron/tick>
 AUTH_PEPPER=<64 hex chars>
 GMAIL_USER=<your gmail>
 GMAIL_APP_PASSWORD=<google app password>
@@ -52,15 +57,18 @@ Each migration is recorded in `smartgov.applied_migrations`; re-running is a no-
 npm run dev
 ```
 
-Open http://localhost:3000.
+Vite serves the client at http://localhost:5173 and proxies API requests to the Express server on http://localhost:3001.
+
+For a production run: `npm run build && npm start` serves the built client and API together on http://localhost:3000.
 
 ### 5. Verification
 
 ```bash
 npm run lint
-npx tsc --noEmit
+npm run typecheck
 npm run build
-npm run check:units
+npm run check:navigation
+npm run check:reveal
 ```
 
 ## Architecture

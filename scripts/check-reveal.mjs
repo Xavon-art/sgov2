@@ -9,14 +9,14 @@
  * The contract:
  *   1. The base `.reveal` rule must be visible.
  *   2. The hidden state may only exist behind the `.has-js` gate.
- *   3. layout.tsx must set that gate inline, before first paint.
+ *   3. index.html must set that gate inline, before first paint.
  *   4. Inline transition-delay must never exceed Reveal's MAX_DELAY.
  *
  * Run after `next build` to also check the prerendered HTML.
  *   node scripts/check-reveal.mjs
  */
 
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,8 +37,8 @@ function check(label, condition, detail = "") {
   }
 }
 
-const css = readFileSync(join(ROOT, "src/app/globals.css"), "utf8");
-const layout = readFileSync(join(ROOT, "src/app/layout.tsx"), "utf8");
+const css = readFileSync(join(ROOT, "src/styles/globals.css"), "utf8");
+const layout = readFileSync(join(ROOT, "index.html"), "utf8");
 const reveal = readFileSync(join(ROOT, "src/components/fx/Reveal.tsx"), "utf8");
 
 // Strip comments first so brace matching cannot be thrown off by prose.
@@ -109,7 +109,7 @@ check(
 
 // 6. layout.tsx must set the gate inline, before paint.
 check(
-  "layout.tsx adds has-js via inline script",
+  "index.html adds has-js via inline script",
   /classList\.add\(\s*["']has-js["']\s*\)/.test(layout),
 );
 check(
@@ -142,44 +142,19 @@ check(
   /\.has-js \.reveal/.test(reducedBlock),
 );
 
-// --- Prerendered HTML, when a build is present -------------------------
-const appDir = join(ROOT, ".next/server/app");
-if (existsSync(appDir)) {
-  const htmlFiles = readdirSync(appDir).filter((f) => f.endsWith(".html"));
-  if (htmlFiles.length === 0) {
-    console.log("\n  SKIP  no prerendered .html in .next/server/app\n");
-  } else {
-    console.log("");
-    for (const file of htmlFiles) {
-      const html = readFileSync(join(appDir, file), "utf8");
-      const delays = [...html.matchAll(/transition-delay:([\d.]+)s/g)].map((m) =>
-        Number(m[1]),
-      );
-      const max = delays.length ? Math.max(...delays) : 0;
-
-      // _global-error is Next's own document and replaces the root layout
-      // entirely, so it never gets the inline script. That is correct: with no
-      // `has-js` class the content is visible, which is the safe direction.
-      if (file === "_global-error.html") {
-        check(
-          `${file}: renders without the gate (content stays visible)`,
-          !/classList\.add\(\s*["']has-js["']\s*\)/.test(html) &&
-            !/data-shown="false"/.test(html),
-        );
-        continue;
-      }
-
-      check(
-        `${file}: inline script sets has-js`,
-        /classList\.add\(\s*["']has-js["']\s*\)/.test(html),
-      );
-      check(
-        `${file}: max transition-delay is within clamp (${max}s)`,
-        max <= 0.12,
-        `found ${delays.length} inline delays, max ${max}s`,
-      );
-    }
-  }
+// --- Built HTML, when a build is present -------------------------------
+const builtHtml = join(ROOT, "dist/client/index.html");
+if (existsSync(builtHtml)) {
+  const html = readFileSync(builtHtml, "utf8");
+  console.log("");
+  check(
+    "dist/client/index.html: inline script sets has-js",
+    /classList\.add\(\s*["']has-js["']\s*\)/.test(html),
+  );
+  check(
+    "dist/client/index.html: gate is in <head>",
+    /<head>[\s\S]*has-js[\s\S]*<\/head>/.test(html),
+  );
 }
 
 console.log(

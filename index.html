@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" class="h-full antialiased">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      document.documentElement.classList.add("has-js");try{if(localStorage.getItem("sgov-theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preload" href="/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <title>SmartGov — One system. Every student council.</title>
+    <meta
+      name="description"
+      content="SmartGov is a centralized, intelligent governance management system for university student governments. Connect your USG and every local student council beneath it."
+    />
+    <meta
+      name="keywords"
+      content="student government, university governance, student council, USG, LSG, governance management system"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SmartGov" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://sgov2.vercel.app/" />
+    <meta property="og:title" content="SmartGov — One system. Every student council." />
+    <meta
+      property="og:description"
+      content="Centralized, intelligent governance management for university student governments. Resolutions, budgets, and feedback in one shared record."
+    />
+    <meta property="og:image" content="https://sgov2.vercel.app/og-v2.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="SmartGov — one system for every student council. Governance, academics, budgets, and verified public records for university student governments."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="SmartGov — One system. Every student council." />
+    <meta
+      name="twitter:description"
+      content="Connect your USG and every local student council beneath it — resolutions, budgets, and feedback in one shared record."
+    />
+    <meta name="twitter:image" content="https://sgov2.vercel.app/og-v2.jpg" />
+  </head>
+  <body class="min-h-full flex flex-col">
+    <div id="root" class="min-h-full flex flex-col"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

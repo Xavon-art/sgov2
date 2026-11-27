@@ -1,0 +1,199 @@
+import React from "react";
+import { NavLink } from "react-router-dom";
+import {
+  Activity,
+  BellRing,
+  Building2,
+  Calendar,
+  CheckSquare,
+  FileBarChart2,
+  FilePlus2,
+  FolderOpen,
+  History,
+  LayoutDashboard,
+  MessageSquare,
+  Network,
+  Scale,
+  Wallet,
+  X,
+} from "lucide-react";
+import { useAuth, useScope } from "../PortalContext";
+
+interface SidebarProps {
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}
+
+const PRIMARY_LINKS = [
+  { to: "/app/overview", label: "Overview", icon: LayoutDashboard },
+  { to: "/app/inbox", label: "Inbox", icon: MessageSquare },
+  { to: "/app/government-structure", label: "Gov. Structure", icon: Network },
+  { to: "/app/submissions", label: "Submissions", icon: FilePlus2 },
+  { to: "/app/verification", label: "Verification & Feedback", icon: CheckSquare },
+  { to: "/app/status-tracking", label: "Status Tracking", icon: Activity },
+  { to: "/app/documents", label: "Documents", icon: FolderOpen },
+  { to: "/app/reports", label: "Reports", icon: FileBarChart2 },
+  { to: "/app/budget", label: "Budget", icon: Wallet },
+  { to: "/app/events", label: "Events", icon: Calendar },
+];
+
+const ADMIN_LINKS = [
+  { to: "/app/admin/compliance", label: "Compliance", icon: Scale },
+  { to: "/app/admin/alerts", label: "Alerts", icon: BellRing },
+  { to: "/app/admin/councils", label: "Council Management", icon: Building2 },
+  { to: "/app/admin/audit-log", label: "Audit Log", icon: History },
+];
+
+export const SmartGovCrest: React.FC<{ className?: string }> = ({
+  className = "w-8 h-8",
+}) => (
+  <svg
+    viewBox="0 0 36 36"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M18 3L5 8.5V17.5C5 25.3 10.5 31.8 18 33.5C25.5 31.8 31 25.3 31 17.5V8.5L18 3Z"
+      fill="#16324F"
+    />
+    <path
+      d="M18 5.4L7.5 9.9V17.4C7.5 23.9 12 29.4 18 31C24 29.4 28.5 23.9 28.5 17.4V9.9L18 5.4Z"
+      stroke="#C9A24B"
+      strokeWidth="1.4"
+    />
+    <path
+      d="M13 18.2L16.3 21.4L23.2 14.3"
+      stroke="#E7D3A1"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
+  const { isUsg, scopeLabel, roleBadge } = useScope();
+  const { unreadCount } = useAuth();
+
+  const navContent = (
+    <aside className="w-60 h-full bg-[#F4F2EA] hairline-r flex flex-col justify-between overflow-y-auto">
+      <div className="flex flex-col">
+        <div className="p-4 hairline-b">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <SmartGovCrest className="w-8 h-8 shrink-0" />
+              <div className="flex flex-col">
+                <span className="font-serif-title text-[19px] font-semibold text-[#0D2135] leading-none">
+                  SmartGov
+                </span>
+                <span className="text-[10px] font-semibold text-[#4A6580] uppercase tracking-wider mt-1">
+                  NEUST Cabanatuan
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation"
+              className="lg:hidden p-1 rounded text-[#4A6580] hover:text-[#0D2135]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3.5 pt-3 hairline-t">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E7D3A1]/45 text-[#0D2135]">
+                {roleBadge}
+              </span>
+              <span className="text-[11px] font-medium text-[#7D8EA1]">A.Y. 2026</span>
+            </div>
+            <p className="text-[12px] font-medium text-[#4A6580] mt-2">{scopeLabel}</p>
+          </div>
+        </div>
+
+        <nav className="px-2.5 py-3 flex flex-col gap-0.5" aria-label="Main navigation">
+          {PRIMARY_LINKS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                onClick={onCloseMobile}
+                className={({ isActive }) =>
+                  `flex items-center gap-2.5 px-2.5 py-2 rounded-[8px] text-[13px] transition-colors ${
+                    isActive
+                      ? "bg-[#E7D3A1]/45 text-[#0D2135] font-semibold"
+                      : "text-[#4A6580] hover:bg-[#16324F]/5 hover:text-[#0D2135] font-medium"
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.to === "/app/inbox" && unreadCount > 0 && (
+                  <span className="px-1.5 py-0.5 min-w-[18px] text-center rounded-full bg-[#16324F] text-white text-[10px] font-semibold tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
+
+          {isUsg && (
+            <>
+              <div className="my-2.5 hairline-t" />
+              <div className="px-2.5 pb-1">
+                <span className="text-[10px] font-semibold text-[#7D8EA1] uppercase tracking-wider">
+                  Administration
+                </span>
+              </div>
+              {ADMIN_LINKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={onCloseMobile}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 px-2.5 py-2 rounded-[8px] text-[13px] transition-colors ${
+                        isActive
+                          ? "bg-[#E7D3A1]/45 text-[#0D2135] font-semibold"
+                          : "text-[#4A6580] hover:bg-[#16324F]/5 hover:text-[#0D2135] font-medium"
+                      }`
+                    }
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </>
+          )}
+        </nav>
+      </div>
+
+      <div className="p-3.5 hairline-t bg-[#EAE7DC]/60">
+        <div className="flex items-center justify-between text-[11px] text-[#4A6580]">
+          <span className="font-medium">SmartGov Portal</span>
+          <span className="text-[#7D8EA1]">NEUST USG-LSG</span>
+        </div>
+      </div>
+    </aside>
+  );
+
+  return (
+    <>
+      <div className="hidden lg:block fixed left-0 top-0 h-screen w-60 z-40 no-print">
+        {navContent}
+      </div>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden no-print">
+          <div className="fixed inset-0 bg-[#0D2135]/40" onClick={onCloseMobile} />
+          <div className="relative z-10 h-full w-60">{navContent}</div>
+        </div>
+      )}
+    </>
+  );
+};

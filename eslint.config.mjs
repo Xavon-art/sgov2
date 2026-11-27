@@ -1,26 +1,44 @@
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import { defineConfig } from "eslint/config";
+import js from "@eslint/js";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+import reactHooks from "eslint-plugin-react-hooks";
+import reactRefresh from "eslint-plugin-react-refresh";
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  // Override default ignores of eslint-config-next.
-  globalIgnores([
-    // Default ignores of eslint-config-next:
-    ".next/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-    // A gitignored worktree is not invisible to a flat config, so eslint
-    // walks into a sibling feature's .next output and dies on minified
-    // chunks. The ignores above are why this is needed and not sufficient.
-    ".worktrees/**",
-    "capture*.js",
-    "capture_ai*.js",
-    "probe_owner.js",
-    "dbg-upload.mjs",
-  ]),
+export default defineConfig([
+  {
+    ignores: [
+      "dist/**",
+      "dist-server/**",
+      "node_modules/**",
+      ".next/**",
+      ".worktrees/**",
+      "capture*.js",
+      "capture_ai*.js",
+      "probe_owner.js",
+      "dbg-upload.mjs",
+      "scripts/**/*.mjs",
+      "server/routes.generated.ts",
+    ],
+  },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    files: ["**/*.{ts,tsx}"],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.node },
+    },
+    plugins: {
+      "react-hooks": reactHooks,
+      "react-refresh": reactRefresh,
+    },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
+    },
+  },
 ]);
-
-export default eslintConfig;

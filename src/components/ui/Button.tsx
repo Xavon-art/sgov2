@@ -32,6 +32,8 @@ function classes(variant: ButtonVariant, size: ButtonSize, className?: string) {
   return cn(base, variants[variant], sizes[size], className);
 }
 
+// Shared by Button and ButtonLink; keeping it here avoids a second style source.
+// eslint-disable-next-line react-refresh/only-export-components
 export function buttonClasses(
   variant: ButtonVariant = "primary",
   size: ButtonSize = "md",

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase-client";
 
 /**
  * Subscribes to the tiny broadcast signals written by the database triggers.

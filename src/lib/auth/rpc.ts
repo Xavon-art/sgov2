@@ -1,6 +1,9 @@
 import "server-only";
 import { Pool } from "pg";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import type { RpcResult } from "@/types/domain";
+
+export type { RpcResult };
 
 /**
  * Thin wrapper over the `SECURITY DEFINER` functions in
@@ -181,5 +184,3 @@ export async function callRpc<T>(
   }
   return data as T;
 }
-
-export type RpcResult = { ok: boolean; reason?: string } & Record<string, unknown>;

@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const appDir = join(root, "src", "app");
+const appDir = join(root, "src", "pages");
 const srcDir = join(root, "src");
 
 function walk(dir) {
@@ -30,16 +30,23 @@ function routePattern(route) {
   const escaped = route
     .split("/")
     .map((part) => {
-      if (/^\[\.\.\.[^\]]+\]$/.test(part) || /^\[[^\]]+\]$/.test(part)) return "[^/]+";
+      if (/^\[\.\.\.[^\]]+\]$/.test(part) || /^\[[^\]]+\]$/.test(part) || part.startsWith(":")) return "[^/]+";
       return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     })
     .join("/");
   return new RegExp(`^${escaped || "/"}$`);
 }
 
-const routes = walk(appDir)
+const pageRoutes = walk(appDir)
   .filter((file) => file.endsWith(`${sep}page.tsx`))
   .map((file) => routeFromFile(file, "page\\.tsx"));
+// The Vite client registers React Router routes in src/App.tsx in addition to
+// the file-based pages under src/pages. Both sources must be audited.
+const routerRouteText = readFileSync(join(root, "src", "App.tsx"), "utf8");
+const routerRoutes = [...routerRouteText.matchAll(/\bpath\s*=\s*"([^"]+)"/g)]
+  .map((match) => match[1])
+  .filter((route) => route !== "*");
+const routes = [...new Set([...pageRoutes, ...routerRoutes])];
 const apiRoutes = walk(appDir)
   .filter((file) => file.endsWith(`${sep}route.ts`))
   .map((file) => routeFromFile(file, "route\\.ts"));

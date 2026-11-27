@@ -1,43 +1,20 @@
 import { cookies } from "next/headers";
-import { callRpc, type RpcResult } from "@/lib/auth/rpc";
+import { callRpc } from "@/lib/auth/rpc";
+import type {
+  Account,
+  AccountKind,
+  AccountRow,
+  AccountScope,
+  GovernanceModel,
+  RpcResult,
+} from "@/types/domain";
 
 export const SESSION_COOKIE = "sgov_session";
 
 /** Matches the 30-day lifetime granted inside `smartgov.login_account`. */
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30;
 
-export type AccountKind = "usg" | "central" | "lsg";
-export type AccountScope = "owner" | "invited";
-export type GovernanceModel = "federated" | "unitary";
-
-export type Account = {
-  id: string;
-  email: string;
-  displayName: string;
-  accountKind: AccountKind;
-  accountScope: AccountScope;
-  organizationId: string | null;
-  universityName: string;
-  campusName: string;
-  unitId: string | null;
-  governanceModel: GovernanceModel | null;
-  isUnitAccount: boolean;
-};
-
-/** Row shape of `smartgov.resolve_account`, which is snake_case. */
-type AccountRow = {
-  id: string;
-  email: string;
-  display_name: string;
-  account_kind: AccountKind;
-  account_scope: AccountScope;
-  organization_id: string | null;
-  university_name: string;
-  campus_name: string;
-  unit_id: string | null;
-  governance_model: GovernanceModel | null;
-  is_unit_account: boolean;
-};
+export type { Account, AccountKind, AccountScope, GovernanceModel, RpcResult };
 
 function toAccount(row: AccountRow): Account {
   return {
@@ -120,5 +97,3 @@ export function canInvite(account: Account | null): boolean {
 export function canManageChart(account: Account | null): boolean {
   return Boolean(account && account.accountScope === "owner" && account.organizationId);
 }
-
-export type { RpcResult };

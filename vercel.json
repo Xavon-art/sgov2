@@ -4,10 +4,6 @@
     {
       "path": "/api/cron/tick",
       "schedule": "0 0 * * *"
-    },
-    {
-      "path": "/api/cron/deadline-reminders",
-      "schedule": "0 * * * *"
     }
   ]
 }
