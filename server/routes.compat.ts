@@ -14,7 +14,7 @@ const upload = multer({
 });
 
 // Read raw body and parse JSON (Vercel serverless may not run express.json()).
-// express.raw() populates req.body as a Buffer; otherwise we read the stream.
+// express.raw() populates req.body as a Buffer or string; otherwise we read the stream.
 function parseBody(req: ExpressRequest): Record<string, unknown> {
   const raw = (req as any).body;
   if (Buffer.isBuffer(raw)) {
@@ -24,7 +24,14 @@ function parseBody(req: ExpressRequest): Record<string, unknown> {
       return {};
     }
   }
-  if (raw && typeof raw === "object" && !Buffer.isBuffer(raw) && Object.keys(raw).length > 0) {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) || {};
+    } catch {
+      return {};
+    }
+  }
+  if (raw && typeof raw === "object" && Object.keys(raw).length > 0) {
     return raw as Record<string, unknown>;
   }
   return {};
