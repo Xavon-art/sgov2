@@ -13,11 +13,9 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-// Read raw body and parse JSON (Vercel serverless may consume the stream).
-// Check req.body (from express.urlencoded/express.raw/express.text) first,
-// then rawBody, then fall back to stream reading.
+// Read body and parse JSON. On Vercel serverless, the body may be pre-parsed
+// by the runtime into req.body, or we may need to read the stream ourselves.
 async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
-  // express middleware may have populated req.body (object, string, or Buffer)
   const body = (req as any).body;
   if (Buffer.isBuffer(body)) {
     try {
@@ -37,7 +35,6 @@ async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
     return body as Record<string, unknown>;
   }
 
-  // Vercel may provide the raw body via req.rawBody
   const rawBody = (req as any).rawBody;
   if (rawBody) {
     try {
@@ -48,7 +45,6 @@ async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
     }
   }
 
-  // Fall back to reading the stream
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => {
