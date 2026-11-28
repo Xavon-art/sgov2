@@ -958,7 +958,7 @@ export function registerStructureRoutes(app: Express): void {
   app.post("/api/structures", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
-      const { title, academicYear, summary, rootNode, supportingDocIds, submitNow } = body as {
+      const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, submitNow } = body as {
         title?: string;
         academicYear?: string;
         summary?: string;
@@ -967,11 +967,20 @@ export function registerStructureRoutes(app: Express): void {
         submitNow?: boolean;
       };
 
+      // rootNode may arrive as a JSON string (url-encoded form data); parse it
+      let rootNode: unknown = rootNodeRaw;
+      if (typeof rootNodeRaw === "string") {
+        try {
+          rootNode = JSON.parse(rootNodeRaw);
+        } catch {
+          rootNode = {};
+        }
+      }
+
       if (!title || !rootNode) {
         return { ok: false, message: "Title and structure are required.", status: 400 };
       }
 
-      // Determine the unit: for USG, use root unit; for LSG, use their unit
       const isUsg = account.accountKind !== "lsg";
       const unitId = isUsg ? account.organizationId : (account.unitId || account.organizationId);
 
@@ -1049,7 +1058,7 @@ export function registerStructureRoutes(app: Express): void {
   app.patch("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
-      const { title, academicYear, summary, rootNode, supportingDocIds, updateNote, submitUpdate } = body as {
+      const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, updateNote, submitUpdate } = body as {
         title?: string;
         academicYear?: string;
         summary?: string;
@@ -1058,6 +1067,16 @@ export function registerStructureRoutes(app: Express): void {
         updateNote?: string;
         submitUpdate?: boolean;
       };
+
+      // rootNode may arrive as a JSON string (url-encoded form data); parse it
+      let rootNode: unknown = rootNodeRaw;
+      if (typeof rootNodeRaw === "string") {
+        try {
+          rootNode = JSON.parse(rootNodeRaw);
+        } catch {
+          rootNode = {};
+        }
+      }
 
       // Get existing structure for expected_updated_at (optimistic locking)
       const existingRows = await query(
