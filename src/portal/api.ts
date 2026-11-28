@@ -140,8 +140,8 @@ export const api = {
       return data.document as DocumentRecord;
     },
     fetchBlobUrl: async (docId: string, mode: "preview" | "download", version?: number): Promise<string> => {
-      const qs = version ? `?version=${version}` : "";
-      const res = await fetch(`/api/documents/${encodeURIComponent(docId)}/${mode}${qs}`);
+      const qs = version ? `&version=${version}` : "";
+      const res = await fetch(`/api/documents/${mode}?id=${encodeURIComponent(docId)}${qs}`);
       if (!res.ok) throw new ApiError("Unable to load document file.", res.status);
       const blob = await res.blob();
       return URL.createObjectURL(blob);

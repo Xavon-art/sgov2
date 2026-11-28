@@ -591,21 +591,25 @@ export function registerDocumentsRoute(app: Express): void {
     },
   );
 
-  app.get("/api/documents/:rest*/preview", async (req, res) => {
+  app.get("/api/documents/preview", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
-        // Look up the document by submission_id (the frontend passes docId as submission id)
+        const docId = req.query.id as string;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+
         const rows = await query(
           `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
                   du.large_object_oid
            FROM smartgov.document_uploads du
            LEFT JOIN smartgov.item_submissions isub
              ON isub.storage_path = du.storage_path
-           WHERE (isub.id = $1 OR du.storage_path = $1)
+           WHERE du.storage_path = $1
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [String((req.params as any).rest), account.organizationId],
+          [docId, account.organizationId],
         );
 
         if (rows.length === 0) {
@@ -641,9 +645,14 @@ export function registerDocumentsRoute(app: Express): void {
     });
   });
 
-  app.get("/api/documents/:rest*/download", async (req, res) => {
+  app.get("/api/documents/download", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
+        const docId = req.query.id as string;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+
         const rows = await query(
           `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
                   du.large_object_oid
@@ -654,7 +663,7 @@ export function registerDocumentsRoute(app: Express): void {
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [String((req.params as any).rest), account.organizationId],
+          [docId, account.organizationId],
         );
 
         if (rows.length === 0) {
