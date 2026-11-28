@@ -607,7 +607,7 @@ export const GovernmentStructurePage: React.FC = () => {
                 ? 'Build or update the central USG executive hierarchy. Changes publish immediately with no verification needed.'
                 : isEditingLiveLsg
                 ? 'Editing a submitted or approved LSG structure sends an immediate update notification to USG for re-approval.'
-                : 'Set up your council’s hierarchical officer boxes, add galamay branches, attach officer portraits, and upload supporting documents.'}
+                : 'Set up your council’s hierarchical officer boxes, add branch branches, attach officer portraits, and upload supporting documents.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1493,7 +1493,7 @@ export const GovernmentStructurePage: React.FC = () => {
           <p className="text-[13px] text-[#4A6580]">
             {isUsg
               ? 'Publish USG’s own executive structure directly and inspect LSG charts through the 4-step approval workflow.'
-              : 'Build or update your council’s hierarchical officer boxes (with galamay branches & portraits) and track live USG approval steps.'}
+              : 'Build or update your council’s hierarchical officer boxes (with branch branches & portraits) and track live USG approval steps.'}
           </p>
         </div>
         {(isLsg || isUsg) && !isReadOnlyView && (
@@ -1561,7 +1561,7 @@ export const GovernmentStructurePage: React.FC = () => {
         emptyTitle="No government structures found"
         emptyDescription={
           isLsg
-            ? 'Create your council’s organizational chart with officer boxes, galamay branches, and supporting documents.'
+            ? 'Create your council’s organizational chart with officer boxes, branch branches, and supporting documents.'
             : 'No local councils match the current filter.'
         }
         emptyActionLabel={
