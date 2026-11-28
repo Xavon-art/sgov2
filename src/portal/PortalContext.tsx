@@ -10,6 +10,7 @@ import {
 } from "react";
 import { buildPortalSnapshot, type PortalSnapshot } from "./adapter";
 import type { Council, NotificationItem, PortalPermissions } from "./types";
+import { useRealtimeSignals } from "@/lib/realtime";
 
 type ToastTone = "success" | "error" | "warning" | "info";
 type Toast = { id: string; title: string; detail?: string; tone: ToastTone };
@@ -146,6 +147,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const triggerRefresh = useCallback(() => {
     setPollTick((tick) => tick + 1);
   }, []);
+
+  // Realtime: whenever Supabase signals a change for this account, refresh the portal snapshot.
+  // This replaces 60-second polling with near-instant updates on insert/change events.
+  useRealtimeSignals(
+    snapshot.user.id || null,
+    ["message", "notification", "structure", "task", "budget", "event"],
+    triggerRefresh,
+  );
 
   const pushToast = useCallback((title: string, detail?: string, tone: ToastTone = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
