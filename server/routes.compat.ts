@@ -13,6 +13,24 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
+// Read raw body and parse JSON (Vercel serverless may not run express.json()).
+function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => {
+      data += chunk;
+    });
+    req.on("end", () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 function getTokenFromReq(req: ExpressRequest): string | null {
   const cookieHeader = req.headers.cookie;
   if (!cookieHeader) return null;
@@ -919,7 +937,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures - create structure
   app.post("/api/structures", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { title, academicYear, summary, rootNode, supportingDocIds, submitNow } = req.body as {
+      const body = await readBody(req);
+      const { title, academicYear, summary, rootNode, supportingDocIds, submitNow } = body as {
         title?: string;
         academicYear?: string;
         summary?: string;
@@ -1009,7 +1028,8 @@ export function registerStructureRoutes(app: Express): void {
   // PATCH /api/structures/:id - update structure
   app.patch("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { title, academicYear, summary, rootNode, supportingDocIds, updateNote, submitUpdate } = req.body as {
+      const body = await readBody(req);
+      const { title, academicYear, summary, rootNode, supportingDocIds, updateNote, submitUpdate } = body as {
         title?: string;
         academicYear?: string;
         summary?: string;
@@ -1021,7 +1041,7 @@ export function registerStructureRoutes(app: Express): void {
 
       // Get existing structure for expected_updated_at (optimistic locking)
       const existingRows = await query(
-        `SELECT updated_at FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+        `SELECT unit_id, updated_at FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
         [req.params.id, account.organizationId],
       );
 
@@ -1029,13 +1049,14 @@ export function registerStructureRoutes(app: Express): void {
         return { ok: false, message: "Structure not found.", status: 404 };
       }
 
+      const existingUnitId = existingRows[0].unit_id;
       const startsOn = academicYear ? `${academicYear.split("–")[0].trim()}-01-01` : "2026-01-01";
       const endsOn = academicYear ? `${academicYear.split("–")[1]?.trim() || "2027"}-12-31` : "2027-12-31";
 
       try {
         const result = await callRpc<any>("save_structure_draft_v2", {
           p_session_token: token,
-          p_unit_id: "", // will be looked up from structure
+          p_unit_id: existingUnitId,
           p_template_key: "",
           p_term_label: title || "",
           p_starts_on: startsOn,
@@ -1121,7 +1142,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/submit - submit structure
   app.post("/api/structures/:id/submit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { note } = req.body as { note?: string };
+      const body = await readBody(req);
+      const { note } = body as { note?: string };
 
       try {
         const result = await callRpc<any>("submit_structure", {
@@ -1144,7 +1166,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/resubmit - resubmit structure
   app.post("/api/structures/:id/resubmit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { note } = req.body as { note?: string };
+      const body = await readBody(req);
+      const { note } = body as { note?: string };
 
       try {
         const result = await callRpc<any>("submit_structure", {
@@ -1167,6 +1190,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/start-review - start review
   app.post("/api/structures/:id/start-review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody(req);
       try {
         // Mark structure as submitted if it's in draft/returned
         const result = await callRpc<any>("submit_structure", {
@@ -1189,7 +1213,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/step - advance review step
   app.post("/api/structures/:id/step", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { step, checklist, comment } = req.body as { step: number; checklist?: unknown; comment?: string };
+      const body = await readBody(req);
+      const { step, checklist, comment } = body as { step: number; checklist?: unknown; comment?: string };
 
       try {
         // Advance step - this is handled by review_structure with decision
@@ -1217,7 +1242,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/review - review structure
   app.post("/api/structures/:id/review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { decision, comment, checklist } = req.body as {
+      const body = await readBody(req);
+      const { decision, comment, checklist } = body as {
         decision: "Approved" | "Revision Requested" | "Rejected";
         comment: string;
         checklist?: unknown;
@@ -1249,7 +1275,8 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/undo - undo decision
   app.post("/api/structures/:id/undo", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const { reason } = req.body as { reason?: string };
+      const body = await readBody(req);
+      const { reason } = body as { reason?: string };
 
       try {
         // Reset structure to draft status
