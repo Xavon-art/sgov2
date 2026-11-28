@@ -591,7 +591,7 @@ export function registerDocumentsRoute(app: Express): void {
     },
   );
 
-  app.get("/api/documents/:id/preview", async (req, res) => {
+  app.get("/api/documents/:id(.+)/preview", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         // Look up the document by submission_id (the frontend passes docId as submission id)
@@ -641,7 +641,7 @@ export function registerDocumentsRoute(app: Express): void {
     });
   });
 
-  app.get("/api/documents/:id/download", async (req, res) => {
+  app.get("/api/documents/:id(.+)/download", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         const rows = await query(
