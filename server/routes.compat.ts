@@ -13,8 +13,8 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-// Read body and parse JSON. On Vercel serverless, the body may be pre-parsed
-// by the runtime into req.body, or we may need to read the stream ourselves.
+// Read body and parse JSON. express.json() populates req.body; fall back to
+// reading the stream if Vercel runtime hasn't populated it.
 async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
   const body = (req as any).body;
   if (Buffer.isBuffer(body)) {
