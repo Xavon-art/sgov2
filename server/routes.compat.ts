@@ -476,12 +476,12 @@ export function registerDocumentsRoute(app: Express): void {
       const params: unknown[] = [account.organizationId];
 
       if (submissionId) {
-        sql += ` AND (isub.id = $${params.length + 1} OR du.storage_path LIKE $${params.length + 2})`;
-        params.push(submissionId, `%/${submissionId}/%`);
+        sql += ` AND du.storage_path LIKE $${params.length + 1}`;
+        params.push(`%/${submissionId}/%`);
       }
       if (councilId && councilId !== "all") {
-        sql += ` AND (isub.requirement_item_id = $${params.length + 1} OR du.requirement_item = $${params.length + 2})`;
-        params.push(councilId, councilId);
+        sql += ` AND du.requirement_item = $${params.length + 1}`;
+        params.push(councilId);
       }
 
       sql += ` ORDER BY du.created_at DESC LIMIT 100`;
