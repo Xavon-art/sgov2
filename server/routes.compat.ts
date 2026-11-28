@@ -605,7 +605,7 @@ export function registerDocumentsRoute(app: Express): void {
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [req.params.id, account.organizationId],
+          [String((req.params as any).id), account.organizationId],
         );
 
         if (rows.length === 0) {
@@ -650,11 +650,11 @@ export function registerDocumentsRoute(app: Express): void {
            FROM smartgov.document_uploads du
            LEFT JOIN smartgov.item_submissions isub
              ON isub.storage_path = du.storage_path
-           WHERE (isub.id = $1 OR du.storage_path = $1)
+           WHERE du.storage_path = $1
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [req.params.id, account.organizationId],
+          [String((req.params as any).id), account.organizationId],
         );
 
         if (rows.length === 0) {
