@@ -462,14 +462,17 @@ export function registerDocumentsRoute(app: Express): void {
       const councilId = url.searchParams.get("councilId") || undefined;
       const submissionId = url.searchParams.get("submissionId") || undefined;
 
-      // Query document_uploads joined with item_submissions for real document data.
+      // Query document_uploads joined with item_submissions and accounts for real document data.
       let sql = `
         SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
                du.created_at, du.uploaded_by, du.requirement_item,
-               isub.id as submission_id, isub.submitted_at
+               isub.id as submission_id, isub.submitted_at,
+               a.display_name as uploaded_by_name
         FROM smartgov.document_uploads du
         LEFT JOIN smartgov.item_submissions isub
           ON isub.storage_path = du.storage_path
+        LEFT JOIN smartgov.accounts a
+          ON a.id = du.uploaded_by
         WHERE du.organization_id = $1
           AND du.confirmed_at IS NOT NULL
       `;
@@ -499,7 +502,7 @@ export function registerDocumentsRoute(app: Express): void {
               size: d.size_bytes || 0,
               mime: d.mime_type || "application/octet-stream",
               uploadedBy: d.uploaded_by || account.id || "",
-              uploadedByName: account.displayName || "Unknown",
+              uploadedByName: d.uploaded_by_name || account.displayName || "Unknown",
               uploadedAt: d.created_at || new Date().toISOString(),
               currentVersion: 1,
               tags: [],
@@ -512,7 +515,7 @@ export function registerDocumentsRoute(app: Express): void {
                   size: d.size_bytes || 0,
                   mime: d.mime_type || "application/octet-stream",
                   uploadedBy: d.uploaded_by || account.id || "",
-                  uploadedByName: account.displayName || "Unknown",
+                  uploadedByName: d.uploaded_by_name || account.displayName || "Unknown",
                   uploadedAt: d.created_at || new Date().toISOString(),
                 },
               ],
@@ -541,22 +544,43 @@ export function registerDocumentsRoute(app: Express): void {
         const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${file.originalname}`;
 
         try {
-          // Step 1: Create a PostgreSQL large object
-          const lobRows = await query("SELECT lo_create(0) as oid");
-          const oid = lobRows[0]?.oid;
-          if (!oid) {
-            return { ok: false, message: "Failed to create storage object.", status: 500 };
+          // Step 1: Check if document already exists at this path
+          const existing = await query(
+            `SELECT large_object_oid FROM smartgov.document_uploads
+             WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId],
+          );
+
+          // Step 2: Create or reuse a PostgreSQL large object
+          let oid: unknown;
+          if (existing.length > 0 && existing[0].large_object_oid) {
+            oid = existing[0].large_object_oid;
+          } else {
+            const lobRows = await query("SELECT lo_create(0) as oid");
+            oid = lobRows[0]?.oid;
+            if (!oid) {
+              return { ok: false, message: "Failed to create storage object.", status: 500 };
+            }
           }
 
-          // Step 2: Write the file data to the large object
+          // Step 3: Write the file data to the large object
           await query("SELECT lo_put($1::oid, 0, $2::bytea)", [oid, file.buffer]);
 
-          // Step 3: Insert document metadata
+          // Step 4: Upsert document metadata
           await query(
             `INSERT INTO smartgov.document_uploads
                (storage_path, organization_id, uploaded_by, original_name,
                 mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $7)`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $7)
+             ON CONFLICT (storage_path) DO UPDATE SET
+               organization_id = EXCLUDED.organization_id,
+               uploaded_by = EXCLUDED.uploaded_by,
+               original_name = EXCLUDED.original_name,
+               mime_type = EXCLUDED.mime_type,
+               size_bytes = EXCLUDED.size_bytes,
+               large_object_oid = EXCLUDED.large_object_oid,
+               confirmed_at = EXCLUDED.confirmed_at,
+               written_bytes = EXCLUDED.written_bytes`,
             [
               storagePath,
               account.organizationId,
@@ -565,6 +589,7 @@ export function registerDocumentsRoute(app: Express): void {
               file.mimetype,
               file.buffer.length,
               oid,
+              file.buffer.length,
             ],
           );
 
