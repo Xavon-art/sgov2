@@ -62,6 +62,7 @@ export function createApp(): Express {
   });
 
   app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+  app.use(express.text({ type: "application/json", limit: "10mb" }));
 
   for (const [source, destination] of REDIRECTS) {
     app.get(source, (_req, res) => res.redirect(307, destination));
