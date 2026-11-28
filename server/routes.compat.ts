@@ -540,57 +540,52 @@ export function registerDocumentsRoute(app: Express): void {
 
         const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${file.originalname}`;
 
-        // Step 1: Claim the upload slot (creates document_uploads row + large object)
-        const claimResult = await callRpc<any>("claim_document_upload", {
-          p_session_token: token,
-          p_storage_path: storagePath,
-          p_original_name: file.originalname,
-          p_mime_type: file.mimetype,
-          p_size_bytes: file.buffer.length,
-        });
+        try {
+          // Step 1: Create a PostgreSQL large object
+          const lobRows = await query("SELECT lo_create(0) as oid");
+          const oid = lobRows[0]?.oid;
+          if (!oid) {
+            return { ok: false, message: "Failed to create storage object.", status: 500 };
+          }
 
-        if (!claimResult.ok) {
-          return { ok: false, message: claimResult.reason || "Upload claim failed.", status: 400 };
-        }
+          // Step 2: Write the file data to the large object
+          await query("SELECT lo_put($1::oid, 0, $2::bytea)", [oid, file.buffer]);
 
-        // Step 2: Write the entire file as one chunk to the large object
-        const writeResult = await callRpc<any>("write_document_chunk", {
-          p_session_token: token,
-          p_storage_path: storagePath,
-          p_offset: 0,
-          p_chunk: file.buffer,
-          p_total_bytes: file.buffer.length,
-        });
+          // Step 3: Insert document metadata
+          await query(
+            `INSERT INTO smartgov.document_uploads
+               (storage_path, organization_id, uploaded_by, original_name,
+                mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $7)`,
+            [
+              storagePath,
+              account.organizationId,
+              account.id,
+              file.originalname,
+              file.mimetype,
+              file.buffer.length,
+              oid,
+            ],
+          );
 
-        if (!writeResult.ok) {
-          return { ok: false, message: writeResult.reason || "Upload write failed.", status: 400 };
-        }
-
-        // Step 3: Confirm the upload is complete
-        const confirmResult = await callRpc<any>("confirm_document_upload", {
-          p_session_token: token,
-          p_storage_path: storagePath,
-          p_actual_bytes: file.buffer.length,
-        });
-
-        if (!confirmResult.ok) {
-          return { ok: false, message: confirmResult.reason || "Upload confirm failed.", status: 400 };
-        }
-
-        return {
-          ok: true,
-          data: {
-            document: {
-              id: submissionId,
-              name: file.originalname,
-              slotKey: slotKey || "",
-              size: file.buffer.length,
-              mime: file.mimetype,
-              uploadedByName: account.displayName || "Unknown",
-              uploadedAt: new Date().toISOString(),
+          return {
+            ok: true,
+            data: {
+              document: {
+                id: submissionId,
+                name: file.originalname,
+                slotKey: slotKey || "",
+                size: file.buffer.length,
+                mime: file.mimetype,
+                uploadedByName: account.displayName || "Unknown",
+                uploadedAt: new Date().toISOString(),
+              },
             },
-          },
-        };
+          };
+        } catch (error) {
+          console.error("[doc upload] error:", error);
+          return { ok: false, message: "Upload failed.", status: 500 };
+        }
       });
     },
   );
