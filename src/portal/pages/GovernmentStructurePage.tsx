@@ -233,7 +233,7 @@ export const GovernmentStructurePage: React.FC = () => {
   }, [councils]);
 
   // ========== EDITOR HANDLERS ==========
-  const handleAddGalamay = (parentId: string) => {
+  const handleAddBranch = (parentId: string) => {
     const child = createEmptyNode('Committee Head');
     setRootNode((prev) =>
       updateNodeInTree(prev, parentId, (parent) => ({
@@ -700,11 +700,11 @@ export const GovernmentStructurePage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h3 className="font-serif-title text-[17px] font-semibold text-[#0D2135]">
-                Organizational Chart Builder (Kahon &amp; Galamay)
+                Organizational Chart Builder
               </h3>
               <p className="text-[12px] text-[#4A6580]">
                 Click the edit icon on any box to enter Name, Course/Year &amp; Section (e.g. BSIT 4A), Student Number, Position, Date Appointed, Term End Date, and Portrait Photo. Click{' '}
-                <span className="font-semibold text-[#0D2135]">+ Add Galamay</span> to add subordinate officer boxes underneath.
+                <span className="font-semibold text-[#0D2135]">+ Add Branch</span> to add subordinate officer boxes underneath.
               </p>
             </div>
           </div>
@@ -713,7 +713,7 @@ export const GovernmentStructurePage: React.FC = () => {
             rootNode={rootNode}
             editable
             onEditNode={handleEditBox}
-            onAddChild={handleAddGalamay}
+            onAddChild={handleAddBranch}
             onRemoveNode={handleRemoveBox}
           />
         </section>

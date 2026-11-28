@@ -89,7 +89,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                   SmartGov
                 </span>
                 <span className="text-[10px] font-semibold text-[#4A6580] uppercase tracking-wider mt-1">
-                  NEUST Cabanatuan
                 </span>
               </div>
             </div>

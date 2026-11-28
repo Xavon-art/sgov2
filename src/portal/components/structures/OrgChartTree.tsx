@@ -180,7 +180,7 @@ export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
                 className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[11px] font-medium hover:bg-[#0D2135] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Galamay</span>
+                <span>Add Branch</span>
               </button>
               <button
                 type="button"
@@ -204,7 +204,7 @@ export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
           )}
         </div>
 
-        {/* Connector & Child Branches ("Galamay") */}
+        {/* Connector & Child Branches */}
         {hasChildren && (
           <div className="flex flex-col items-center">
             {/* Vertical trunk down from parent */}
