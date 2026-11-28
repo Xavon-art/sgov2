@@ -54,7 +54,8 @@ export const api = {
     }) =>
       request<{ structure: GovernmentStructure }>("/api/structures", {
         method: "POST",
-        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
       }),
     update: (
       id: string,
@@ -70,7 +71,8 @@ export const api = {
     ) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
       }),
     deleteDraft: (id: string) =>
       request<{ ok: boolean }>(`/api/structures/${encodeURIComponent(id)}`, {
@@ -83,7 +85,8 @@ export const api = {
     resubmit: (id: string, note?: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/resubmit`, {
         method: "POST",
-        body: JSON.stringify({ note }),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify({ note }) }).toString(),
       }),
     startReview: (id: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/start-review`, {
@@ -95,7 +98,8 @@ export const api = {
     ) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/step`, {
         method: "POST",
-        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
       }),
     review: (
       id: string,
@@ -103,12 +107,14 @@ export const api = {
     ) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/review`, {
         method: "POST",
-        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
       }),
     undoDecision: (id: string, reason: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/undo`, {
         method: "POST",
-        body: JSON.stringify({ reason }),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ payload: JSON.stringify({ reason }) }).toString(),
       }),
   },
   documents: {

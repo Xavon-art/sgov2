@@ -13,8 +13,8 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-// Read body and parse JSON. express.json() populates req.body; fall back to
-// reading the stream if Vercel runtime hasn't populated it.
+// Read body and parse JSON. express.urlencoded() populates req.body for
+// form-encoded data. Frontend sends JSON as a "payload" string field.
 async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
   const body = (req as any).body;
   if (Buffer.isBuffer(body)) {
@@ -32,6 +32,15 @@ async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
     }
   }
   if (body && typeof body === "object" && Object.keys(body).length > 0) {
+    // Frontend may send JSON as a "payload" string field (url-encoded)
+    if (typeof body.payload === "string") {
+      try {
+        const parsed = JSON.parse(body.payload);
+        return { ...parsed, ...body };
+      } catch {
+        return body;
+      }
+    }
     return body as Record<string, unknown>;
   }
 
