@@ -571,7 +571,7 @@ export function registerDocumentsRoute(app: Express): void {
             `INSERT INTO smartgov.document_uploads
                (storage_path, organization_id, uploaded_by, original_name,
                 mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $7)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)
              ON CONFLICT (storage_path) DO UPDATE SET
                organization_id = EXCLUDED.organization_id,
                uploaded_by = EXCLUDED.uploaded_by,
@@ -609,8 +609,7 @@ export function registerDocumentsRoute(app: Express): void {
           };
         } catch (error) {
           console.error("[doc upload] error:", error);
-          const msg = error instanceof Error ? error.message : String(error);
-          return { ok: false, message: "Upload failed: " + msg, status: 500 };
+          return { ok: false, message: "Upload failed.", status: 500 };
         }
       });
     },
