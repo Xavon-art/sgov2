@@ -61,16 +61,6 @@ export function createApp(): Express {
     next();
   });
 
-  app.use(express.json({ limit: "10mb" }));
-
-  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (err.type === "entity.too.large" || (err.status === 400 && err.body)) {
-      res.status(400).json({ ok: false, message: "Invalid request body." });
-      return;
-    }
-    next(err);
-  });
-
   for (const [source, destination] of REDIRECTS) {
     app.get(source, (_req, res) => res.redirect(307, destination));
   }
