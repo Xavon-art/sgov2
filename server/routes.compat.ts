@@ -584,7 +584,8 @@ export function registerDocumentsRoute(app: Express): void {
           };
         } catch (error) {
           console.error("[doc upload] error:", error);
-          return { ok: false, message: "Upload failed.", status: 500 };
+          const msg = error instanceof Error ? error.message : String(error);
+          return { ok: false, message: "Upload failed: " + msg, status: 500 };
         }
       });
     },
