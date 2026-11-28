@@ -1,8 +1,18 @@
 import express, { type Express } from "express";
 import { callRpc, type RpcResult } from "@/lib/auth/rpc";
 import { messageFor } from "@/lib/auth/messages";
-import { currentAccount, readSessionToken } from "@/lib/auth/session";
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
+
+const SESSION_COOKIE = "sgov_session";
+
+function getTokenFromReq(req: ExpressRequest): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  const match = cookieHeader.match(
+    new RegExp(`(?:^|; )${SESSION_COOKIE}=([^;]+)`),
+  );
+  return match ? match[1] : null;
+}
 
 async function authedHandler(
   req: ExpressRequest,
@@ -10,16 +20,40 @@ async function authedHandler(
   handler: (token: string, account: any, role: any) => Promise<{ ok: boolean; data?: any; message?: string; status?: number }>,
 ) {
   try {
-    const token = await readSessionToken();
+    const token = getTokenFromReq(req);
     if (!token) {
       res.status(401).json({ ok: false, message: "Sign in to continue." });
       return;
     }
-    const account = await currentAccount();
-    if (!account) {
+
+    // Resolve account directly via RPC (bypasses Next.js cookies())
+    const rows = await callRpc<any[] | null>("resolve_account", {
+      p_token: token,
+    });
+    if (!rows) {
       res.status(401).json({ ok: false, message: "Sign in to continue." });
       return;
     }
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    if (!row) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+
+    const account = {
+      id: row.id,
+      email: row.email,
+      displayName: row.display_name,
+      accountKind: row.account_kind,
+      accountScope: row.account_scope,
+      organizationId: row.organization_id,
+      universityName: row.university_name,
+      campusName: row.campus_name,
+      unitId: row.unit_id,
+      governanceModel: row.governance_model,
+      isUnitAccount: row.is_unit_account,
+    };
+
     const role = await resolveWorkspaceRole();
     if (!role) {
       res.status(403).json({ ok: false, message: "Your workspace could not be resolved." });
@@ -55,11 +89,11 @@ export function registerSubmissionsRoute(app: Express): void {
       const q = url.searchParams.get("q") || undefined;
 
       if (isUsg) {
-        const res = await callRpc<RpcResult & { tasks?: unknown; scope?: string }>("list_tasks", {
+        const res2 = await callRpc<RpcResult & { tasks?: unknown; scope?: string }>("list_tasks", {
           p_session_token: token,
         });
-        if (!res.ok) return { ok: false, message: messageFor(res.reason), status: 400 };
-        let tasks = Array.isArray(res.tasks) ? res.tasks : [];
+        if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+        let tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
         if (councilId && councilId !== "all") {
           tasks = tasks.filter((t: any) => t.unitId === councilId || t.councilId === councilId);
         }
@@ -80,7 +114,7 @@ export function registerSubmissionsRoute(app: Express): void {
         };
       }
 
-      const res = await callRpc<unknown>("list_unit_tasks", {
+      const res3 = await callRpc<unknown>("list_unit_tasks", {
         p_session_token: token,
         p_status: status || null,
         p_due_from: null,
@@ -88,15 +122,15 @@ export function registerSubmissionsRoute(app: Express): void {
         p_overdue: false,
         p_search: q || null,
       });
-      if (Array.isArray(res)) {
-        let tasks = res as any[];
+      if (Array.isArray(res3)) {
+        let tasks = res3 as any[];
         if (councilId && councilId !== "all") {
           tasks = tasks.filter((t: any) => t.unitId === councilId || t.councilId === councilId);
         }
         return { ok: true, data: { submissions: tasks.map((t: any) => normalizeSubmission(t, account)) } };
       }
-      if (res && typeof res === "object" && "ok" in res && !(res as { ok: boolean }).ok) {
-        return { ok: false, message: messageFor((res as { reason?: string }).reason), status: 400 };
+      if (res3 && typeof res3 === "object" && "ok" in res3 && !(res3 as { ok: boolean }).ok) {
+        return { ok: false, message: messageFor((res3 as { reason?: string }).reason), status: 400 };
       }
       return { ok: true, data: { submissions: [] } };
     });
@@ -142,17 +176,6 @@ export function registerBudgetRoute(app: Express): void {
         });
       }
 
-      // Get all allocations via unit_chart or organization
-      const unitsResult = await callRpc<RpcResult & { units?: any[] }>("unit_chart", {
-        p_session_token: token,
-      });
-
-      const pools: any[] = [];
-      const allocations: any[] = [];
-
-      // Build budget data from available data
-      const effectiveCouncilId = councilId || account.unitId || "all";
-
       return {
         ok: true,
         data: {
@@ -167,7 +190,7 @@ export function registerBudgetRoute(app: Express): void {
             updatedBy: "System",
             updatedAt: new Date().toISOString(),
           },
-          budgets: allocations,
+          budgets: [],
           events: [],
           eventRollups: [],
           requests: [],
@@ -404,7 +427,7 @@ export function registerAuditRoute(app: Express): void {
               councilId: l.organization_id || account.unitId || "",
               action: l.action || "unknown",
               actorId: l.actor_id || account.id || "",
-              actorName: l.actor_name || account.account_name || "Unknown",
+              actorName: l.actor_name || account.displayName || "Unknown",
               actorRole: account.accountKind || "lsg_president",
               entityType: l.target_type || "unknown",
               entityId: l.target_id || "",
@@ -610,7 +633,7 @@ function normalizeSubmission(task: any, account: any): any {
     title: task.title || task.details || "Untitled Submission",
     docType: task.doc_type || "General Requirement",
     status: task.status || "Draft",
-    submitterName: task.submitted_by || account.account_name || "Unknown",
+    submitterName: task.submitted_by || account.displayName || "Unknown",
     relatedEvent: task.related_event || "",
     eventId: task.related_event_id || undefined,
     requirementId: task.requirement_id || undefined,
