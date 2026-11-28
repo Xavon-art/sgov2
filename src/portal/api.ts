@@ -55,7 +55,14 @@ export const api = {
       request<{ structure: GovernmentStructure }>("/api/structures", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
+        body: new URLSearchParams({
+          title: payload.title,
+          academicYear: payload.academicYear,
+          summary: payload.summary,
+          rootNode: JSON.stringify(payload.rootNode),
+          supportingDocIds: JSON.stringify(payload.supportingDocIds),
+          submitNow: String(!!payload.submitNow),
+        }).toString(),
       }),
     update: (
       id: string,
@@ -68,12 +75,22 @@ export const api = {
         updateNote: string;
         submitUpdate: boolean;
       }>,
-    ) =>
-      request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}`, {
+    ) => {
+      const params = new URLSearchParams();
+      if (payload.title !== undefined) params.set("title", payload.title);
+      if (payload.academicYear !== undefined) params.set("academicYear", payload.academicYear);
+      if (payload.summary !== undefined) params.set("summary", payload.summary);
+      if (payload.rootNode !== undefined) params.set("rootNode", JSON.stringify(payload.rootNode));
+      if (payload.supportingDocIds !== undefined)
+        params.set("supportingDocIds", JSON.stringify(payload.supportingDocIds));
+      if (payload.updateNote !== undefined) params.set("updateNote", payload.updateNote);
+      if (payload.submitUpdate !== undefined) params.set("submitUpdate", String(!!payload.submitUpdate));
+      return request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
-      }),
+        body: params.toString(),
+      });
+    },
     deleteDraft: (id: string) =>
       request<{ ok: boolean }>(`/api/structures/${encodeURIComponent(id)}`, {
         method: "DELETE",
@@ -86,7 +103,7 @@ export const api = {
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/resubmit`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify({ note }) }).toString(),
+        body: new URLSearchParams({ note: note || "" }).toString(),
       }),
     startReview: (id: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/start-review`, {
@@ -99,7 +116,11 @@ export const api = {
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/step`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
+        body: new URLSearchParams({
+          step: String(payload.step),
+          checklist: payload.checklist ? JSON.stringify(payload.checklist) : "",
+          comment: payload.comment || "",
+        }).toString(),
       }),
     review: (
       id: string,
@@ -108,13 +129,17 @@ export const api = {
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
+        body: new URLSearchParams({
+          decision: payload.decision,
+          comment: payload.comment,
+          checklist: payload.checklist ? JSON.stringify(payload.checklist) : "",
+        }).toString(),
       }),
     undoDecision: (id: string, reason: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/undo`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ payload: JSON.stringify({ reason }) }).toString(),
+        body: new URLSearchParams({ reason }).toString(),
       }),
   },
   documents: {
