@@ -64,10 +64,11 @@ function pool(): Pool {
       max: 3,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
-      // `true` keeps Node's default certificate verification. Local development
-      // URLs are the only plain-text exception; a bad remote chain falls back
-      // to Supabase rather than being silently accepted here.
-      ssl: url.includes("localhost") || url.includes("127.0.0.1") ? false : true,
+      // Allow self-signed certs for Supabase pooled connections; localhost
+      // and 127.0.0.1 use plain TCP without TLS.
+      ssl: url.includes("localhost") || url.includes("127.0.0.1")
+        ? false
+        : { rejectUnauthorized: false },
       application_name: "smartgov_rpc",
     });
     next.on("error", (error: Error) => {
