@@ -966,7 +966,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures - create structure
-  app.post("/api/structures", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, submitNow } = body as {
@@ -1066,7 +1066,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // PATCH /api/structures/:id - update structure
-  app.patch("/api/structures/:id", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.patch("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, updateNote, submitUpdate } = body as {
@@ -1190,7 +1190,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/submit - submit structure
-  app.post("/api/structures/:id/submit", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/submit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { note } = body as { note?: string };
@@ -1214,7 +1214,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/resubmit - resubmit structure
-  app.post("/api/structures/:id/resubmit", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/resubmit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { note } = body as { note?: string };
@@ -1238,7 +1238,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/start-review - start review
-  app.post("/api/structures/:id/start-review", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/start-review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       try {
@@ -1261,7 +1261,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/step - advance review step
-  app.post("/api/structures/:id/step", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/step", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { step, checklist, comment } = body as { step: number; checklist?: unknown; comment?: string };
@@ -1290,7 +1290,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/review - review structure
-  app.post("/api/structures/:id/review", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { decision, comment, checklist } = body as {
@@ -1323,7 +1323,7 @@ export function registerStructureRoutes(app: Express): void {
   });
 
   // POST /api/structures/:id/undo - undo decision
-  app.post("/api/structures/:id/undo", express.text({ type: "application/json", limit: "10mb" }), async (req, res) => {
+  app.post("/api/structures/:id/undo", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       const body = await readBody(req);
       const { reason } = body as { reason?: string };
