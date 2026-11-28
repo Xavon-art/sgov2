@@ -39,11 +39,13 @@ type RolePayload = RpcResult & Partial<WorkspaceRole>;
  * Returns `null` for an absent session or a rejected token; callers treat that
  * the same as "not signed in" and send the browser to `/login`.
  */
-export async function resolveWorkspaceRole(): Promise<WorkspaceRole | null> {
-  const token = await readSessionToken();
+export async function resolveWorkspaceRole(
+  token?: string,
+): Promise<WorkspaceRole | null> {
+  const sessionToken = token ?? (await readSessionToken());
 
   const data = await callRpc<RolePayload>("account_workspace_role", {
-    p_session_token: token,
+    p_session_token: sessionToken,
   });
 
   if (!data.ok || (data.side !== "usg" && data.side !== "lsg")) return null;

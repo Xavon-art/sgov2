@@ -54,7 +54,7 @@ async function authedHandler(
       isUnitAccount: row.is_unit_account,
     };
 
-    const role = await resolveWorkspaceRole();
+    const role = await resolveWorkspaceRole(token);
     if (!role) {
       res.status(403).json({ ok: false, message: "Your workspace could not be resolved." });
       return;
@@ -65,8 +65,7 @@ async function authedHandler(
     res.status(status).json(result.ok ? { ok: true, ...result.data } : { ok: false, message: result.message });
   } catch (error) {
     console.error("[compat api] error:", error);
-    const msg = error instanceof Error ? error.message : String(error);
-    res.status(500).json({ ok: false, message: "Debug: " + msg });
+    res.status(500).json({ ok: false, message: "Something went wrong. Please try again." });
   }
 }
 
