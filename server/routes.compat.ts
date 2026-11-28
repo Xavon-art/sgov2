@@ -998,7 +998,7 @@ export function registerStructureRoutes(app: Express): void {
       }
 
       if (!title || !rootNode) {
-        return { ok: false, message: "Title and structure are required.", debug: { body: JSON.stringify(body)?.slice(0, 200) }, status: 400 };
+        return { ok: false, message: "Title and structure are required.", debug: { body: JSON.stringify(body)?.slice(0, 300), hasPayload: typeof body?.payload === "string" }, status: 400 };
       }
 
       const isUsg = account.accountKind !== "lsg";
