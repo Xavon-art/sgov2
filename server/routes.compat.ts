@@ -968,6 +968,9 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures - create structure
   app.post("/api/structures", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
+      console.log("[DEBUG] req.body:", JSON.stringify((req as any).body));
+      console.log("[DEBUG] req.rawBody:", (req as any).rawBody ? "present" : "absent");
+      console.log("[DEBUG] req.headers['content-type']:", req.headers["content-type"]);
       const body = await readBody(req);
       const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, submitNow } = body as {
         title?: string;
@@ -989,7 +992,7 @@ export function registerStructureRoutes(app: Express): void {
       }
 
       if (!title || !rootNode) {
-        return { ok: false, message: "Title and structure are required.", status: 400 };
+        return { ok: false, message: "Title and structure are required.", debug: { hasBody: !!body, bodyKeys: body ? Object.keys(body) : [], rawBody: (req as any).rawBody ? "present" : "absent" }, status: 400 };
       }
 
       const isUsg = account.accountKind !== "lsg";
