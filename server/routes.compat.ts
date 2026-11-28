@@ -591,7 +591,7 @@ export function registerDocumentsRoute(app: Express): void {
     },
   );
 
-  app.get("/api/documents/:id(.+)/preview", async (req, res) => {
+  app.get("/api/documents/*/preview", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         // Look up the document by submission_id (the frontend passes docId as submission id)
@@ -605,7 +605,7 @@ export function registerDocumentsRoute(app: Express): void {
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [String((req.params as any).id), account.organizationId],
+          [String((req.params as any)[0]), account.organizationId],
         );
 
         if (rows.length === 0) {
@@ -641,7 +641,7 @@ export function registerDocumentsRoute(app: Express): void {
     });
   });
 
-  app.get("/api/documents/:id(.+)/download", async (req, res) => {
+  app.get("/api/documents/*/download", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         const rows = await query(
@@ -654,7 +654,7 @@ export function registerDocumentsRoute(app: Express): void {
              AND du.organization_id = $2
              AND du.confirmed_at IS NOT NULL
            LIMIT 1`,
-          [String((req.params as any).id), account.organizationId],
+          [String((req.params as any)[0]), account.organizationId],
         );
 
         if (rows.length === 0) {
