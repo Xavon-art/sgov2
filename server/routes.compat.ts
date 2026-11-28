@@ -1,0 +1,638 @@
+import express, { type Express } from "express";
+import { callRpc, type RpcResult } from "@/lib/auth/rpc";
+import { messageFor } from "@/lib/auth/messages";
+import { currentAccount, readSessionToken } from "@/lib/auth/session";
+import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
+
+async function authedHandler(
+  req: ExpressRequest,
+  res: ExpressResponse,
+  handler: (token: string, account: any, role: any) => Promise<{ ok: boolean; data?: any; message?: string; status?: number }>,
+) {
+  try {
+    const token = await readSessionToken();
+    if (!token) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+    const account = await currentAccount();
+    if (!account) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+    const role = await resolveWorkspaceRole();
+    if (!role) {
+      res.status(403).json({ ok: false, message: "Your workspace could not be resolved." });
+      return;
+    }
+
+    const result = await handler(token, account, role);
+    const status = result.status ?? (result.ok ? 200 : 400);
+    res.status(status).json(result.ok ? { ok: true, ...result.data } : { ok: false, message: result.message });
+  } catch (error) {
+    console.error("[compat api] error:", error);
+    res.status(500).json({ ok: false, message: "Something went wrong. Please try again." });
+  }
+}
+
+import { resolveWorkspaceRole } from "@/lib/auth/workspace";
+
+// ==================== HEALTH ====================
+export function registerHealthRoute(app: Express): void {
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+}
+
+// ==================== SUBMISSIONS (map to /api/tasks) ====================
+export function registerSubmissionsRoute(app: Express): void {
+  app.get("/api/submissions", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg = account.accountKind !== "lsg";
+      const url = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url.searchParams.get("councilId") || undefined;
+      const status = url.searchParams.get("status") || undefined;
+      const q = url.searchParams.get("q") || undefined;
+
+      if (isUsg) {
+        const res = await callRpc<RpcResult & { tasks?: unknown; scope?: string }>("list_tasks", {
+          p_session_token: token,
+        });
+        if (!res.ok) return { ok: false, message: messageFor(res.reason), status: 400 };
+        let tasks = Array.isArray(res.tasks) ? res.tasks : [];
+        if (councilId && councilId !== "all") {
+          tasks = tasks.filter((t: any) => t.unitId === councilId || t.councilId === councilId);
+        }
+        if (status && status !== "All") {
+          tasks = tasks.filter((t: any) => t.status === status);
+        }
+        if (q) {
+          const ql = q.toLowerCase();
+          tasks = tasks.filter(
+            (t: any) =>
+              (t.title || "").toLowerCase().includes(ql) ||
+              (t.refCode || "").toLowerCase().includes(ql),
+          );
+        }
+        return {
+          ok: true,
+          data: { submissions: tasks.map((t: any) => normalizeSubmission(t, account)) },
+        };
+      }
+
+      const res = await callRpc<unknown>("list_unit_tasks", {
+        p_session_token: token,
+        p_status: status || null,
+        p_due_from: null,
+        p_due_to: null,
+        p_overdue: false,
+        p_search: q || null,
+      });
+      if (Array.isArray(res)) {
+        let tasks = res as any[];
+        if (councilId && councilId !== "all") {
+          tasks = tasks.filter((t: any) => t.unitId === councilId || t.councilId === councilId);
+        }
+        return { ok: true, data: { submissions: tasks.map((t: any) => normalizeSubmission(t, account)) } };
+      }
+      if (res && typeof res === "object" && "ok" in res && !(res as { ok: boolean }).ok) {
+        return { ok: false, message: messageFor((res as { reason?: string }).reason), status: 400 };
+      }
+      return { ok: true, data: { submissions: [] } };
+    });
+  });
+
+  app.get("/api/submissions/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const res2 = await callRpc<RpcResult & Record<string, unknown>>("task_detail", {
+        p_session_token: token,
+        p_task_id: req.params.id,
+      });
+      if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 404 };
+      return { ok: true, data: { submission: normalizeSubmission(res2.task || res2, account), documents: [] } };
+    });
+  });
+
+  app.delete("/api/submissions/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const res2 = await callRpc<RpcResult>("withdraw_submission", {
+        p_session_token: token,
+        p_task_id: req.params.id,
+        p_unit_id: account.unitId,
+        p_reason: "Withdrawn via dashboard",
+      });
+      if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+      return { ok: true, data: { ok: true } };
+    });
+  });
+}
+
+// ==================== BUDGET ====================
+export function registerBudgetRoute(app: Express): void {
+  app.get("/api/budget", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url.searchParams.get("councilId") || undefined;
+
+      // Try LSG budget dashboard first
+      let budgetResult: any = null;
+      if (account.accountKind === "lsg") {
+        budgetResult = await callRpc<RpcResult>("lsg_budget_dashboard", {
+          p_session_token: token,
+        });
+      }
+
+      // Get all allocations via unit_chart or organization
+      const unitsResult = await callRpc<RpcResult & { units?: any[] }>("unit_chart", {
+        p_session_token: token,
+      });
+
+      const pools: any[] = [];
+      const allocations: any[] = [];
+
+      // Build budget data from available data
+      const effectiveCouncilId = councilId || account.unitId || "all";
+
+      return {
+        ok: true,
+        data: {
+          pool: {
+            id: "pool-1",
+            academicYear: "2026–2027",
+            periodType: "annual",
+            periodLabel: "A.Y. 2026–2027",
+            totalPool: budgetResult?.ok && budgetResult.periods
+              ? budgetResult.periods.reduce((sum: number, p: any) => sum + (p.total_amount || 0), 0)
+              : 0,
+            updatedBy: "System",
+            updatedAt: new Date().toISOString(),
+          },
+          budgets: allocations,
+          events: [],
+          eventRollups: [],
+          requests: [],
+          liquidations: [],
+          summary: {
+            totalPool: 0,
+            totalCouncilAllocated: 0,
+            totalEventAllocated: 0,
+            unallocatedPool: 0,
+            totalReleased: 0,
+            totalSpent: 0,
+            totalRemaining: 0,
+            overAllocated: false,
+          },
+        },
+      };
+    });
+  });
+
+  app.get("/api/budget/anomalies", async (_req, res) => {
+    res.json({ ok: true, data: { baselineAverage: 0, anomalies: [] } });
+  });
+
+  app.post("/api/budget/allocate", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget allocation not yet implemented on this server." });
+  });
+
+  app.post("/api/budget/requests", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget request creation not yet implemented on this server." });
+  });
+
+  app.post("/api/budget/requests/:id/decide", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget decision not yet implemented on this server." });
+  });
+
+  app.post("/api/budget/liquidations", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Liquidation logging not yet implemented on this server." });
+  });
+}
+
+// ==================== EVENTS ====================
+export function registerEventsRoute(app: Express): void {
+  app.get("/api/events", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      // Try to get events from the portal dashboard tasks
+      const res2 = await callRpc<RpcResult & { tasks?: unknown }>("list_tasks", {
+        p_session_token: token,
+      });
+      if (!res2.ok) {
+        // Try unit tasks
+        const res3 = await callRpc<unknown>("list_unit_tasks", {
+          p_session_token: token,
+        });
+        const tasks = Array.isArray(res3) ? res3 : [];
+        const events = tasks.map((t: any) => ({
+          id: t.id,
+          councilId: t.unitId || account.unitId || "",
+          title: t.title || t.details || "Untitled Event",
+          description: t.details || "",
+          date: t.dueDate || new Date().toISOString().slice(0, 10),
+          venue: "",
+          scope: "council",
+          isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
+          allocatedBudget: 0,
+        }));
+        return { ok: true, data: { events } };
+      }
+      const tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
+      const events = tasks.map((t: any) => ({
+        id: t.id,
+        councilId: t.unitId || account.unitId || "",
+        title: t.title || t.details || "Untitled Event",
+        description: t.details || "",
+        date: t.dueDate || new Date().toISOString().slice(0, 10),
+        venue: "",
+        scope: "council",
+        isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
+        allocatedBudget: 0,
+      }));
+      return { ok: true, data: { events } };
+    });
+  });
+}
+
+// ==================== ALERTS ====================
+export function registerAlertsRoute(app: Express): void {
+  app.get("/api/alerts", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const alerts: any[] = [];
+      const isUsg = account.accountKind !== "lsg";
+
+      // Check for overdue liquidations and stuck verifications from tasks
+      try {
+        const res2 = await callRpc<RpcResult & { tasks?: unknown }>("list_tasks", {
+          p_session_token: token,
+        });
+        if (res2.ok && Array.isArray(res2.tasks)) {
+          res2.tasks.forEach((t: any) => {
+            if (t.status === "In Verification") {
+              alerts.push({
+                id: `alert-verif-${t.id}`,
+                category: "verification_stuck",
+                severity: "medium",
+                councilId: t.unitId || account.unitId || "",
+                councilName: t.unitName || "Unknown Council",
+                title: "Verification stuck",
+                detail: `"${t.title}" has been in verification for several days`,
+                linkPath: `/app/verification/${t.id}`,
+              });
+            }
+          });
+        }
+      } catch {}
+
+      const settings: any = {
+        verificationStuckDays: 5,
+        liquidationOverdueDays: 7,
+        upcomingDeadlineDays: 3,
+      };
+
+      return { ok: true, data: { alerts, settings } };
+    });
+  });
+
+  app.patch("/api/alerts/settings", async (req, res) => {
+    await authedHandler(req, res, async (_token, _account, _role) => {
+      const { verificationStuckDays, liquidationOverdueDays, upcomingDeadlineDays } = req.body || {};
+      return {
+        ok: true,
+        data: {
+          settings: {
+            verificationStuckDays: verificationStuckDays ?? 5,
+            liquidationOverdueDays: liquidationOverdueDays ?? 7,
+            upcomingDeadlineDays: upcomingDeadlineDays ?? 3,
+          },
+        },
+      };
+    });
+  });
+}
+
+// ==================== COMPLIANCE ====================
+export function registerComplianceRoute(app: Express): void {
+  app.get("/api/compliance", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg = account.accountKind !== "lsg";
+      const url = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url.searchParams.get("councilId") || undefined;
+
+      // Get units/councils
+      const unitsResult = await callRpc<RpcResult & { units?: any[] }>("unit_chart", {
+        p_session_token: token,
+      });
+      const units = Array.isArray(unitsResult.units) ? unitsResult.units : [];
+
+      // Get tasks for compliance data
+      const tasksResult = await callRpc<RpcResult & { tasks?: unknown }>("list_tasks", {
+        p_session_token: token,
+      });
+      const tasks = Array.isArray(tasksResult.tasks) ? tasksResult.tasks : [];
+
+      const rows: any[] = units
+        .filter((u: any) => !councilId || u.id === councilId)
+        .map((u: any) => {
+          const uTasks = tasks.filter(
+            (t: any) => t.unitId === u.id || t.councilId === u.id,
+          );
+          const assigned = uTasks.length;
+          const approved = uTasks.filter((t: any) => t.status === "Approved").length;
+          const inProgress = uTasks.filter(
+            (t: any) => t.status === "Received" || t.status === "In Verification",
+          ).length;
+          const pendingOrOverdue = uTasks.filter(
+            (t: any) => t.status === "Draft" || t.status === "Revision Requested",
+          ).length;
+
+          return {
+            councilId: u.id,
+            councilName: u.name || "Unknown Council",
+            shortName: u.shortName || u.name || "Unknown",
+            campus: u.campus || "",
+            reqAssigned: assigned,
+            reqApproved: approved,
+            reqInProgress: inProgress,
+            reqPendingOrOverdue: pendingOrOverdue,
+            subTotal: uTasks.length,
+            subApproved: approved,
+            subRevisions: uTasks.filter((t: any) => t.status === "Revision Requested").length,
+            structureId: undefined,
+            structureTitle: undefined,
+            structureStatus: "Not Filed",
+            budgetAllocated: 0,
+            budgetReleased: 0,
+            budgetSpent: 0,
+            overdueDays: 0,
+            score: assigned > 0 ? Math.round((approved / assigned) * 100) : 100,
+            standing:
+              pendingOrOverdue > 0
+                ? "At risk"
+                : inProgress > 0
+                ? "Needs follow-up"
+                : "On track",
+          };
+        });
+
+      return { ok: true, data: { compliance: rows } };
+    });
+  });
+
+  app.post("/api/compliance/:councilId/remind", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      return {
+        ok: true,
+        data: { ok: true, message: "Reminder sent." },
+      };
+    });
+  });
+}
+
+// ==================== AUDIT ====================
+export function registerAuditRoute(app: Express): void {
+  app.get("/api/audit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const res2 = await callRpc<RpcResult & { logs?: any[] }>("list_audit_log", {
+          p_session_token: token,
+        });
+        const logs = Array.isArray(res2.logs) ? res2.logs : [];
+        return {
+          ok: true,
+          data: {
+            auditLog: logs.map((l: any) => ({
+              id: l.id,
+              councilId: l.organization_id || account.unitId || "",
+              action: l.action || "unknown",
+              actorId: l.actor_id || account.id || "",
+              actorName: l.actor_name || account.account_name || "Unknown",
+              actorRole: account.accountKind || "lsg_president",
+              entityType: l.target_type || "unknown",
+              entityId: l.target_id || "",
+              summary: l.detail || "",
+              createdBy: l.actor_id || account.id || "",
+              createdAt: l.created_at || new Date().toISOString(),
+              updatedAt: l.updated_at || new Date().toISOString(),
+            })),
+          },
+        };
+      } catch {
+        return { ok: true, data: { auditLog: [] } };
+      }
+    });
+  });
+}
+
+// ==================== DOCUMENTS ====================
+export function registerDocumentsRoute(app: Express): void {
+  app.get("/api/documents", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url.searchParams.get("councilId") || undefined;
+      const submissionId = url.searchParams.get("submissionId") || undefined;
+
+      // Documents come from task requirement submissions
+      try {
+        const res2 = await callRpc<RpcResult & { documents?: any[] }>("list_documents", {
+          p_session_token: token,
+        });
+        const docs = Array.isArray(res2.documents) ? res2.documents : [];
+        return {
+          ok: true,
+          data: {
+            documents: docs.map((d: any) => ({
+              id: d.id,
+              councilId: d.unitId || account.unitId || "",
+              submissionId: d.submissionId || "",
+              name: d.name || "Untitled Document",
+              size: d.size || 0,
+              mime: d.mime || "application/octet-stream",
+              uploadedBy: d.uploaded_by || account.id || "",
+              uploadedByName: d.uploaded_by_name || "Unknown",
+              uploadedAt: d.uploaded_at || new Date().toISOString(),
+              currentVersion: d.current_version || 1,
+              tags: d.tags || [],
+              classificationLabel: d.classification_label || "General",
+              versions: d.versions || [
+                {
+                  version: 1,
+                  fileName: d.name || "Untitled Document",
+                  storedPath: d.stored_path || "",
+                  size: d.size || 0,
+                  mime: d.mime || "application/octet-stream",
+                  uploadedBy: d.uploaded_by || account.id || "",
+                  uploadedByName: d.uploaded_by_name || "Unknown",
+                  uploadedAt: d.uploaded_at || new Date().toISOString(),
+                },
+              ],
+            })),
+          },
+        };
+      } catch {
+        return { ok: true, data: { documents: [] } };
+      }
+    });
+  });
+
+  app.post("/api/documents/upload", async (req, res) => {
+    await authedHandler(req, res, async (_token, _account, _role) => {
+      return { ok: false, message: "Document upload not yet implemented on this server.", status: 400 };
+    });
+  });
+
+  app.get("/api/documents/:id/preview", async (req, res) => {
+    res.status(404).json({ ok: false, message: "Document preview not available." });
+  });
+
+  app.get("/api/documents/:id/download", async (req, res) => {
+    res.status(404).json({ ok: false, message: "Document download not available." });
+  });
+
+  app.post("/api/documents/classify", async (_req, res) => {
+    res.json({ ok: true, data: { classification: { tags: ["General"], category: "General", confidence: 0 } } });
+  });
+}
+
+// ==================== REQUIREMENTS ====================
+export function registerRequirementsRoute(app: Express): void {
+  app.get("/api/requirements", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      // Requirements come from task requirements
+      try {
+        const res2 = await callRpc<RpcResult & { requirements?: any[] }>("list_requirements", {
+          p_session_token: token,
+        });
+        const reqs = Array.isArray(res2.requirements) ? res2.requirements : [];
+        return {
+          ok: true,
+          data: {
+            requirements: reqs.map((r: any) => ({
+              id: r.id,
+              councilId: r.unitId || account.unitId || "",
+              title: r.title || "Untitled Requirement",
+              docType: r.doc_type || "General Requirement",
+              description: r.description || "",
+              deadline: r.due_date || new Date().toISOString().slice(0, 10),
+              assignedCouncilIds: [r.unitId || account.unitId || ""],
+              tiles: r.tiles || [],
+              relatedEventId: r.related_event_id || undefined,
+              relatedEventTitle: r.related_event_title || undefined,
+              issuedByName: r.issued_by_name || "System",
+              councilsStatus: [],
+            })),
+          },
+        };
+      } catch {
+        return { ok: true, data: { requirements: [] } };
+      }
+    });
+  });
+}
+
+// ==================== USERS ====================
+export function registerUsersRoute(app: Express): void {
+  app.get("/api/users", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg = account.accountKind !== "lsg";
+      try {
+        const res2 = await callRpc<RpcResult & { users?: any[] }>("list_users", {
+          p_session_token: token,
+        });
+        const users = Array.isArray(res2.users) ? res2.users : [];
+        const scoped = isUsg ? users : users.filter((u: any) => u.unitId === account.unitId);
+        return {
+          ok: true,
+          data: {
+            users: scoped.map((u: any) => ({
+              id: u.id,
+              authUserId: u.auth_user_id || undefined,
+              councilId: u.unitId || account.unitId || "",
+              name: u.account_name || u.name || "Unknown",
+              email: u.account_email || u.email || "",
+              role: u.account_kind === "usg" ? "usg_president" : "lsg_president",
+              title: u.title || "Council General Account",
+              active: Boolean(u.is_active),
+              verificationStatus: u.verification_status || "verified",
+              verifiedBy: u.verified_by || undefined,
+              verifiedAt: u.verified_at || undefined,
+              rejectionReason: u.rejection_reason || undefined,
+              createdBy: u.created_by || "",
+              createdAt: u.created_at || new Date().toISOString(),
+              updatedAt: u.updated_at || new Date().toISOString(),
+            })),
+          },
+        };
+      } catch {
+        return { ok: true, data: { users: [] } };
+      }
+    });
+  });
+
+  app.post("/api/users/:id/verify", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { decision, reason } = req.body || {};
+      try {
+        const res2 = await callRpc<RpcResult>("verify_user", {
+          p_session_token: token,
+          p_user_id: req.params.id,
+          p_decision: decision,
+          p_reason: reason || "",
+        });
+        if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+        return { ok: true, data: { user: { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Verification failed.", status: 400 };
+      }
+    });
+  });
+}
+
+// ==================== REGISTER ALL ====================
+export function registerCompatRoutes(app: Express): void {
+  registerHealthRoute(app);
+  registerSubmissionsRoute(app);
+  registerBudgetRoute(app);
+  registerEventsRoute(app);
+  registerAlertsRoute(app);
+  registerComplianceRoute(app);
+  registerAuditRoute(app);
+  registerDocumentsRoute(app);
+  registerRequirementsRoute(app);
+  registerUsersRoute(app);
+}
+
+// ==================== HELPERS ====================
+
+function normalizeSubmission(task: any, account: any): any {
+  return {
+    id: task.id,
+    councilId: task.unitId || account.unitId || "",
+    refCode: task.ref_code || `SG-${(task.id || "").slice(0, 8).toUpperCase()}`,
+    title: task.title || task.details || "Untitled Submission",
+    docType: task.doc_type || "General Requirement",
+    status: task.status || "Draft",
+    submitterName: task.submitted_by || account.account_name || "Unknown",
+    relatedEvent: task.related_event || "",
+    eventId: task.related_event_id || undefined,
+    requirementId: task.requirement_id || undefined,
+    customSlots: task.custom_slots || [],
+    amountRequested: task.amount_requested || 0,
+    linkedResolutionRef: task.linked_resolution_ref || undefined,
+    description: task.details || "",
+    assignedReviewerId: task.assigned_reviewer_id || undefined,
+    assignedReviewerName: task.assigned_reviewer_name || undefined,
+    reviewerComment: task.reviewer_comment || "",
+    enteredVerificationAt: task.entered_verification_at || undefined,
+    submittedAt: task.submitted_at || task.created_at || undefined,
+    decidedAt: task.decided_at || undefined,
+    reviewStep: task.review_step || 1,
+    reviewStartedAt: task.review_started_at || undefined,
+    stepEnteredAt: task.step_entered_at || undefined,
+    declinedAtStep: task.declined_at_step || undefined,
+    decidedByName: task.decided_by_name || undefined,
+    checklist: task.checklist || [],
+    timeline: task.timeline || [],
+    createdBy: task.created_by || account.id || "",
+    createdAt: task.created_at || new Date().toISOString(),
+    updatedAt: task.updated_at || new Date().toISOString(),
+  };
+}

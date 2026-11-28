@@ -2,6 +2,7 @@ import express, { type Express } from "express";
 import path from "node:path";
 import { registerRouteModules } from "./http";
 import { routeModules } from "./routes.generated";
+import { registerCompatRoutes } from "./routes.compat";
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -65,6 +66,9 @@ export function createApp(): Express {
   }
 
   registerRouteModules(app, routeModules);
+
+  // Compatibility routes for ported USG/LSG dashboard pages
+  registerCompatRoutes(app);
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ ok: false, message: "That endpoint does not exist." });
