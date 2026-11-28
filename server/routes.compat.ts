@@ -14,11 +14,26 @@ const upload = multer({
 });
 
 // Read raw body and parse JSON (Vercel serverless may consume the stream).
-// Check req.body (from express.urlencoded/express.text) first, then rawBody, then stream.
+// Check req.body (from express.urlencoded/express.raw/express.text) first,
+// then rawBody, then fall back to stream reading.
 async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
-  // express middleware may have populated req.body
+  // express middleware may have populated req.body (object, string, or Buffer)
   const body = (req as any).body;
-  if (body && typeof body === "object" && !Buffer.isBuffer(body) && Object.keys(body).length > 0) {
+  if (Buffer.isBuffer(body)) {
+    try {
+      return JSON.parse(body.toString("utf8")) || {};
+    } catch {
+      return {};
+    }
+  }
+  if (typeof body === "string") {
+    try {
+      return JSON.parse(body) || {};
+    } catch {
+      return {};
+    }
+  }
+  if (body && typeof body === "object" && Object.keys(body).length > 0) {
     return body as Record<string, unknown>;
   }
 
