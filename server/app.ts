@@ -61,6 +61,8 @@ export function createApp(): Express {
     next();
   });
 
+  app.use(express.raw({ type: "*/*", limit: "10mb" }));
+
   for (const [source, destination] of REDIRECTS) {
     app.get(source, (_req, res) => res.redirect(307, destination));
   }
