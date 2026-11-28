@@ -584,8 +584,7 @@ export function registerDocumentsRoute(app: Express): void {
           };
         } catch (error) {
           console.error("[doc upload] error:", error);
-          const msg = error instanceof Error ? error.message : String(error);
-          return { ok: false, message: "Upload failed: " + msg, status: 500 };
+          return { ok: false, message: "Upload failed.", status: 500 };
         }
       });
     },
@@ -639,8 +638,7 @@ export function registerDocumentsRoute(app: Express): void {
         return null; // signal that we already sent the response
       } catch (error) {
         console.error("[doc preview] error:", error);
-        const msg = error instanceof Error ? error.message : String(error);
-        return { ok: false, message: "Preview failed: " + msg, status: 500 };
+        return { ok: false, message: "Preview failed.", status: 500 };
       }
     });
   });
@@ -692,8 +690,7 @@ export function registerDocumentsRoute(app: Express): void {
         return null; // signal that we already sent the response
       } catch (error) {
         console.error("[doc download] error:", error);
-        const msg = error instanceof Error ? error.message : String(error);
-        return { ok: false, message: "Download failed: " + msg, status: 500 };
+        return { ok: false, message: "Download failed.", status: 500 };
       }
     });
   });
