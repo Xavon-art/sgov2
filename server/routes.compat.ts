@@ -65,7 +65,8 @@ async function authedHandler(
     res.status(status).json(result.ok ? { ok: true, ...result.data } : { ok: false, message: result.message });
   } catch (error) {
     console.error("[compat api] error:", error);
-    res.status(500).json({ ok: false, message: "Something went wrong. Please try again." });
+    const msg = error instanceof Error ? error.message : String(error);
+    res.status(500).json({ ok: false, message: "Debug: " + msg });
   }
 }
 
