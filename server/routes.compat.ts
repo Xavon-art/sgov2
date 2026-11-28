@@ -937,7 +937,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures - create structure
   app.post("/api/structures", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { title, academicYear, summary, rootNode, supportingDocIds, submitNow } = body as {
         title?: string;
         academicYear?: string;
@@ -1028,7 +1028,7 @@ export function registerStructureRoutes(app: Express): void {
   // PATCH /api/structures/:id - update structure
   app.patch("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { title, academicYear, summary, rootNode, supportingDocIds, updateNote, submitUpdate } = body as {
         title?: string;
         academicYear?: string;
@@ -1142,7 +1142,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/submit - submit structure
   app.post("/api/structures/:id/submit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { note } = body as { note?: string };
 
       try {
@@ -1166,7 +1166,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/resubmit - resubmit structure
   app.post("/api/structures/:id/resubmit", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { note } = body as { note?: string };
 
       try {
@@ -1190,7 +1190,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/start-review - start review
   app.post("/api/structures/:id/start-review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       try {
         // Mark structure as submitted if it's in draft/returned
         const result = await callRpc<any>("submit_structure", {
@@ -1213,7 +1213,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/step - advance review step
   app.post("/api/structures/:id/step", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { step, checklist, comment } = body as { step: number; checklist?: unknown; comment?: string };
 
       try {
@@ -1242,7 +1242,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/review - review structure
   app.post("/api/structures/:id/review", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { decision, comment, checklist } = body as {
         decision: "Approved" | "Revision Requested" | "Rejected";
         comment: string;
@@ -1275,7 +1275,7 @@ export function registerStructureRoutes(app: Express): void {
   // POST /api/structures/:id/undo - undo decision
   app.post("/api/structures/:id/undo", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
-      const body = (req as any).body || await readBody(req);
+      const body = await readBody(req);
       const { reason } = body as { reason?: string };
 
       try {
