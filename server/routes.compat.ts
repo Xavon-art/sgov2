@@ -725,6 +725,555 @@ export function registerDocumentsRoute(app: Express): void {
   });
 }
 
+// ==================== GOVERNMENT STRUCTURES ====================
+export function registerStructureRoutes(app: Express): void {
+  // Helper: convert DB structure row to frontend GovernmentStructure shape
+  function toFrontendStructure(row: any): any {
+    return {
+      id: row.id,
+      title: row.term_label || "Untitled Structure",
+      academicYear: row.starts_on ? `${row.starts_on.getFullYear()}` : "",
+      summary: row.note || "",
+      rootNode: row.document || {},
+      status: row.status,
+      unitId: row.unit_id,
+      unitName: row.unit_name || "",
+      unitType: row.unit_type || "",
+      revision: row.revision || 0,
+      templateKey: row.template_key || "",
+      startsOn: row.starts_on ? new Date(row.starts_on).toISOString().slice(0, 10) : "",
+      endsOn: row.ends_on ? new Date(row.ends_on).toISOString().slice(0, 10) : "",
+      submittedBy: row.submitted_by,
+      submittedByName: row.submitted_by_name || "",
+      submittedAt: row.submitted_at,
+      decidedBy: row.decided_by,
+      decidedByName: row.decided_by_name || "",
+      decidedAt: row.decided_at,
+      decisionRemark: row.decision_remark,
+      renewsId: row.renews_id,
+      renewsTermLabel: row.renews_term_label,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  // GET /api/structures - list structures
+  app.get("/api/structures", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url.searchParams.get("councilId") || undefined;
+      const isUsg = account.accountKind !== "lsg";
+
+      try {
+        if (isUsg) {
+          // USG: use list_structure_queue for org-wide view
+          const queueResult = await callRpc<any>("list_structure_queue", {
+            p_session_token: token,
+          });
+          if (!queueResult.ok) {
+            return { ok: false, message: "Failed to load structures.", status: 400 };
+          }
+
+          const allStructures = [
+            ...(Array.isArray(queueResult.pending) ? queueResult.pending : []),
+            ...(Array.isArray(queueResult.decided) ? queueResult.decided : []),
+            ...(Array.isArray(queueResult.drafts) ? queueResult.drafts : []),
+          ];
+
+          const filtered = councilId && councilId !== "all"
+            ? allStructures.filter((s: any) => s.unitId === councilId)
+            : allStructures;
+
+          return {
+            ok: true,
+            data: {
+              structures: filtered.map((s: any) => ({
+                id: s.id,
+                title: s.termLabel || s.term_label || "Untitled Structure",
+                academicYear: s.startsOn || s.starts_on || "",
+                summary: s.note || "",
+                rootNode: s.document || {},
+                status: s.status,
+                unitId: s.unitId || s.unit_id,
+                unitName: s.unitName || s.unit_name || "",
+                unitType: s.unitType || s.unit_type || "",
+                revision: s.revision || 0,
+                submittedBy: s.submittedBy || s.submitted_by,
+                submittedAt: s.submittedAt || s.submitted_at,
+                decidedBy: s.decidedBy || s.decided_by,
+                decidedAt: s.decidedAt || s.decided_at,
+                decisionRemark: s.decisionRemark || s.decision_remark,
+                createdAt: s.createdAt || s.created_at,
+                updatedAt: s.updatedAt || s.updated_at,
+              })),
+            },
+          };
+        } else {
+          // LSG: get their own unit's structure
+          const unitId = account.unitId;
+          if (!unitId) {
+            return { ok: true, data: { structures: [] } };
+          }
+
+          const structureResult = await callRpc<any>("get_structure", {
+            p_session_token: token,
+            p_unit_id: unitId,
+          });
+
+          if (!structureResult.ok) {
+            return { ok: false, message: "Failed to load structure.", status: 400 };
+          }
+
+          const structures: any[] = [];
+          if (structureResult.draft) {
+            structures.push(toFrontendStructure(structureResult.draft));
+          }
+          if (structureResult.approved) {
+            structures.push(toFrontendStructure(structureResult.approved));
+          }
+
+          return { ok: true, data: { structures } };
+        }
+      } catch {
+        return { ok: true, data: { structures: [] } };
+      }
+    });
+  });
+
+  // GET /api/structures/:id - get structure detail
+  app.get("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        // Query gov_structures directly by ID
+        const rows = await query(
+          `SELECT s.id, s.organization_id, s.unit_id, s.author_kind, s.created_by,
+                  s.template_key, s.term_label, s.starts_on, s.ends_on, s.status,
+                  s.revision, s.document, s.note, s.submitted_by, s.submitted_at,
+                  s.decided_by, s.decided_at, s.decision_remark, s.renews_id,
+                  s.created_at, s.updated_at,
+                  gu.name as unit_name, gu.unit_type as unit_type,
+                  a1.display_name as submitted_by_name,
+                  a2.display_name as decided_by_name
+           FROM smartgov.gov_structures s
+           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
+           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
+           WHERE s.id = $1 AND s.organization_id = $2`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+
+        const row = rows[0];
+        const structure = toFrontendStructure(row);
+
+        // Get documents linked to this structure
+        const docRows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.created_at, du.uploaded_by, a.display_name as uploaded_by_name
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.accounts a ON a.id = du.uploaded_by
+           WHERE du.organization_id = $1 AND du.confirmed_at IS NOT NULL
+           ORDER BY du.created_at DESC`,
+          [account.organizationId],
+        );
+
+        return {
+          ok: true,
+          data: {
+            structure,
+            documents: docRows.map((d: any) => ({
+              id: d.storage_path,
+              name: d.original_name,
+              size: d.size_bytes || 0,
+              mime: d.mime_type || "application/octet-stream",
+              uploadedBy: d.uploaded_by || account.id,
+              uploadedByName: d.uploaded_by_name || "Unknown",
+              uploadedAt: d.created_at || new Date().toISOString(),
+              currentVersion: 1,
+              tags: [],
+              classificationLabel: "General",
+              versions: [
+                {
+                  version: 1,
+                  fileName: d.original_name,
+                  storedPath: d.storage_path,
+                  size: d.size_bytes || 0,
+                  mime: d.mime_type || "application/octet-stream",
+                  uploadedBy: d.uploaded_by || account.id,
+                  uploadedByName: d.uploaded_by_name || "Unknown",
+                  uploadedAt: d.created_at || new Date().toISOString(),
+                },
+              ],
+            })),
+          },
+        };
+      } catch {
+        return { ok: false, message: "Failed to load structure.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures - create structure
+  app.post("/api/structures", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { title, academicYear, summary, rootNode, supportingDocIds, submitNow } = req.body as {
+        title?: string;
+        academicYear?: string;
+        summary?: string;
+        rootNode?: unknown;
+        supportingDocIds?: string[];
+        submitNow?: boolean;
+      };
+
+      if (!title || !rootNode) {
+        return { ok: false, message: "Title and structure are required.", status: 400 };
+      }
+
+      // Determine the unit: for USG, use root unit; for LSG, use their unit
+      const isUsg = account.accountKind !== "lsg";
+      const unitId = isUsg ? account.organizationId : (account.unitId || account.organizationId);
+
+      if (!unitId) {
+        return { ok: false, message: "No unit available for this account.", status: 400 };
+      }
+
+      // Parse academic year for dates
+      const startsOn = academicYear ? `${academicYear.split("–")[0].trim()}-01-01` : "2026-01-01";
+      const endsOn = academicYear ? `${academicYear.split("–")[1]?.trim() || "2027"}-12-31` : "2027-12-31";
+
+      try {
+        const result = await callRpc<any>("save_structure_draft_v2", {
+          p_session_token: token,
+          p_unit_id: unitId,
+          p_template_key: "",
+          p_term_label: title,
+          p_starts_on: startsOn,
+          p_ends_on: endsOn,
+          p_document: rootNode,
+          p_note: summary || "",
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to create structure.", status: 400 };
+        }
+
+        const structureId = result.structureId;
+
+        // If submitNow, submit immediately
+        if (submitNow) {
+          const submitResult = await callRpc<any>("submit_structure", {
+            p_session_token: token,
+            p_structure_id: structureId,
+            p_note: "",
+          });
+          if (!submitResult.ok) {
+            return { ok: false, message: submitResult.reason || "Failed to submit structure.", status: 400 };
+          }
+        }
+
+        // Fetch the created structure to return
+        const rows = await query(
+          `SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
+                  s.term_label, s.starts_on, s.ends_on, s.document, s.note,
+                  s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
+                  s.decision_remark, s.renews_id, s.created_at, s.updated_at,
+                  gu.name as unit_name, gu.unit_type as unit_type,
+                  a1.display_name as submitted_by_name,
+                  a2.display_name as decided_by_name
+           FROM smartgov.gov_structures s
+           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
+           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
+           WHERE s.id = $1`,
+          [structureId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Created but could not retrieve structure.", status: 500 };
+        }
+
+        return {
+          ok: true,
+          data: { structure: toFrontendStructure(rows[0]) },
+        };
+      } catch (error) {
+        console.error("[structure create] error:", error);
+        return { ok: false, message: "Failed to create structure.", status: 500 };
+      }
+    });
+  });
+
+  // PATCH /api/structures/:id - update structure
+  app.patch("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { title, academicYear, summary, rootNode, supportingDocIds, updateNote, submitUpdate } = req.body as {
+        title?: string;
+        academicYear?: string;
+        summary?: string;
+        rootNode?: unknown;
+        supportingDocIds?: string[];
+        updateNote?: string;
+        submitUpdate?: boolean;
+      };
+
+      // Get existing structure for expected_updated_at (optimistic locking)
+      const existingRows = await query(
+        `SELECT updated_at FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+        [req.params.id, account.organizationId],
+      );
+
+      if (existingRows.length === 0) {
+        return { ok: false, message: "Structure not found.", status: 404 };
+      }
+
+      const startsOn = academicYear ? `${academicYear.split("–")[0].trim()}-01-01` : "2026-01-01";
+      const endsOn = academicYear ? `${academicYear.split("–")[1]?.trim() || "2027"}-12-31` : "2027-12-31";
+
+      try {
+        const result = await callRpc<any>("save_structure_draft_v2", {
+          p_session_token: token,
+          p_unit_id: "", // will be looked up from structure
+          p_template_key: "",
+          p_term_label: title || "",
+          p_starts_on: startsOn,
+          p_ends_on: endsOn,
+          p_document: rootNode || {},
+          p_note: updateNote || summary || "",
+          p_expected_updated_at: existingRows[0].updated_at,
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to update structure.", status: 400 };
+        }
+
+        // If submitUpdate, submit immediately
+        if (submitUpdate) {
+          const submitResult = await callRpc<any>("submit_structure", {
+            p_session_token: token,
+            p_structure_id: req.params.id,
+            p_note: "",
+          });
+          if (!submitResult.ok) {
+            return { ok: false, message: submitResult.reason || "Failed to submit structure.", status: 400 };
+          }
+        }
+
+        // Fetch updated structure
+        const rows = await query(
+          `SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
+                  s.term_label, s.starts_on, s.ends_on, s.document, s.note,
+                  s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
+                  s.decision_remark, s.renews_id, s.created_at, s.updated_at,
+                  gu.name as unit_name, gu.unit_type as unit_type,
+                  a1.display_name as submitted_by_name,
+                  a2.display_name as decided_by_name
+           FROM smartgov.gov_structures s
+           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
+           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
+           WHERE s.id = $1`,
+          [req.params.id],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Updated but could not retrieve structure.", status: 500 };
+        }
+
+        return { ok: true, data: { structure: toFrontendStructure(rows[0]) } };
+      } catch (error) {
+        console.error("[structure update] error:", error);
+        return { ok: false, message: "Failed to update structure.", status: 500 };
+      }
+    });
+  });
+
+  // DELETE /api/structures/:id - delete draft
+  app.delete("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        // Check structure exists and belongs to org
+        const rows = await query(
+          `SELECT id, status FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+
+        const structure = rows[0];
+        if (structure.status !== "draft" && structure.status !== "returned") {
+          return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+        }
+
+        await query(`DELETE FROM smartgov.gov_structures WHERE id = $1`, [req.params.id]);
+
+        return { ok: true, data: { ok: true } };
+      } catch {
+        return { ok: false, message: "Failed to delete structure.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/submit - submit structure
+  app.post("/api/structures/:id/submit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { note } = req.body as { note?: string };
+
+      try {
+        const result = await callRpc<any>("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: note || "",
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to submit structure.", status: 400 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: result.status || "submitted" } } };
+      } catch {
+        return { ok: false, message: "Failed to submit structure.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/resubmit - resubmit structure
+  app.post("/api/structures/:id/resubmit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { note } = req.body as { note?: string };
+
+      try {
+        const result = await callRpc<any>("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: note || "",
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to resubmit structure.", status: 400 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: result.status || "submitted" } } };
+      } catch {
+        return { ok: false, message: "Failed to resubmit structure.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/start-review - start review
+  app.post("/api/structures/:id/start-review", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        // Mark structure as submitted if it's in draft/returned
+        const result = await callRpc<any>("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: "",
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to start review.", status: 400 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: "submitted" } } };
+      } catch {
+        return { ok: false, message: "Failed to start review.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/step - advance review step
+  app.post("/api/structures/:id/step", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { step, checklist, comment } = req.body as { step: number; checklist?: unknown; comment?: string };
+
+      try {
+        // Advance step - this is handled by review_structure with decision
+        // For now, we'll mark the step as advanced by updating the structure
+        // The actual step advancement is part of the review workflow
+        const rows = await query(
+          `UPDATE smartgov.gov_structures 
+           SET updated_at = now()
+           WHERE id = $1 AND organization_id = $2
+           RETURNING id, status`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: rows[0].status, step } } };
+      } catch {
+        return { ok: false, message: "Failed to advance step.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/review - review structure
+  app.post("/api/structures/:id/review", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { decision, comment, checklist } = req.body as {
+        decision: "Approved" | "Revision Requested" | "Rejected";
+        comment: string;
+        checklist?: unknown;
+      };
+
+      if (!decision) {
+        return { ok: false, message: "Decision is required.", status: 400 };
+      }
+
+      try {
+        const result = await callRpc<any>("review_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_decision: decision.toLowerCase(),
+          p_remark: comment || "",
+        });
+
+        if (!result.ok) {
+          return { ok: false, message: result.reason || "Failed to review structure.", status: 400 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: decision } } };
+      } catch {
+        return { ok: false, message: "Failed to review structure.", status: 500 };
+      }
+    });
+  });
+
+  // POST /api/structures/:id/undo - undo decision
+  app.post("/api/structures/:id/undo", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { reason } = req.body as { reason?: string };
+
+      try {
+        // Reset structure to draft status
+        const rows = await query(
+          `UPDATE smartgov.gov_structures 
+           SET status = 'draft', decision_remark = null, decided_by = null, decided_at = null,
+               updated_at = now()
+           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected')
+           RETURNING id`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found or cannot be undone.", status: 404 };
+        }
+
+        return { ok: true, data: { structure: { id: req.params.id, status: "draft" } } };
+      } catch {
+        return { ok: false, message: "Failed to undo decision.", status: 500 };
+      }
+    });
+  });
+}
+
 // ==================== REQUIREMENTS ====================
 export function registerRequirementsRoute(app: Express): void {
   app.get("/api/requirements", async (req, res) => {
@@ -829,6 +1378,7 @@ export function registerCompatRoutes(app: Express): void {
   registerComplianceRoute(app);
   registerAuditRoute(app);
   registerDocumentsRoute(app);
+  registerStructureRoutes(app);
   registerRequirementsRoute(app);
   registerUsersRoute(app);
 }
