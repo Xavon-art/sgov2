@@ -1,9 +1,17 @@
 import express, { type Express } from "express";
-import { callRpc, type RpcResult } from "@/lib/auth/rpc";
+import { callRpc, query, type RpcResult } from "@/lib/auth/rpc";
 import { messageFor } from "@/lib/auth/messages";
+import multer from "multer";
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
 
 const SESSION_COOKIE = "sgov_session";
+
+// Multer: hold uploaded file in memory (max 10 MB) so we can stream it to
+// PostgreSQL large objects via the existing claim/write/confirm RPC chain.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 
 function getTokenFromReq(req: ExpressRequest): string | null {
   const cookieHeader = req.headers.cookie;
@@ -17,7 +25,7 @@ function getTokenFromReq(req: ExpressRequest): string | null {
 async function authedHandler(
   req: ExpressRequest,
   res: ExpressResponse,
-  handler: (token: string, account: any, role: any) => Promise<{ ok: boolean; data?: any; message?: string; status?: number }>,
+  handler: (token: string, account: any, role: any) => Promise<{ ok: boolean; data?: any; message?: string; status?: number } | null>,
 ) {
   try {
     const token = getTokenFromReq(req);
@@ -61,6 +69,7 @@ async function authedHandler(
     }
 
     const result = await handler(token, account, role);
+    if (result === null) return; // handler already sent the response (preview/download)
     const status = result.status ?? (result.ok ? 200 : 400);
     res.status(status).json(result.ok ? { ok: true, ...result.data } : { ok: false, message: result.message });
   } catch (error) {
@@ -453,38 +462,58 @@ export function registerDocumentsRoute(app: Express): void {
       const councilId = url.searchParams.get("councilId") || undefined;
       const submissionId = url.searchParams.get("submissionId") || undefined;
 
-      // Documents come from task requirement submissions
+      // Query document_uploads joined with item_submissions for real document data.
+      let sql = `
+        SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+               du.created_at, du.uploaded_by, du.requirement_item,
+               isub.id as submission_id, isub.submitted_at
+        FROM smartgov.document_uploads du
+        LEFT JOIN smartgov.item_submissions isub
+          ON isub.storage_path = du.storage_path
+        WHERE du.organization_id = $1
+          AND du.confirmed_at IS NOT NULL
+      `;
+      const params: unknown[] = [account.organizationId];
+
+      if (submissionId) {
+        sql += ` AND isub.id = $${params.length + 1}`;
+        params.push(submissionId);
+      }
+      if (councilId && councilId !== "all") {
+        sql += ` AND (isub.requirement_item_id = $${params.length + 1} OR du.requirement_item = $${params.length + 2})`;
+        params.push(councilId, councilId);
+      }
+
+      sql += ` ORDER BY du.created_at DESC LIMIT 100`;
+
       try {
-        const res2 = await callRpc<RpcResult & { documents?: any[] }>("list_documents", {
-          p_session_token: token,
-        });
-        const docs = Array.isArray(res2.documents) ? res2.documents : [];
+        const rows = await query(sql, params);
         return {
           ok: true,
           data: {
-            documents: docs.map((d: any) => ({
-              id: d.id,
-              councilId: d.unitId || account.unitId || "",
-              submissionId: d.submissionId || "",
-              name: d.name || "Untitled Document",
-              size: d.size || 0,
-              mime: d.mime || "application/octet-stream",
+            documents: rows.map((d: any) => ({
+              id: d.submission_id || d.storage_path,
+              councilId: d.requirement_item || account.unitId || "",
+              submissionId: d.submission_id || "",
+              name: d.original_name || "Untitled Document",
+              size: d.size_bytes || 0,
+              mime: d.mime_type || "application/octet-stream",
               uploadedBy: d.uploaded_by || account.id || "",
-              uploadedByName: d.uploaded_by_name || "Unknown",
-              uploadedAt: d.uploaded_at || new Date().toISOString(),
-              currentVersion: d.current_version || 1,
-              tags: d.tags || [],
-              classificationLabel: d.classification_label || "General",
-              versions: d.versions || [
+              uploadedByName: account.displayName || "Unknown",
+              uploadedAt: d.created_at || new Date().toISOString(),
+              currentVersion: 1,
+              tags: [],
+              classificationLabel: "General",
+              versions: [
                 {
                   version: 1,
-                  fileName: d.name || "Untitled Document",
-                  storedPath: d.stored_path || "",
-                  size: d.size || 0,
-                  mime: d.mime || "application/octet-stream",
+                  fileName: d.original_name || "Untitled Document",
+                  storedPath: d.storage_path || "",
+                  size: d.size_bytes || 0,
+                  mime: d.mime_type || "application/octet-stream",
                   uploadedBy: d.uploaded_by || account.id || "",
-                  uploadedByName: d.uploaded_by_name || "Unknown",
-                  uploadedAt: d.uploaded_at || new Date().toISOString(),
+                  uploadedByName: account.displayName || "Unknown",
+                  uploadedAt: d.created_at || new Date().toISOString(),
                 },
               ],
             })),
@@ -496,18 +525,170 @@ export function registerDocumentsRoute(app: Express): void {
     });
   });
 
-  app.post("/api/documents/upload", async (req, res) => {
-    await authedHandler(req, res, async (_token, _account, _role) => {
-      return { ok: false, message: "Document upload not yet implemented on this server.", status: 400 };
+  app.post(
+    "/api/documents/upload",
+    upload.single("file"),
+    async (req, res) => {
+      await authedHandler(req, res, async (token, account, role) => {
+        const file = (req as ExpressRequest & { file?: Express.Multer.File }).file;
+        const submissionId = (req as ExpressRequest & { body: Record<string, string> }).body.submissionId;
+        const slotKey = (req as ExpressRequest & { body: Record<string, string> }).body.slotKey;
+
+        if (!file || !submissionId) {
+          return { ok: false, message: "File and submissionId are required.", status: 400 };
+        }
+
+        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${file.originalname}`;
+
+        // Step 1: Claim the upload slot (creates document_uploads row + large object)
+        const claimResult = await callRpc<any>("claim_document_upload", {
+          p_session_token: token,
+          p_storage_path: storagePath,
+          p_original_name: file.originalname,
+          p_mime_type: file.mimetype,
+          p_size_bytes: file.buffer.length,
+        });
+
+        if (!claimResult.ok) {
+          return { ok: false, message: claimResult.reason || "Upload claim failed.", status: 400 };
+        }
+
+        // Step 2: Write the entire file as one chunk to the large object
+        const writeResult = await callRpc<any>("write_document_chunk", {
+          p_session_token: token,
+          p_storage_path: storagePath,
+          p_offset: 0,
+          p_chunk: file.buffer,
+          p_total_bytes: file.buffer.length,
+        });
+
+        if (!writeResult.ok) {
+          return { ok: false, message: writeResult.reason || "Upload write failed.", status: 400 };
+        }
+
+        // Step 3: Confirm the upload is complete
+        const confirmResult = await callRpc<any>("confirm_document_upload", {
+          p_session_token: token,
+          p_storage_path: storagePath,
+          p_actual_bytes: file.buffer.length,
+        });
+
+        if (!confirmResult.ok) {
+          return { ok: false, message: confirmResult.reason || "Upload confirm failed.", status: 400 };
+        }
+
+        return {
+          ok: true,
+          data: {
+            document: {
+              id: submissionId,
+              name: file.originalname,
+              slotKey: slotKey || "",
+              size: file.buffer.length,
+              mime: file.mimetype,
+              uploadedByName: account.displayName || "Unknown",
+              uploadedAt: new Date().toISOString(),
+            },
+          },
+        };
+      });
+    },
+  );
+
+  app.get("/api/documents/:id/preview", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        // Look up the document by submission_id (the frontend passes docId as submission id)
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.large_object_oid
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.item_submissions isub
+             ON isub.storage_path = du.storage_path
+           WHERE (isub.id = $1 OR du.storage_path = $1)
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+
+        // Read the large object data
+        const blobRows = await query(
+          `SELECT lo_get($1::oid) as data`,
+          [doc.large_object_oid],
+        );
+
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+
+        const buffer = Buffer.from(blobRows[0].data, "latin1");
+        res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
+        res.setHeader("Content-Length", String(buffer.length));
+        res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(doc.original_name || "document")}"`);
+        res.status(200).send(buffer);
+        return null; // signal that we already sent the response
+      } catch (error) {
+        console.error("[doc preview] error:", error);
+        return { ok: false, message: "Preview failed.", status: 500 };
+      }
     });
   });
 
-  app.get("/api/documents/:id/preview", async (req, res) => {
-    res.status(404).json({ ok: false, message: "Document preview not available." });
-  });
-
   app.get("/api/documents/:id/download", async (req, res) => {
-    res.status(404).json({ ok: false, message: "Document download not available." });
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.large_object_oid
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.item_submissions isub
+             ON isub.storage_path = du.storage_path
+           WHERE (isub.id = $1 OR du.storage_path = $1)
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [req.params.id, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+
+        const blobRows = await query(
+          `SELECT lo_get($1::oid) as data`,
+          [doc.large_object_oid],
+        );
+
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+
+        const buffer = Buffer.from(blobRows[0].data, "latin1");
+        res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
+        res.setHeader("Content-Length", String(buffer.length));
+        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(doc.original_name || "document")}"`);
+        res.status(200).send(buffer);
+        return null; // signal that we already sent the response
+      } catch (error) {
+        console.error("[doc download] error:", error);
+        return { ok: false, message: "Download failed.", status: 500 };
+      }
+    });
   });
 
   app.post("/api/documents/classify", async (_req, res) => {

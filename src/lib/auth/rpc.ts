@@ -78,6 +78,18 @@ function pool(): Pool {
   return globalForRpc.__smartgovRpcPool;
 }
 
+/**
+ * Direct SQL query helper for document lookups and other ad-hoc queries.
+ * Uses the same direct Postgres connection pool as `callRpc`.
+ */
+export async function query(
+  sql: string,
+  params: unknown[] = [],
+): Promise<any[]> {
+  const { rows } = await pool().query(sql, params);
+  return rows;
+}
+
 function signatures(): Map<string, RpcSignature[]> {
   if (!globalForRpc.__smartgovRpcSignatures) {
     globalForRpc.__smartgovRpcSignatures = new Map();
