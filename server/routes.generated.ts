@@ -66,8 +66,12 @@ import * as api_events_idRoute from "@/pages/api/events/[id]/route";
 import * as api_events_id_decisionRoute from "@/pages/api/events/[id]/decision/route";
 import * as api_events_id_cancelRoute from "@/pages/api/events/[id]/cancel/route";
 import * as api_events_id_budgetRoute from "@/pages/api/events/[id]/budget/route";
-import * as api_budget_allocationsRoute from "@/pages/api/budget/allocations/route";
-import * as api_budget_expensesRoute from "@/pages/api/budget/expenses/route";
+import * as api_auditRoute from "@/pages/api/audit/route";
+import * as api_complianceRoute from "@/pages/api/compliance/route";
+import * as api_compliance_council_remindRoute from "@/pages/api/compliance/[councilId]/remind/route";
+import * as api_alertsRoute from "@/pages/api/alerts/route";
+import * as api_alerts_settingsRoute from "@/pages/api/alerts/settings/route";
+import * as api_budget_allocationsRoute from "@/pages/api/budget/allocations/route";import * as api_budget_expensesRoute from "@/pages/api/budget/expenses/route";
 import * as api_budget_overviewRoute from "@/pages/api/budget/overview/route";
 import * as api_budget_periodsRoute from "@/pages/api/budget/periods/route";
 import * as api_budget_periods_idRoute from "@/pages/api/budget/periods/[id]/route";
@@ -90,6 +94,11 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/events/:id/decision", module: api_events_id_decisionRoute },
   { path: "/api/events/:id/cancel", module: api_events_id_cancelRoute },
   { path: "/api/events/:id/budget", module: api_events_id_budgetRoute },
+  { path: "/api/audit", module: api_auditRoute },
+  { path: "/api/compliance", module: api_complianceRoute },
+  { path: "/api/compliance/:councilId/remind", module: api_compliance_council_remindRoute },
+  { path: "/api/alerts", module: api_alertsRoute },
+  { path: "/api/alerts/settings", module: api_alerts_settingsRoute },
   { path: "/api/budget/allocations", module: api_budget_allocationsRoute },
   { path: "/api/budget/expenses", module: api_budget_expensesRoute },
   { path: "/api/budget/overview", module: api_budget_overviewRoute },

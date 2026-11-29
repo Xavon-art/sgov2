@@ -33,9 +33,15 @@ function formatPhp(n: number): string {
   return `₱${n.toLocaleString("en-PH")}`;
 }
 
-function formatShortDate(iso: string): string {
+function formatDateTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+    return new Date(iso).toLocaleString("en-PH", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
   } catch {
     return iso;
   }
@@ -52,40 +58,26 @@ export const CompliancePage: React.FC = () => {
   const [remindRow, setRemindRow] = useState<ComplianceRow | null>(null);
   const [remindMessage, setRemindMessage] = useState("");
   const [sendingReminder, setSendingReminder] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadCompliance = useCallback(async () => {
     try {
+      setLoading(true);
+      setError(null);
       const res = await fetch("/api/compliance", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load compliance");
-      const data = await res.json();
-      const allRows = data.compliance || [];
-
-      // Build set of activated invite unitIds so we only show LSGs this USG invited
-      let activatedInviteUnitIds: Set<string> = new Set();
-      try {
-        const invitesRes = await api.invites.list();
-        if (invitesRes.ok && invitesRes.invites) {
-          activatedInviteUnitIds = new Set(
-            invitesRes.invites
-              .filter((i: any) => i.status.toLowerCase() === "activated" && i.unitId)
-              .map((i: any) => i.unitId)
-          );
-        }
-      } catch {
-        // Invite list is optional — show all compliance rows if it fails
-      }
-
-      const filteredRows = activatedInviteUnitIds.size > 0
-        ? allRows.filter((row: any) => activatedInviteUnitIds.has(row.councilId))
-        : allRows;
-      setRows(filteredRows);
-    } catch {
-      // handled gracefully
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to load compliance.");
+      setRows(Array.isArray(data.compliance) ? data.compliance : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load compliance.");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadCompliance();
+    void loadCompliance();
   }, [loadCompliance, portal.pollTick]);
 
   const openRemindModal = (row: ComplianceRow) => {
@@ -103,13 +95,34 @@ export const CompliancePage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: remindMessage.trim() }),
       });
-      if (!res.ok) throw new Error("Failed to send reminder");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to send reminder.");
       pushToast("Reminder sent", `${remindRow.councilName} was notified.`, "success");
       setRemindRow(null);
       setRemindMessage("");
+      void loadCompliance();
       triggerRefresh();
     } catch (err) {
       pushToast("Reminder failed", err instanceof Error ? err.message : "Unable to send reminder.", "error");
+    } finally {
+      setSendingReminder(false);
+    }
+  };
+
+  const remindAll = async () => {
+    setSendingReminder(true);
+    try {
+      const res = await fetch("/api/compliance/all/remind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: remindMessage.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to send reminders.");
+      pushToast("Reminders sent", `${data.notified ?? 0} council account(s) notified.`, "success");
+      triggerRefresh();
+    } catch (err) {
+      pushToast("Reminder failed", err instanceof Error ? err.message : "Unable to send reminders.", "error");
     } finally {
       setSendingReminder(false);
     }
@@ -143,10 +156,11 @@ export const CompliancePage: React.FC = () => {
             {rows.length > 0 && (
               <button
                 type="button"
-                onClick={() => pushToast("Broadcast", "Reminder broadcast coming in next release.", "info")}
-                className="px-3 py-1.5 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] text-white text-[12px] font-semibold cursor-pointer"
+                onClick={() => void remindAll()}
+                disabled={sendingReminder}
+                className="px-3 py-1.5 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] disabled:opacity-60 text-white text-[12px] font-semibold cursor-pointer"
               >
-                Remind All
+                {sendingReminder ? "Sending…" : "Remind All"}
               </button>
             )}
           </div>
@@ -169,7 +183,7 @@ export const CompliancePage: React.FC = () => {
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
-                    No compliance data available.
+                    {loading ? "Loading compliance data…" : error ?? "No compliance data available."}
                   </td>
                 </tr>
               ) : (
@@ -261,76 +275,50 @@ export const CompliancePage: React.FC = () => {
 // ==================== 2. ALERTS ====================
 export const AlertsPage: React.FC = () => {
   const { pushToast, triggerRefresh } = useAuth();
-  const portal = usePortal();
-  const { can } = useScope();
+  const { isUsg, can } = useScope();
   const navigate = useNavigate();
 
+  const [alerts, setAlerts] = useState<Array<{
+    id: string;
+    category: string;
+    severity: "high" | "medium";
+    councilId: string;
+    councilName: string;
+    title: string;
+    detail: string;
+    linkPath: string;
+    createdAt: string;
+  }>>([]);
   const [settings, setSettings] = useState<AlertSettings>({
     verificationStuckDays: 5,
     liquidationOverdueDays: 7,
     upcomingDeadlineDays: 3,
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastMessage, setBroadcastMessage] = useState("");
+  const [broadcasting, setBroadcasting] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setLoading(true);
+      setError(null);
       const res = await fetch("/api/alerts", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load alerts");
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to load alerts.");
+      setAlerts(data.alerts ?? []);
       if (data.settings) setSettings(data.settings);
-    } catch {
-      // handled gracefully
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load alerts.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
-
-  const alerts = useMemo(() => {
-    const items: Array<{
-      id: string;
-      category: string;
-      severity: "high" | "medium";
-      councilId: string;
-      councilName: string;
-      title: string;
-      detail: string;
-      linkPath: string;
-    }> = [];
-    portal.councils.forEach((c: any) => {
-      const bud = portal.budgets.find((b: any) => b.councilId === c.id);
-      if (bud && bud.liquidationOverdueDays > 0) {
-        items.push({
-          id: `liq-${c.id}`,
-          category: "liquidation_overdue",
-          severity: "high",
-          councilId: c.id,
-          councilName: c.name,
-          title: "Liquidation overdue",
-          detail: `${bud.liquidationOverdueDays} days since last liquidation`,
-          linkPath: "/app/budget",
-        });
-      }
-    });
-    const stuck = portal.submissions.filter((s: any) => s.status === "In Verification");
-    stuck.forEach((s) => {
-      items.push({
-        id: `verif-${s.id}`,
-        category: "verification_stuck",
-        severity: "medium",
-        councilId: s.councilId,
-        councilName: portal.councils.find((c: any) => c.id === s.councilId)?.name || s.councilId,
-        title: "Verification stuck",
-        detail: `"${s.title}" has been in verification for several days`,
-        linkPath: `/app/verification/${s.id}`,
-      });
-    });
-    return items;
-  }, [portal.councils, portal.budgets, portal.submissions]);
 
   const updateSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -340,11 +328,41 @@ export const AlertsPage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
-      if (!res.ok) throw new Error("Failed to update settings");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to update settings.");
+      setSettings(data.settings ?? settings);
       pushToast("Alert settings updated", "Thresholds saved successfully.", "success");
-      triggerRefresh();
+      void load();
     } catch (err) {
       pushToast("Update failed", err instanceof Error ? err.message : "Unable to save settings.", "error");
+    }
+  };
+
+  const createBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastMessage.trim()) return;
+    setBroadcasting(true);
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "University Announcement",
+          body: broadcastMessage.trim(),
+          link: "/app",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to broadcast.");
+      pushToast("Broadcast sent", "Announcement delivered to all councils.", "success");
+      setBroadcastMessage("");
+      setBroadcastOpen(false);
+      void load();
+      triggerRefresh();
+    } catch (err) {
+      pushToast("Broadcast failed", err instanceof Error ? err.message : "Unable to send announcement.", "error");
+    } finally {
+      setBroadcasting(false);
     }
   };
 
@@ -353,27 +371,46 @@ export const AlertsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">SLA Alerts</h1>
-          <p className="text-[13px] text-[#4A6580] mt-1">Alert thresholds, broadcasts, and sentiment analysis.</p>
+          <p className="text-[13px] text-[#4A6580] mt-1">Alert thresholds, announcements, and council status.</p>
         </div>
-        {can.broadcastAnnouncement && (
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => pushToast("Broadcast", "Announcement broadcast coming in next release.", "info")}
-            className="px-4 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] text-[#0D2135] text-[12px] font-semibold cursor-pointer"
+            onClick={() => { void load(); pushToast("Alerts refreshed", "Showing latest SLA status.", "info"); }}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
           >
-            <Megaphone className="w-4 h-4 mr-2" />
-            Broadcast
+            <RotateCcw className="w-4 h-4" />
+            <span>Refresh</span>
           </button>
-        )}
+          {can.broadcastAnnouncement && (
+            <button
+              type="button"
+              onClick={() => setBroadcastOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] text-[#0D2135] text-[12px] font-semibold cursor-pointer"
+            >
+              <Megaphone className="w-4 h-4" />
+              <span>Announce</span>
+            </button>
+          )}
+        </div>
       </div>
 
+      {error && (
+        <div className="bg-white rounded-[16px] hairline-border p-4 text-[12px] text-[#A64545]">{error}</div>
+      )}
+
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-        <div className="px-5 py-4">
-          <h2 className="text-[15px] font-semibold text-[#0D2135]">Active Alerts</h2>
-          <p className="text-[12px] text-[#4A6580] mt-1">Live compliance and SLA alerts across all councils.</p>
+        <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
+          <div>
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Active Alerts</h2>
+            <p className="text-[12px] text-[#4A6580] mt-1">Live compliance and SLA alerts across all councils.</p>
+          </div>
+          <span className="text-[11px] text-[#7D8EA1]">{alerts.length} active</span>
         </div>
         <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-          {alerts.length === 0 ? (
+          {loading ? (
+            <div className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">Loading alerts…</div>
+          ) : alerts.length === 0 ? (
             <div className="px-5 py-8 text-center text-[#7D8EA1] text-[12px]">
               No active alerts. All councils are within SLA thresholds.
             </div>
@@ -385,13 +422,13 @@ export const AlertsPage: React.FC = () => {
                   <div>
                     <p className="text-[13px] font-medium text-[#0D2135]">{alert.title}</p>
                     <p className="text-[12px] text-[#4A6580]">
-                      {alert.councilName} · {alert.detail}
+                      {alert.councilName ? `${alert.councilName} · ` : ""}{alert.detail}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate(alert.linkPath)}
+                  onClick={() => alert.linkPath && navigate(alert.linkPath)}
                   className="text-[12px] font-semibold text-[#16324F] hover:underline cursor-pointer"
                 >
                   View →
@@ -442,13 +479,47 @@ export const AlertsPage: React.FC = () => {
           </div>
           <button
             type="submit"
-            disabled={loading}
             className="col-span-1 sm:col-span-3 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
           >
-            {loading ? "Saving…" : "Save Thresholds"}
+            Save Thresholds
           </button>
         </form>
       </section>
+
+      {broadcastOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-[#0D2135]/40" onClick={() => setBroadcastOpen(false)} />
+          <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
+            <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">Send Announcement</h3>
+            <p className="text-[13px] text-[#4A6580] mt-1">Deliver this announcement to all councils.</p>
+            <form onSubmit={createBroadcast} className="mt-4 space-y-3">
+              <textarea
+                rows={3}
+                value={broadcastMessage}
+                onChange={(e) => setBroadcastMessage(e.target.value)}
+                placeholder="Type your announcement…"
+                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
+              />
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setBroadcastOpen(false)}
+                  className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[12px] font-medium text-[#16324F] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={broadcasting}
+                  className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
+                >
+                  {broadcasting ? "Sending…" : "Send Announcement"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -795,28 +866,48 @@ export const CouncilManagementPage: React.FC = () => {
 // ==================== 4. AUDIT LOG ====================
 export const AuditLogPage: React.FC = () => {
   const { pushToast } = useAuth();
-  const portal = usePortal();
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [action, setAction] = useState("all");
 
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/audit", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load audit log");
-      const data = await res.json();
+      setError(null);
+      const res = await fetch("/api/audit?limit=300", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Failed to load the audit log.");
       setLogs(data.auditLog || []);
-    } catch {
-      // handled gracefully
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load the audit log.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  const actions = useMemo(
+    () => Array.from(new Set(logs.map((entry) => entry.action))).sort(),
+    [logs],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (action !== "all" && entry.action !== action) return false;
+      if (!needle) return true;
+      return [entry.actorName, entry.action, entry.entityType, entry.entityId, entry.summary]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [action, logs, query]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -825,11 +916,51 @@ export const AuditLogPage: React.FC = () => {
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Audit Log</h1>
           <p className="text-[13px] text-[#4A6580] mt-1">Append-only governance audit ledger of all portal actions.</p>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            void load();
+            pushToast("Audit log refreshed", "Showing the latest recorded actions.", "info");
+          }}
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
+        >
+          <RotateCcw className="w-4 h-4" />
+          Refresh
+        </button>
       </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search actor, action, or entity…"
+          className="w-full sm:max-w-xs px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px]"
+        />
+        <select
+          value={action}
+          onChange={(event) => setAction(event.target.value)}
+          className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] text-[#16324F]"
+        >
+          <option value="all">All actions</option>
+          {actions.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+        </select>
+        <span className="text-[11px] text-[#7D8EA1]">
+          {filtered.length} of {logs.length} entries
+        </span>
+      </div>
+
+      {error && (
+        <div className="bg-white rounded-[16px] hairline-border p-4 text-[12px] text-[#A64545]">{error}</div>
+      )}
 
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
         <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
           <h2 className="text-[15px] font-semibold text-[#0D2135]">Governance Audit Trail</h2>
+          {loading && <span className="text-[11px] text-[#7D8EA1]">Loading…</span>}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -843,21 +974,21 @@ export const AuditLogPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[rgba(22,50,79,0.08)] text-[13px]">
-              {logs.length === 0 ? (
+              {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
-                    No audit entries recorded yet.
+                    {loading ? "Loading the ledger…" : logs.length === 0 ? "No audit entries recorded yet." : "No entries match this filter."}
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => (
+                filtered.map((log) => (
                   <tr key={log.id} className="hover:bg-[#FAFAF7] transition-colors">
                     <td className="py-3.5 px-4 text-[#4A6580] font-mono text-[11px]">
-                      {formatShortDate(log.createdAt || new Date().toISOString())}
+                      {formatDateTime(log.createdAt || new Date().toISOString())}
                     </td>
                     <td className="py-3.5 px-4">
                       <p className="font-medium text-[#0D2135]">{log.actorName}</p>
-                      <p className="text-[11px] text-[#7D8EA1]">{log.actorRole}</p>
+                      <p className="text-[11px] text-[#7D8EA1]">{log.actorRole === "usg_president" ? "USG" : "LSG"}</p>
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="px-2 py-0.5 rounded-full bg-[#F4F2EA] text-[11px] font-semibold text-[#16324F]">
