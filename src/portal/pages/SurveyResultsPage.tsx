@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Download, Link2, Users } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Download, Link2, Trash2, Users } from "lucide-react";
 import { useAuth, useScope } from "../PortalContext";
 import { useRealtimeSignals } from "@/lib/realtime";
 
@@ -29,6 +29,7 @@ function textOf(value: unknown): string {
 
 export const SurveyResultsPage: React.FC = () => {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { isUsg } = useScope();
   const [survey, setSurvey] = useState<Record<string, any> | null>(null);
@@ -40,6 +41,9 @@ export const SurveyResultsPage: React.FC = () => {
   const [viewers, setViewers] = useState<string[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [toast, setToast] = useState("");
+  const [canDelete, setCanDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     const [detail, results] = await Promise.all([
@@ -48,6 +52,7 @@ export const SurveyResultsPage: React.FC = () => {
     ]);
     if (detail.ok) {
       setSurvey(detail.survey ?? null);
+      setCanDelete(Boolean(detail.canDelete));
       setQuestions(Array.isArray(detail.questions) ? detail.questions : []);
       setViewers(Array.isArray(detail.survey?.resultViewerIds) ? detail.survey.resultViewerIds : []);
     }
@@ -81,6 +86,15 @@ export const SurveyResultsPage: React.FC = () => {
     }).then((r) => r.json()).catch(() => ({ ok: false }));
     if (!res.ok) flash(res.message || "Could not update sharing.");
     else flash("Sharing updated");
+  };
+
+  const remove = async () => {
+    setDeleting(true);
+    const res = await fetch(`/api/surveys/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => r.json()).catch(() => ({ ok: false }));
+    setDeleting(false);
+    setConfirmDelete(false);
+    if (!res.ok) { flash(res.message || "Could not delete the survey."); return; }
+    navigate("/app/surveys");
   };
 
   const chart = useMemo(() => summary.filter((q) => q.section !== "identity").map((q) => {
@@ -123,6 +137,11 @@ export const SurveyResultsPage: React.FC = () => {
           <a href={`/api/surveys/${id}/export`} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#EAF2EC] font-semibold text-[#4F7A5A]">
             <Download className="w-3 h-3" /> Download Excel
           </a>
+          {canDelete && (
+            <button type="button" onClick={() => setConfirmDelete(true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#F7E4E4] font-semibold text-[#A64545] cursor-pointer">
+              <Trash2 className="w-3 h-3" /> Delete
+            </button>
+          )}
           {isUsg && (
             <button
               type="button"
@@ -226,6 +245,25 @@ export const SurveyResultsPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Delete this survey?</h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{survey.title}</strong> and its {total} response{total === 1 ? "" : "s"} will be permanently deleted. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setConfirmDelete(false)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
+              <button type="button" disabled={deleting} onClick={remove} className="px-4 py-2 rounded-[10px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+                {deleting ? "Deleting…" : "Delete survey"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-[10px] bg-[#16324F] text-white text-[12px] font-semibold shadow-lg">

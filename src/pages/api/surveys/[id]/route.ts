@@ -21,7 +21,8 @@ export async function GET(_request: Request, ctx: Ctx) {
       p_access_proof: null,
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
-    return NextResponse.json(res);
+    const canDelete = await callRpc<boolean>("can_delete_survey", { p_session_token: token, p_survey_id: id }).catch(() => false);
+    return NextResponse.json({ ...res, canDelete: Boolean(canDelete) });
   } catch (error) {
     console.error("[surveys:get]", error);
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
