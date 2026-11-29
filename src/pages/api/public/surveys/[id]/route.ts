@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { callRpc, type RpcResult } from "@/lib/auth/rpc";
 import { messageFor } from "@/lib/auth/messages";
 import { readSessionToken } from "@/lib/auth/session";
+import { sendBranded } from "@/lib/mail/send";
+import { surveyInviteEmail } from "@/lib/mail/templates";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +37,33 @@ export async function POST(request: Request, ctx: Ctx) {
   const token = await readSessionToken();
 
   try {
+    if (body.action === "invite") {
+      const email = (body.email ?? "").trim().toLowerCase();
+      const res = await callRpc<RpcResult & Record<string, unknown>>("create_survey_invite", {
+        p_survey_id: id,
+        p_email: email,
+      });
+      if (res.ok && res.token) {
+        const survey = (res.survey ?? {}) as { title?: string; description?: string };
+        const origin = new URL(request.url).origin;
+        const url = `${origin}/survey/${id}?invite=${String(res.token)}`;
+        try {
+          await sendBranded(
+            surveyInviteEmail({
+              to: email,
+              surveyTitle: survey.title ?? "Survey",
+              surveyDescription: survey.description ?? "",
+              url,
+            }),
+          );
+        } catch (error) {
+          console.error("[public:survey:invite-mail]", error);
+          return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+        }
+      }
+      return NextResponse.json(res, { status: res.ok ? 200 : 400 });
+    }
+
     if (body.action === "otp") {
       const res = await callRpc<RpcResult & Record<string, unknown>>("create_survey_otp", {
         p_survey_id: id,

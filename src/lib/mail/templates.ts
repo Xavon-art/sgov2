@@ -273,6 +273,40 @@ export function inviteEmail(opts: {
   return { to: opts.to, subject: `You're invited to ${opts.organizationName} — SmartGov`, html, text };
 }
 
+// ---------------------------------------------------------------- survey invite
+
+export function surveyInviteEmail(opts: {
+  to: string;
+  surveyTitle: string;
+  surveyDescription: string;
+  url: string;
+}): BrandedMail {
+  const html = shell({
+    preheader: `You are invited to answer ${opts.surveyTitle}.`,
+    body: [
+      eyebrow("Survey invitation"),
+      heading(opts.surveyTitle),
+      opts.surveyDescription ? paragraph(opts.surveyDescription) : "",
+      paragraph("Tap the button below to open the survey. The link works once and stops working after you submit."),
+      button(opts.url, "Answer survey"),
+      fallbackLink(opts.url),
+    ].join(""),
+    footnote: "You are receiving this because you entered this email on a SmartGov survey page.",
+  });
+
+  const text = [
+    "SURVEY INVITATION",
+    "",
+    opts.surveyTitle,
+    opts.surveyDescription,
+    "",
+    "Answer the survey (single use):",
+    opts.url,
+  ].filter(Boolean).join("\n");
+
+  return { to: opts.to, subject: `Survey invitation: ${opts.surveyTitle}`, html, text };
+}
+
 // ---------------------------------------------------------------- activation
 
 export function activationEmail(opts: {

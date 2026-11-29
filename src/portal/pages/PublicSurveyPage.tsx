@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 type Question = {
   id: string;
@@ -28,6 +28,8 @@ function isEmpty(value: unknown): boolean {
 
 export const PublicSurveyPage: React.FC = () => {
   const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const inviteToken = params.get("invite") ?? "";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [survey, setSurvey] = useState<Record<string, any> | null>(null);
@@ -42,6 +44,7 @@ export const PublicSurveyPage: React.FC = () => {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState("");
+  const [inviteSent, setInviteSent] = useState(false);
 
   const load = useCallback(async (mail: string, token: string) => {
     setLoading(true);
@@ -53,7 +56,7 @@ export const PublicSurveyPage: React.FC = () => {
       const data = await res.json();
       if (data.viewerEmail && !mail) setEmail(String(data.viewerEmail));
       if (data.alreadySubmitted) {
-        setBlocked("You already submitted a response for this survey.");
+        setBlocked("You've already finished answering this survey.");
       } else {
         setBlocked("");
       }
@@ -83,7 +86,33 @@ export const PublicSurveyPage: React.FC = () => {
     }
   }, [id]);
 
-  useEffect(() => { void load("", ""); }, [load]);
+  useEffect(() => { void load("", inviteToken); }, [load, inviteToken]);
+
+  const sendInvite = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/public/surveys/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "invite", email: email.trim() }),
+      }).then((r) => r.json());
+      if (!res.ok) {
+        throw new Error(
+          res.reason === "already_submitted"
+            ? "This email already answered this survey."
+            : res.reason === "invalid_email"
+              ? "Enter a valid email."
+              : "Could not send the survey link.",
+        );
+      }
+      setInviteSent(true);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send the survey link.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const sendCode = async () => {
     setBusy(true);
@@ -132,7 +161,7 @@ export const PublicSurveyPage: React.FC = () => {
       const res = await fetch(`/api/public/surveys/${encodeURIComponent(id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "submit", email, proof, answers }),
+        body: JSON.stringify({ action: "submit", email, proof: proof || inviteToken, answers }),
       }).then((r) => r.json());
       if (!res.ok) {
         if (res.reason === "already_submitted") {
@@ -184,20 +213,28 @@ export const PublicSurveyPage: React.FC = () => {
     );
   }
 
-  if (survey && survey.accessMode === "public" && !email.trim()) {
+  if (survey && survey.accessMode === "public" && !email.trim() && !inviteToken) {
+    if (inviteSent) {
+      return shell(
+        <div className="bg-white rounded-[16px] hairline-border p-8 text-center space-y-2">
+          <p className="text-[18px] font-semibold text-[#0D2135]">Check your email</p>
+          <p className="text-[13px] text-[#4A6580]">We sent the survey link to {email}. Open it to answer.</p>
+        </div>,
+      );
+    }
     return shell(
       <div className="bg-white rounded-[16px] hairline-border p-6 space-y-3">
         <h1 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">{survey.title ?? "Survey"}</h1>
-        <p className="text-[12px] text-[#4A6580]">Enter your email so we can record your response once.</p>
+        <p className="text-[12px] text-[#4A6580]">Enter your email and we will send you the survey link. The link works once.</p>
         <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className={field} />
         {error && <p className="text-[12px] font-semibold text-[#A64545]">{error}</p>}
         <button
           type="button"
           disabled={busy || !email.trim()}
-          onClick={() => { void load(email.trim(), ""); }}
+          onClick={sendInvite}
           className="w-full py-2.5 rounded-[10px] bg-[#16324F] text-white text-[13px] font-semibold disabled:opacity-50 cursor-pointer"
         >
-          {busy ? "Please wait…" : "Continue"}
+          {busy ? "Sending…" : "Email me the survey link"}
         </button>
       </div>,
     );
