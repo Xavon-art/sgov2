@@ -5,9 +5,7 @@ import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AppOutletContext } from "../AppLayout";
 import type { Submission, SubmissionStatus } from "../types";
 import { StatusPill } from "../components/ui/StatusPill";
-import { ProgressSteps } from "../components/ui/ProgressSteps";
 import { Timeline } from "../components/ui/Timeline";
-import { AiBadge } from "../components/ui/AiBadge";
 
 const PIPELINE_STAGES: SubmissionStatus[] = ["Received", "In Verification", "Revision Requested", "Approved"];
 
@@ -166,18 +164,6 @@ export const StatusTrackingPage: React.FC = () => {
               </p>
             </div>
           </div>
-
-          <section className="px-5 py-4 border-t border-[rgba(22,50,79,0.08)]">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-[14px] font-serif-title font-semibold text-[#0D2135]">Review Pipeline</h2>
-              <AiBadge label="SLA: 3 days per step" compact />
-            </div>
-            <ProgressSteps
-              steps={["Received", "Verification", "Requirements", "Decision"]}
-              currentStep={selectedSub.reviewStep || 1}
-              onSelectStep={() => pushToast("Review steps are managed in Verification & Feedback", "", "info")}
-            />
-          </section>
 
           <section className="px-5 py-4 border-t border-[rgba(22,50,79,0.08)]">
             <div className="flex items-center justify-between mb-3">
