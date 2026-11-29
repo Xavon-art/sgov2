@@ -26,6 +26,7 @@ import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
 import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
+import * as api_reports_executiveRoute from "@/pages/api/reports/executive/route";
 import * as api_tasks_id_closeRoute from "@/pages/api/tasks/[id]/close/route";
 import * as api_tasks_id_commentsRoute from "@/pages/api/tasks/[id]/comments/route";
 import * as api_tasks_id_decideRoute from "@/pages/api/tasks/[id]/decide/route";
@@ -111,6 +112,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/organization", module: api_organizationRoute },
   { path: "/api/portal/session", module: api_portal_sessionRoute },
+  { path: "/api/reports/executive", module: api_reports_executiveRoute },
   { path: "/api/tasks/:id/close", module: api_tasks_id_closeRoute },
   { path: "/api/tasks/:id/comments", module: api_tasks_id_commentsRoute },
   { path: "/api/tasks/:id/decide", module: api_tasks_id_decideRoute },
