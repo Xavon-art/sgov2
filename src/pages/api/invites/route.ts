@@ -29,6 +29,7 @@ export type InviteRow = {
   email: string;
   campusName: string;
   unitType: string;
+  unitId?: string | null;
   status: "pending" | "activated" | "expired";
   invitedBy: string;
   createdAt: string;
@@ -174,6 +175,7 @@ export async function POST(req: Request) {
       p_campus_name: campusName,
       p_unit_type: body.unitType ?? "lsg",
       p_unit_id: targetUnitId,
+      p_position_id: null,
     });
 
     if (!res.ok) {

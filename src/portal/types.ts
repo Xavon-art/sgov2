@@ -25,6 +25,7 @@ export interface Council {
   campus: string;
   type: CouncilType;
   description: string;
+  email?: string;
 }
 
 export interface PublicUser {

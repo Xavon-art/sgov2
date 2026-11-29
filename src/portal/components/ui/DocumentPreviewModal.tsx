@@ -10,30 +10,57 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   doc,
   onClose,
 }) => {
-  const [url, setUrl] = useState<string | null>(null);
+  const [renderedHtml, setRenderedHtml] = useState<string | null>(null);
+  const [renderState, setRenderState] = useState<"idle" | "loading" | "error">("idle");
+
+  const docId = doc?.id ?? "";
+  const name = doc?.name ?? "";
+  const lower = name.toLowerCase();
+  const isImage = /\.(png|jpe?g|gif|webp|bmp)$/.test(lower);
+  const isPdf = lower.endsWith(".pdf");
+  const isRichDoc =
+    lower.endsWith(".docx") ||
+    lower.endsWith(".txt") ||
+    lower.endsWith(".md") ||
+    lower.endsWith(".csv");
 
   useEffect(() => {
-    if (!doc) {
-      setUrl(null);
+    if (!docId || isImage || isPdf) {
+      setRenderedHtml(null);
+      setRenderState("idle");
       return;
     }
-    const downloadUrl = `/api/documents/${encodeURIComponent(doc.id)}/preview`;
-    const isPdfOrImg =
-      doc.name.toLowerCase().endsWith(".pdf") ||
-      doc.name.toLowerCase().endsWith(".png") ||
-      doc.name.toLowerCase().endsWith(".jpg") ||
-      doc.name.toLowerCase().endsWith(".jpeg");
-    if (!isPdfOrImg) {
-      setUrl(null);
+    if (!isRichDoc) {
+      setRenderedHtml(null);
+      setRenderState("error");
       return;
     }
-    setUrl(downloadUrl);
+    let active = true;
+    setRenderState("loading");
+    setRenderedHtml(null);
+    fetch(`/api/documents/preview-html?id=${encodeURIComponent(docId)}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("no preview");
+        const data = (await res.json()) as { html?: string };
+        if (!active) return;
+        setRenderedHtml(data.html ?? "");
+        setRenderState("idle");
+      })
+      .catch(() => {
+        if (active) setRenderState("error");
+      });
     return () => {
-      if (url) URL.revokeObjectURL(url);
+      active = false;
     };
-  }, [doc, url]);
+  }, [docId, isImage, isPdf, isRichDoc]);
 
   if (!doc) return null;
+
+  // The file endpoints take the document id as a query parameter; the id is the
+  // storage path, so it must be encoded rather than placed in the path segment.
+  const previewUrl = `/api/documents/preview?id=${encodeURIComponent(doc.id)}`;
+  const downloadUrl = `/api/documents/download?id=${encodeURIComponent(doc.id)}`;
+  const canPreview = isImage || isPdf || (isRichDoc && Boolean(renderedHtml));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
@@ -58,13 +85,43 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
           <FileText className="w-4 h-4" />
           <span className="font-medium text-[#0D2135]">{doc.name}</span>
         </div>
-        {url ? (
-          <div className="flex-1 flex items-center justify-center bg-[#F4F2EA] rounded-[10px] hairline-border">
-            <iframe
-              className="w-full h-[500px]"
-              src={url}
-              title={doc.name}
-            />
+        {isRichDoc ? (
+          <div className="flex-1 bg-[#F4F2EA] rounded-[10px] hairline-border overflow-hidden">
+            {renderState === "loading" ? (
+              <div className="h-[500px] flex items-center justify-center text-[13px] text-[#7D8EA1]">
+                Loading preview…
+              </div>
+            ) : renderedHtml ? (
+              <div
+                className="h-[500px] overflow-auto bg-white px-6 py-5 text-[13px] leading-relaxed text-[#0D2135] [&_h1]:text-[18px] [&_h1]:font-semibold [&_h2]:text-[16px] [&_h2]:font-semibold [&_h3]:text-[14px] [&_h3]:font-semibold [&_p]:mb-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[rgba(22,50,79,0.15)] [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-[rgba(22,50,79,0.15)] [&_th]:px-2 [&_th]:py-1 [&_th]:bg-[#FAFAF7] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                dangerouslySetInnerHTML={{ __html: renderedHtml }}
+              />
+            ) : (
+              <div className="h-[500px] flex flex-col items-center justify-center gap-2 px-6 text-center text-[#7D8EA1]">
+                <p>
+                  {renderState === "error"
+                    ? "Preview could not be generated for this file."
+                    : "Preview not available for this file type."}
+                </p>
+                <p className="text-[12px]">Use Download to open it.</p>
+              </div>
+            )}
+          </div>
+        ) : canPreview ? (
+          <div className="flex-1 flex items-center justify-center bg-[#F4F2EA] rounded-[10px] hairline-border overflow-hidden">
+            {isImage ? (
+              <img
+                src={previewUrl}
+                alt={doc.name}
+                className="max-h-[500px] w-auto max-w-full object-contain"
+              />
+            ) : (
+              <iframe
+                className="w-full h-[500px]"
+                src={previewUrl}
+                title={doc.name}
+              />
+            )}
           </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center py-10 text-[#7D8EA1]">
@@ -75,7 +132,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
           <button
             onClick={() => {
               const a = document.createElement("a");
-              a.href = `/api/documents/${encodeURIComponent(doc.id)}/download`;
+              a.href = downloadUrl;
               a.download = doc.name;
               document.body.appendChild(a);
               a.click();

@@ -86,10 +86,10 @@ function shortName(name: string): string {
 function mapSubmissionStatus(value: unknown): SubmissionStatus {
   const status = text(value).toLowerCase();
   if (status === "returned") return "Revision Requested";
-  if (status === "submitted") return "Received";
-  if (status === "approved") return "Approved";
+  if (status === "submitted" || status === "under_review") return "Received";
+  if (status === "approved" || status === "done") return "Approved";
   if (status === "rejected" || status === "declined") return "Rejected";
-  if (status === "draft") return "Draft";
+  if (status === "draft" || status === "pending") return "Draft";
   return "Received";
 }
 
@@ -129,16 +129,39 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
   const campus = text(account.campusName, "Sumacab Campus");
   const university = text(account.universityName, "NEUST");
 
-  const councils: Council[] = list(payload.units).map((unit) => {
+  const rawUnits = list(payload.units);
+  const unitNameById = new Map<string, string>(
+    rawUnits.map((unit) => [text(unit.id), text(unit.name)]),
+  );
+
+  const councils: Council[] = rawUnits.map((unit) => {
     const name = text(unit.name, "Local Council");
+    const seats = Array.isArray(unit.seats) ? unit.seats : [];
+    const accountEmails = Array.isArray(unit.emails)
+      ? unit.emails.map((value) => text(value)).filter(Boolean)
+      : [];
+    const seatEmail = seats.find((s: any) => s && s.email)?.email || "";
+    // A seat-less LSG invite has no row in `seats`, so the council's accounts are
+    // the reliable source; fall back to a seated officer's email when absent.
+    const email = accountEmails.length > 0 ? accountEmails.join(", ") : seatEmail;
+    const type = text(unit.unitType).toLowerCase() === "usg" ? "usg" : "lsg";
+    // A local council is invited under the campus/department location it serves,
+    // and that location is the name it was created with. A nested unit reports
+    // the unit it sits in; only the university-wide council uses the campus the
+    // signed-in account belongs to.
+    const parentId = text(unit.parentId);
+    const parentName = parentId ? unitNameById.get(parentId) ?? "" : "";
+    const location = text(unit.campusName);
+    const unitCampus = type === "usg" ? campus : parentName || location || name || campus;
     return {
       id: text(unit.id),
       slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "local-council",
       name,
       shortName: shortName(name),
-      campus,
-      type: text(unit.unitType).toLowerCase() === "usg" ? "usg" : "lsg",
+      campus: unitCampus,
+      type,
       description: "",
+      email,
     };
   });
 
@@ -200,6 +223,29 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
       reviewStep: 1,
     };
   });
+
+  // A USG assignment is stored as a task. Show the council's assignments in the
+  // same list so the officer who must submit can open and complete one.
+  if (!isUsg) {
+    for (const task of tasks) {
+      const id = text(task.id);
+      if (!id || submissions.some((existing) => existing.id === id)) continue;
+      const createdAt = timestamp(task.dueDate ?? now);
+      submissions.push({
+        id,
+        councilId: ownCouncilId,
+        refCode: `SG-${id.slice(0, 8).toUpperCase()}`,
+        title: text(task.title, "Assigned submission"),
+        docType: "General Requirement",
+        status: mapSubmissionStatus(task.mineStatus ?? "pending"),
+        reviewerComment: "",
+        submittedAt: createdAt,
+        updatedAt: createdAt,
+        createdAt,
+        reviewStep: 1,
+      });
+    }
+  }
 
   const budgets: Budget[] = budgetsRaw.map((item) => {
     const id = text(item.id);
@@ -325,7 +371,7 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     broadcastAnnouncement: isUsg && isAdmin,
     exportUniversityReport: isUsg,
     viewAdminPages: isUsg,
-    createDraft: true,
+    createDraft: isUsg,
     submitFinal: true,
     requestBudgetRelease: true,
   };

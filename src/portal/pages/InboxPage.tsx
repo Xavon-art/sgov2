@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, Send, SmilePlus, Trash2, Users, MessageSquare, Check, CheckCheck } from "lucide-react";
+import { Search, Send, SmilePlus, Trash2, Users, MessageSquare, Check, CheckCheck, ThumbsUp, Heart, Laugh, Star, Frown, Sparkles } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { useRealtimeSignals } from "@/lib/realtime";
 
 function formatMessageTime(iso: string): string {
   try {
@@ -29,7 +30,14 @@ function getInitials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase() || "").join("");
 }
 
-const INBOX_REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "👏"];
+const INBOX_REACTIONS = [
+  { key: "like", label: "Like", Icon: ThumbsUp },
+  { key: "love", label: "Love", Icon: Heart },
+  { key: "laugh", label: "Laugh", Icon: Laugh },
+  { key: "wow", label: "Wow", Icon: Star },
+  { key: "sad", label: "Sad", Icon: Frown },
+  { key: "clap", label: "Appreciate", Icon: Sparkles },
+];
 
 export const InboxPage: React.FC = () => {
   const { pushToast } = useAuth();
@@ -45,34 +53,60 @@ export const InboxPage: React.FC = () => {
   const [draftText, setDraftText] = useState("");
   const [sending, setSending] = useState(false);
   const [unsentConfirmId, setUnsentConfirmId] = useState<string | null>(null);
+  const [reactionPicker, setReactionPicker] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const hasLoadedRef = useRef(false);
+  const loadingThreadsRef = useRef(false);
+  const loadedThreadRef = useRef<string | null>(null);
+  const loadingMessagesRef = useRef(false);
+  const messageRequestRef = useRef(0);
 
   const loadThreads = useCallback(async () => {
+    if (loadingThreadsRef.current) return;
+    loadingThreadsRef.current = true;
     try {
-      setLoadingThreads(true);
+      if (!hasLoadedRef.current) setLoadingThreads(true);
       const res = await fetch("/api/inbox/overview", { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load threads");
       const data = await res.json();
-      setThreads(data.threads || []);
+      if (Array.isArray(data.threads)) {
+        setThreads(data.threads);
+        hasLoadedRef.current = true;
+      }
       window.dispatchEvent(new CustomEvent("smartgov:inbox-updated"));
     } catch {
-      // handled gracefully
+      // Keep the list that is already on screen.
     } finally {
+      loadingThreadsRef.current = false;
       setLoadingThreads(false);
     }
   }, []);
 
-  const loadMessages = useCallback(async (threadKey: string) => {
+  const loadMessages = useCallback(async (threadKey: string, opts?: { silent?: boolean }) => {
+    if (loadingMessagesRef.current && loadedThreadRef.current === threadKey) return;
+    loadingMessagesRef.current = true;
+    const firstLoad = loadedThreadRef.current !== threadKey;
+    const requestId = ++messageRequestRef.current;
     try {
-      setLoadingMessages(true);
+      // Only the first open of a thread shows the placeholder. Realtime pushes
+      // update the pane in place so it never blinks back to "Loading…".
+      if (firstLoad && !opts?.silent) setLoadingMessages(true);
       const res = await fetch(`/api/inbox/threads/${encodeURIComponent(threadKey)}/messages`, { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load messages");
       const data = await res.json();
-      setMessages(data.messages || []);
+      // A slower response for a thread the user already left must not win.
+      if (requestId !== messageRequestRef.current) return;
+      if (Array.isArray(data.messages)) {
+        setMessages(data.messages);
+        loadedThreadRef.current = threadKey;
+      }
     } catch {
-      // handled gracefully
+      // Keep whatever is already on screen.
     } finally {
-      setLoadingMessages(false);
+      if (requestId === messageRequestRef.current) {
+        loadingMessagesRef.current = false;
+        setLoadingMessages(false);
+      }
     }
   }, []);
 
@@ -88,6 +122,7 @@ export const InboxPage: React.FC = () => {
       if (!res.ok) throw new Error("Failed to send");
       setDraftText("");
       await loadMessages(threadKey);
+      await loadThreads();
       pushToast("Message sent", "Your message was delivered.", "success");
     } catch {
       pushToast("Send failed", "Unable to send message.", "error");
@@ -108,15 +143,65 @@ export const InboxPage: React.FC = () => {
     }
   };
 
+  const reactToMessage = async (messageId: string, reaction: string) => {
+    setReactionPicker(null);
+    try {
+      const res = await fetch(`/api/inbox/messages/${encodeURIComponent(messageId)}/reactions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reaction }),
+      });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.reactions)) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, reactions: data.reactions } : m)),
+        );
+      }
+    } catch {
+      pushToast("Reaction failed", "Unable to save reaction.", "error");
+    }
+  };
+
   useEffect(() => {
     loadThreads();
-    const timer = setInterval(loadThreads, 30000);
-    return () => clearInterval(timer);
   }, [loadThreads]);
 
   useEffect(() => {
     if (activeKey) loadMessages(activeKey);
   }, [activeKey, loadMessages]);
+
+  useRealtimeSignals(portal.user.id || null, ["message"], () => {
+    void loadThreads();
+    if (activeKey) void loadMessages(activeKey, { silent: true });
+  });
+
+  // Keep the newest message in view as realtime pushes arrive.
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "nearest" });
+  }, [messages.length, activeKey]);
+
+  // The reaction picker closes as soon as the user picks one, clicks elsewhere,
+  // or presses Escape.
+  useEffect(() => {
+    if (!reactionPicker) return;
+    const close = () => setReactionPicker(null);
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-reaction-picker]")) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [reactionPicker]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -200,6 +285,12 @@ export const InboxPage: React.FC = () => {
                 {messages.map((m) => {
                   const isOwn = m.senderId === (portal.user.id || "");
                   const isUnsent = m.unsent;
+                  const counts = m.reactions.reduce<Record<string, number>>((acc, r) => {
+                    acc[r.emoji] = (acc[r.emoji] ?? 0) + 1;
+                    return acc;
+                  }, {});
+                  const pickerOpen = reactionPicker === m.id;
+                  const myReaction = m.reactions.find((r) => r.userId === (portal.user.id || ""))?.emoji;
                   return (
                     <div
                       key={m.id}
@@ -212,19 +303,33 @@ export const InboxPage: React.FC = () => {
                           <span className="text-[10px] text-[rgba(22,50,79,0.5)] mt-1 block">{formatMessageTime(m.createdAt)}</span>
                         </div>
                         <div className="flex gap-1 mt-1">
-                          {INBOX_REACTION_EMOJIS.map((emoji) => {
-                            const hasReacted = m.reactions.some((r) => r.emoji === emoji);
+                          {Object.entries(counts).map(([key, count]) => {
+                            const meta = INBOX_REACTIONS.find((r) => r.key === key);
+                            const Icon = meta?.Icon ?? Star;
                             return (
-                              <button
-                                key={emoji}
-                                type="button"
-                                onClick={() => pushToast("Reaction", `Reacted ${emoji}`, "info")}
-                                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs transition-colors ${hasReacted ? "bg-[#E7D3A1] text-[#0D2135]" : "bg-[#FAFAF7] text-[#7D8EA1] hover:bg-[#16324F]/5"}`}
-                              >
-                                {emoji}
+                              <button key={key} type="button" title={meta?.label ?? key} onClick={() => reactToMessage(m.id, key)}
+                                className={`h-6 px-1.5 rounded-full flex items-center gap-1 text-[10px] ${key === myReaction ? "bg-[#E7D3A1]/60 text-[#0D2135] font-semibold" : "bg-[#FAFAF7] text-[#4A6580]"}`}>
+                                <Icon className="w-3.5 h-3.5" />
+                                <span>{count}</span>
                               </button>
                             );
                           })}
+                          {!isUnsent && (
+                            <button type="button" title="React" data-reaction-picker onClick={() => setReactionPicker(pickerOpen ? null : m.id)}
+                              className="w-6 h-6 rounded-full flex items-center justify-center bg-[#FAFAF7] text-[#7D8EA1]">
+                              <SmilePlus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {pickerOpen && (
+                            <div data-reaction-picker className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-white hairline-border">
+                              {INBOX_REACTIONS.map(({ key, label, Icon }) => (
+                                <button key={key} type="button" title={label} onClick={() => reactToMessage(m.id, key)}
+                                  className={`w-6 h-6 rounded-full flex items-center justify-center ${key === myReaction ? "bg-[#E7D3A1]/60 text-[#0D2135]" : "text-[#4A6580] hover:bg-[#F4F2EA]"}`}>
+                                  <Icon className="w-3.5 h-3.5" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           {!isUnsent && (
                             <button
                               type="button"

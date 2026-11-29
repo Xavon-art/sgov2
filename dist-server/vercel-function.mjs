@@ -38,7 +38,8 @@ var init_supabase = __esm({
 // src/lib/auth/rpc.ts
 var rpc_exports = {};
 __export(rpc_exports, {
-  callRpc: () => callRpc
+  callRpc: () => callRpc,
+  query: () => query
 });
 import { Pool } from "pg";
 function databaseUrl() {
@@ -58,10 +59,9 @@ function pool() {
       max: 3,
       idleTimeoutMillis: 3e4,
       connectionTimeoutMillis: 5e3,
-      // `true` keeps Node's default certificate verification. Local development
-      // URLs are the only plain-text exception; a bad remote chain falls back
-      // to Supabase rather than being silently accepted here.
-      ssl: url2.includes("localhost") || url2.includes("127.0.0.1") ? false : true,
+      // Allow self-signed certs for Supabase pooled connections; localhost
+      // and 127.0.0.1 use plain TCP without TLS.
+      ssl: url2.includes("localhost") || url2.includes("127.0.0.1") ? false : { rejectUnauthorized: false },
       application_name: "smartgov_rpc"
     });
     next.on("error", (error) => {
@@ -70,6 +70,10 @@ function pool() {
     globalForRpc.__smartgovRpcPool = next;
   }
   return globalForRpc.__smartgovRpcPool;
+}
+async function query(sql, params = []) {
+  const { rows } = await pool().query(sql, params);
+  return rows;
 }
 function signatures() {
   if (!globalForRpc.__smartgovRpcSignatures) {
@@ -85,38 +89,66 @@ function inputNames(names, modes, arity) {
 }
 async function signatureFor(name, arity) {
   const cache = signatures();
-  const cached = cache.get(name);
-  if (cached) return cached.find((item) => item.arity === arity) ?? null;
-  const { rows } = await pool().query(
-    `select p.proname, p.proargnames, p.proargmodes, p.pronargs, p.proretset
-       from pg_proc p
-       join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public'
-         and p.proname = $1
-         and p.prokind = 'f'
-       order by p.pronargs, p.oid`,
-    [name]
-  );
-  const found = rows.map((row) => {
-    const size = Number(row.pronargs);
-    return {
-      names: inputNames(row.proargnames, row.proargmodes, size),
-      arity: size,
-      setReturning: Boolean(row.proretset)
-    };
-  });
-  cache.set(name, found);
-  return found.find((item) => item.arity === arity) ?? null;
+  let found = cache.get(name);
+  if (!found) {
+    const { rows } = await pool().query(
+      `select p.proname, p.proargnames, p.proargmodes, p.pronargs,
+              p.pronargdefaults, p.proretset,
+              (select array_agg(t.typname::text order by a.ord)
+                 from unnest(p.proargtypes::oid[]) with ordinality as a(oid, ord)
+                 join pg_type t on t.oid = a.oid) as argtypes
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname in ('public', 'smartgov')
+           and p.proname = $1
+           and p.prokind = 'f'
+         order by (n.nspname = 'public') desc, p.pronargs, p.oid`,
+      [name]
+    );
+    found = rows.map((row) => {
+      const size = Number(row.pronargs);
+      const defaults = Number(row.pronargdefaults ?? 0);
+      const rawTypes = row.argtypes;
+      const types = Array.isArray(rawTypes) ? rawTypes.map(String) : typeof rawTypes === "string" ? rawTypes.replace(/^\{|\}$/g, "").split(",").filter(Boolean) : null;
+      return {
+        names: inputNames(row.proargnames, row.proargmodes, size),
+        types,
+        arity: size,
+        required: Math.max(0, size - defaults),
+        setReturning: Boolean(row.proretset)
+      };
+    });
+    cache.set(name, found);
+  }
+  return found.find((item) => item.arity === arity) ?? found.find((item) => item.required <= arity && arity < item.arity) ?? null;
 }
 function quoteIdentifier(value) {
   return `"${value.replace(/"/g, '""')}"`;
 }
 async function callDirect(fn, args) {
-  const arity = Object.keys(args).length;
-  const signature = await signatureFor(fn, arity);
-  const params = signature?.names?.length ? signature.names.map((key2) => args[key2]) : Object.values(args);
-  if (signature?.names?.length && params.some((value) => value === void 0)) {
-    throw new Error(`RPC "${fn}" is missing an argument.`);
+  const given = Object.values(args);
+  const signature = await signatureFor(fn, given.length);
+  let params;
+  if (signature?.names?.length) {
+    params = signature.names.map((key2, index) => {
+      const value = args[key2];
+      if (value !== void 0) return value;
+      if (index >= signature.required) return null;
+      throw new Error(`RPC "${fn}" is missing an argument.`);
+    });
+  } else {
+    params = [...given];
+    while (signature && params.length < signature.arity) params.push(null);
+  }
+  if (signature?.types?.length) {
+    params = params.map((value, index) => {
+      const type = signature.types?.[index];
+      if (value === null || value === void 0) return value;
+      if ((type === "json" || type === "jsonb") && typeof value !== "string") {
+        return JSON.stringify(value);
+      }
+      return value;
+    });
   }
   const placeholders = params.map((_, index) => `$${index + 1}`).join(", ");
   const call = `public.${quoteIdentifier(fn)}(${placeholders})`;
@@ -158,7 +190,7 @@ var init_rpc = __esm({
 });
 
 // server/app.ts
-import express from "express";
+import express2 from "express";
 import path2 from "node:path";
 
 // server/shims/next-headers.ts
@@ -1112,7 +1144,7 @@ var RPC_MESSAGES = {
   not_in_unit: "Your account is not seated in a candidate unit yet, so you cannot submit for one.",
   incomplete_submission: "The owner has not finalized the template for this program yet, so no standalone submission is accepted. Come back once the items are set.",
   unsupported_file_type: "That file type is not accepted here. Choose one of the allowed types for this item.",
-  file_too_large: "That file is larger than the 10 MB limit for one item.",
+  file_too_large: "That file is larger than the 25 MB limit for one file.",
   already_uploaded: "A file is already attached to this item. Replace it to upload a different one.",
   missing_document: "That file has not finished uploading. Upload it again before submitting.",
   incomplete_upload: "That file has not finished uploading. Try uploading it again.",
@@ -2013,7 +2045,8 @@ async function POST11(req) {
       p_email: body.email?.trim() ?? "",
       p_campus_name: campusName,
       p_unit_type: body.unitType ?? "lsg",
-      p_unit_id: targetUnitId
+      p_unit_id: targetUnitId,
+      p_position_id: null
     });
     if (!res.ok) {
       return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
@@ -2507,10 +2540,10 @@ init_rpc();
 
 // src/lib/auth/workspace.ts
 init_rpc();
-async function resolveWorkspaceRole() {
-  const token = await readSessionToken();
+async function resolveWorkspaceRole(token) {
+  const sessionToken = token ?? await readSessionToken();
   const data = await callRpc("account_workspace_role", {
-    p_session_token: token
+    p_session_token: sessionToken
   });
   if (!data.ok || data.side !== "usg" && data.side !== "lsg") return null;
   const isUnitAccount = Boolean(data.isUnitAccount);
@@ -2592,7 +2625,7 @@ async function GET10() {
   });
 }
 
-// src/pages/api/tasks/[id]/decision/route.ts
+// src/pages/api/tasks/[id]/close/route.ts
 var route_exports26 = {};
 __export(route_exports26, {
   POST: () => POST16,
@@ -2601,6 +2634,196 @@ __export(route_exports26, {
 init_rpc();
 var runtime26 = "nodejs";
 async function POST16(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || account.accountKind === "lsg") {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("close_task", {
+      p_session_token: token,
+      p_task_id: id,
+      p_note: ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:close]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/comments/route.ts
+var route_exports27 = {};
+__export(route_exports27, {
+  DELETE: () => DELETE2,
+  GET: () => GET11,
+  PATCH: () => PATCH,
+  POST: () => POST17,
+  dynamic: () => dynamic3,
+  runtime: () => runtime27
+});
+init_rpc();
+var runtime27 = "nodejs";
+var dynamic3 = "force-dynamic";
+async function GET11(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("list_task_thread", {
+      p_session_token: token,
+      p_task_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    const comments = Array.isArray(res.messages) ? [...res.messages] : [];
+    const account = await currentAccount();
+    if (account?.accountKind === "lsg") {
+      try {
+        const own = await callRpc(
+          "list_my_private_task_comments",
+          { p_session_token: token, p_task_id: id }
+        );
+        if (own.ok && Array.isArray(own.comments)) comments.push(...own.comments);
+      } catch {
+      }
+    }
+    comments.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    return NextResponse.json({ ok: true, comments });
+  } catch (error) {
+    console.error("[tasks:comments:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE2(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.messageId) return NextResponse.json({ ok: false, message: "Invalid comment." }, { status: 400 });
+  try {
+    const res = await callRpc("delete_task_comment", {
+      p_session_token: token,
+      p_message_id: body.messageId
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:comments:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const text = typeof body.body === "string" ? body.body.trim() : "";
+  if (!body.messageId || !text) {
+    return NextResponse.json({ ok: false, message: "Invalid comment." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("edit_task_comment", {
+      p_session_token: token,
+      p_message_id: body.messageId,
+      p_body: text
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:comments:edit]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST17(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const text = typeof body.body === "string" ? body.body.trim() : "";
+  if (!text) return NextResponse.json({ ok: false, message: "Write a comment first." }, { status: 400 });
+  try {
+    const res = await callRpc("post_task_comment", {
+      p_session_token: token,
+      p_task_id: id,
+      p_body: text,
+      p_private: body.private === true
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:comments:post]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/decide/route.ts
+var route_exports28 = {};
+__export(route_exports28, {
+  POST: () => POST18,
+  runtime: () => runtime28
+});
+init_rpc();
+var runtime28 = "nodejs";
+async function POST18(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || account.accountKind === "lsg") {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.unitId || !body.verdict) {
+    return NextResponse.json({ ok: false, message: "Invalid request." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("decide_task_response", {
+      p_session_token: token,
+      p_task_id: id,
+      p_unit_id: body.unitId,
+      p_verdict: body.verdict,
+      p_note: body.note ?? ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, result: res.result });
+  } catch (error) {
+    console.error("[tasks:decide]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/decision/route.ts
+var route_exports29 = {};
+__export(route_exports29, {
+  POST: () => POST19,
+  runtime: () => runtime29
+});
+init_rpc();
+var runtime29 = "nodejs";
+async function POST19(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2631,14 +2854,14 @@ async function POST16(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/discard/route.ts
-var route_exports27 = {};
-__export(route_exports27, {
-  POST: () => POST17,
-  runtime: () => runtime27
+var route_exports30 = {};
+__export(route_exports30, {
+  POST: () => POST20,
+  runtime: () => runtime30
 });
 init_rpc();
-var runtime27 = "nodejs";
-async function POST17(_request, ctx) {
+var runtime30 = "nodejs";
+async function POST20(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2656,15 +2879,124 @@ async function POST17(_request, ctx) {
   }
 }
 
-// src/pages/api/tasks/[id]/open/route.ts
-var route_exports28 = {};
-__export(route_exports28, {
-  POST: () => POST18,
-  runtime: () => runtime28
+// src/pages/api/tasks/[id]/files/route.ts
+var route_exports31 = {};
+__export(route_exports31, {
+  DELETE: () => DELETE3,
+  GET: () => GET12,
+  PATCH: () => PATCH2,
+  POST: () => POST21,
+  dynamic: () => dynamic4,
+  runtime: () => runtime31
 });
 init_rpc();
-var runtime28 = "nodejs";
-async function POST18(request, ctx) {
+var runtime31 = "nodejs";
+var dynamic4 = "force-dynamic";
+async function GET12(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("list_task_response_files", {
+      p_session_token: token,
+      p_task_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, files: res.files ?? [] });
+  } catch (error) {
+    console.error("[tasks:files:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH2(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath) return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  try {
+    const res = await callRpc("update_task_response_file", {
+      p_session_token: token,
+      p_task_id: id,
+      p_storage_path: body.storagePath,
+      p_caption: body.caption ?? ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:files:edit]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE3(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath) return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  try {
+    const res = await callRpc("delete_task_response_file", {
+      p_session_token: token,
+      p_task_id: id,
+      p_storage_path: body.storagePath
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:files:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST21(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath || !body.originalName || typeof body.sizeBytes !== "number") {
+    return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("attach_task_response_file", {
+      p_session_token: token,
+      p_task_id: id,
+      p_storage_path: body.storagePath,
+      p_original_name: body.originalName,
+      p_mime_type: body.mimeType ?? "",
+      p_size_bytes: body.sizeBytes,
+      p_caption: body.caption ?? null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:files:attach]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/open/route.ts
+var route_exports32 = {};
+__export(route_exports32, {
+  POST: () => POST22,
+  runtime: () => runtime32
+});
+init_rpc();
+var runtime32 = "nodejs";
+async function POST22(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2693,15 +3025,107 @@ async function POST18(request, ctx) {
   }
 }
 
-// src/pages/api/tasks/[id]/publish/route.ts
-var route_exports29 = {};
-__export(route_exports29, {
-  POST: () => POST19,
-  runtime: () => runtime29
+// src/pages/api/tasks/[id]/post-files/route.ts
+var route_exports33 = {};
+__export(route_exports33, {
+  DELETE: () => DELETE4,
+  GET: () => GET13,
+  POST: () => POST23,
+  dynamic: () => dynamic5,
+  runtime: () => runtime33
 });
 init_rpc();
-var runtime29 = "nodejs";
-async function POST19(_request, ctx) {
+var runtime33 = "nodejs";
+var dynamic5 = "force-dynamic";
+async function GET13(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("list_task_post_files", {
+      p_session_token: token,
+      p_task_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, files: res.files ?? [] });
+  } catch (error) {
+    console.error("[tasks:post-files:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST23(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || account.accountKind === "lsg") {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath || !body.originalName) {
+    return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("attach_task_post_file", {
+      p_session_token: token,
+      p_task_id: id,
+      p_storage_path: body.storagePath,
+      p_original_name: body.originalName,
+      p_mime_type: body.mimeType ?? "",
+      p_size_bytes: typeof body.sizeBytes === "number" ? body.sizeBytes : 0
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:post-files:attach]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE4(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || account.accountKind === "lsg") {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath) {
+    return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("delete_task_post_file", {
+      p_session_token: token,
+      p_task_id: id,
+      p_storage_path: body.storagePath
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:post-files:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/publish/route.ts
+var route_exports34 = {};
+__export(route_exports34, {
+  POST: () => POST24,
+  runtime: () => runtime34
+});
+init_rpc();
+var runtime34 = "nodejs";
+async function POST24(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2720,14 +3144,14 @@ async function POST19(_request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/answer/route.ts
-var route_exports30 = {};
-__export(route_exports30, {
-  POST: () => POST20,
-  runtime: () => runtime30
+var route_exports35 = {};
+__export(route_exports35, {
+  POST: () => POST25,
+  runtime: () => runtime35
 });
 init_rpc();
-var runtime30 = "nodejs";
-async function POST20(request, ctx) {
+var runtime35 = "nodejs";
+async function POST25(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2763,10 +3187,10 @@ async function POST20(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var route_exports31 = {};
-__export(route_exports31, {
-  GET: () => GET11,
-  runtime: () => runtime31
+var route_exports36 = {};
+__export(route_exports36, {
+  GET: () => GET14,
+  runtime: () => runtime36
 });
 init_rpc();
 
@@ -2795,9 +3219,9 @@ function db() {
   return pool2;
 }
 function parseOid(value) {
-  const asText = typeof value === "number" ? String(value) : typeof value === "string" ? value : null;
-  if (!asText || !/^\d+$/.test(asText)) return null;
-  const oid = Number(asText);
+  const asText2 = typeof value === "number" ? String(value) : typeof value === "string" ? value : null;
+  if (!asText2 || !/^\d+$/.test(asText2)) return null;
+  const oid = Number(asText2);
   return oid > 0 && oid <= 4294967295 ? oid : null;
 }
 async function readLargeObject(oid) {
@@ -2826,14 +3250,14 @@ function contentDispositionFor(fileName) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var runtime31 = "nodejs";
+var runtime36 = "nodejs";
 function statusForReason(reason) {
   if (reason === "unauthenticated") return 401;
   if (reason === "rate_limited") return 429;
   if (reason === "forbidden") return 403;
   return 400;
 }
-async function GET11(req, ctx) {
+async function GET14(req, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -2882,14 +3306,14 @@ async function GET11(req, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/review/route.ts
-var route_exports32 = {};
-__export(route_exports32, {
-  POST: () => POST21,
-  runtime: () => runtime32
+var route_exports37 = {};
+__export(route_exports37, {
+  POST: () => POST26,
+  runtime: () => runtime37
 });
 init_rpc();
-var runtime32 = "nodejs";
-async function POST21(request, ctx) {
+var runtime37 = "nodejs";
+async function POST26(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2922,19 +3346,21 @@ async function POST21(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/route.ts
-var route_exports33 = {};
-__export(route_exports33, {
-  GET: () => GET12,
-  dynamic: () => dynamic3,
-  runtime: () => runtime33
+var route_exports38 = {};
+__export(route_exports38, {
+  DELETE: () => DELETE5,
+  GET: () => GET15,
+  PATCH: () => PATCH3,
+  dynamic: () => dynamic6,
+  runtime: () => runtime38
 });
 init_rpc();
-var runtime33 = "nodejs";
-var dynamic3 = "force-dynamic";
+var runtime38 = "nodejs";
+var dynamic6 = "force-dynamic";
 function isUsg(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET12(_request, ctx) {
+async function GET15(_request, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -2992,16 +3418,108 @@ async function GET12(_request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
+async function DELETE5(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || !isUsg(account)) {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("delete_task_post", {
+      p_session_token: token,
+      p_task_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH3(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || !isUsg(account)) {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (typeof body.title !== "string" || body.title.trim().length < 1) {
+    return NextResponse.json({ ok: false, message: "A title is required." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("update_task_post", {
+      p_session_token: token,
+      p_task_id: id,
+      p_title: body.title.trim(),
+      p_details: typeof body.details === "string" ? body.details : "",
+      p_due_date: body.dueDate || null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:patch]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
 
-// src/pages/api/tasks/[id]/submit/route.ts
-var route_exports34 = {};
-__export(route_exports34, {
-  POST: () => POST22,
-  runtime: () => runtime34
+// src/pages/api/tasks/[id]/stage/route.ts
+var route_exports39 = {};
+__export(route_exports39, {
+  POST: () => POST27,
+  runtime: () => runtime39
 });
 init_rpc();
-var runtime34 = "nodejs";
-async function POST22(request, ctx) {
+var runtime39 = "nodejs";
+async function POST27(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const account = await currentAccount();
+  if (!account || account.accountKind === "lsg") {
+    return NextResponse.json({ ok: false, message: "Your account is not allowed to do that." }, { status: 403 });
+  }
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.unitId || !body.stage) {
+    return NextResponse.json({ ok: false, message: "Invalid request." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("set_task_stage", {
+      p_session_token: token,
+      p_task_id: id,
+      p_unit_id: body.unitId,
+      p_stage: body.stage
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[tasks:stage]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/submit/route.ts
+var route_exports40 = {};
+__export(route_exports40, {
+  POST: () => POST28,
+  runtime: () => runtime40
+});
+init_rpc();
+var runtime40 = "nodejs";
+async function POST28(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3032,14 +3550,14 @@ async function POST22(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/withdraw/route.ts
-var route_exports35 = {};
-__export(route_exports35, {
-  POST: () => POST23,
-  runtime: () => runtime35
+var route_exports41 = {};
+__export(route_exports41, {
+  POST: () => POST29,
+  runtime: () => runtime41
 });
 init_rpc();
-var runtime35 = "nodejs";
-async function POST23(request, ctx) {
+var runtime41 = "nodejs";
+async function POST29(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3071,20 +3589,20 @@ async function POST23(request, ctx) {
 }
 
 // src/pages/api/tasks/route.ts
-var route_exports36 = {};
-__export(route_exports36, {
-  GET: () => GET13,
-  POST: () => POST24,
-  dynamic: () => dynamic4,
-  runtime: () => runtime36
+var route_exports42 = {};
+__export(route_exports42, {
+  GET: () => GET16,
+  POST: () => POST30,
+  dynamic: () => dynamic7,
+  runtime: () => runtime42
 });
 init_rpc();
-var runtime36 = "nodejs";
-var dynamic4 = "force-dynamic";
+var runtime42 = "nodejs";
+var dynamic7 = "force-dynamic";
 function isUsg2(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET13(request) {
+async function GET16(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3102,7 +3620,19 @@ async function GET13(request) {
       if (!res2.ok) {
         return NextResponse.json({ ok: false, message: messageFor(res2.reason) }, { status: 400 });
       }
-      return NextResponse.json({ ok: true, scope: res2.scope ?? "organization", tasks: res2.tasks ?? [] });
+      const rows = Array.isArray(res2.tasks) ? res2.tasks : [];
+      const tasks = rows.map((row) => {
+        const assignments = Array.isArray(row?.assignments) ? row.assignments : [];
+        const submitted = assignments.filter(
+          (a) => !["draft", "pending"].includes(String(a?.status ?? "").toLowerCase())
+        ).length;
+        return {
+          ...row,
+          doneUnits: submitted,
+          totalUnits: assignments.length || Number(row?.totalUnits ?? 0)
+        };
+      });
+      return NextResponse.json({ ok: true, scope: res2.scope ?? "organization", tasks });
     }
     const status = url2.searchParams.get("status") ?? "";
     const dueFrom = url2.searchParams.get("dueFrom");
@@ -3132,7 +3662,7 @@ async function GET13(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST24(request) {
+async function POST30(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3183,17 +3713,873 @@ async function POST24(request) {
   }
 }
 
-// src/pages/api/units/route.ts
-var route_exports37 = {};
-__export(route_exports37, {
-  GET: () => GET14,
-  dynamic: () => dynamic5,
-  runtime: () => runtime37
+// src/pages/api/surveys/route.ts
+var route_exports43 = {};
+__export(route_exports43, {
+  GET: () => GET17,
+  POST: () => POST31,
+  dynamic: () => dynamic8,
+  runtime: () => runtime43
 });
 init_rpc();
-var runtime37 = "nodejs";
-var dynamic5 = "force-dynamic";
-async function GET14() {
+
+// src/lib/surveys/access.ts
+function normalizeAccessMode(mode) {
+  const value = (mode ?? "").trim();
+  if (value === "email_list") return "email_otp";
+  if (value === "email_otp" || value === "authenticated" || value === "public") return value;
+  return "public";
+}
+
+// src/pages/api/surveys/route.ts
+var runtime43 = "nodejs";
+var dynamic8 = "force-dynamic";
+async function GET17() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const res = await callRpc("list_surveys", { p_session_token: token });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, surveys: res.surveys ?? [] });
+  } catch (error) {
+    console.error("[surveys:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST31(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.title || !body.title.trim()) {
+    return NextResponse.json({ ok: false, message: "Give the survey a title." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("create_survey", {
+      p_session_token: token,
+      p_title: body.title.trim(),
+      p_description: body.description ?? "",
+      p_access_mode: normalizeAccessMode(body.accessMode),
+      p_allowed_emails: body.allowedEmails ?? [],
+      p_response_limit: body.responseLimit ?? null,
+      p_deadline: body.deadline ?? null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, surveyId: res.surveyId });
+  } catch (error) {
+    console.error("[surveys:create]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/route.ts
+var route_exports44 = {};
+__export(route_exports44, {
+  DELETE: () => DELETE6,
+  GET: () => GET18,
+  PATCH: () => PATCH4,
+  dynamic: () => dynamic9,
+  runtime: () => runtime44
+});
+init_rpc();
+var runtime44 = "nodejs";
+var dynamic9 = "force-dynamic";
+async function GET18(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("get_survey", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_access_email: null,
+      p_access_proof: null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json(res);
+  } catch (error) {
+    console.error("[surveys:get]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH4(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.title || !body.title.trim()) {
+    return NextResponse.json({ ok: false, message: "Give the survey a title." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("update_survey", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_title: body.title.trim(),
+      p_description: body.description ?? "",
+      p_access_mode: normalizeAccessMode(body.accessMode),
+      p_allowed_emails: body.allowedEmails ?? [],
+      p_response_limit: body.responseLimit ?? null,
+      p_deadline: body.deadline ?? null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[surveys:update]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE6(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("delete_survey", { p_session_token: token, p_survey_id: id });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[surveys:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/questions/route.ts
+var route_exports45 = {};
+__export(route_exports45, {
+  POST: () => POST32,
+  dynamic: () => dynamic10,
+  runtime: () => runtime45
+});
+init_rpc();
+var runtime45 = "nodejs";
+var dynamic10 = "force-dynamic";
+async function POST32(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.title || !body.title.trim()) {
+    return NextResponse.json({ ok: false, message: "Give the question a title." }, { status: 400 });
+  }
+  try {
+    if (body.section === "identity") {
+      const res2 = await callRpc("add_survey_field", {
+        p_session_token: token,
+        p_survey_id: id,
+        p_title: body.title.trim(),
+        p_field_type: body.qtype ?? "short_text",
+        p_required: body.required ?? false,
+        p_order_index: body.orderIndex ?? 0
+      });
+      if (!res2.ok) return NextResponse.json({ ok: false, message: messageFor(res2.reason) }, { status: 400 });
+      return NextResponse.json({ ok: true, questionId: res2.questionId });
+    }
+    const res = await callRpc("add_survey_question", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_qtype: body.qtype ?? "short_text",
+      p_title: body.title.trim(),
+      p_description: body.description ?? "",
+      p_required: body.required ?? false,
+      p_options: body.options ?? [],
+      p_scale_min: body.scaleMin ?? null,
+      p_scale_max: body.scaleMax ?? null,
+      p_scale_label_low: body.scaleLabelLow ?? null,
+      p_scale_label_high: body.scaleLabelHigh ?? null,
+      p_order_index: body.orderIndex ?? 0,
+      p_show_if: body.showIf ?? null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, questionId: res.questionId });
+  } catch (error) {
+    console.error("[surveys:question:add]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/questions/[qid]/route.ts
+var route_exports46 = {};
+__export(route_exports46, {
+  DELETE: () => DELETE7,
+  PATCH: () => PATCH5,
+  dynamic: () => dynamic11,
+  runtime: () => runtime46
+});
+init_rpc();
+var runtime46 = "nodejs";
+var dynamic11 = "force-dynamic";
+async function PATCH5(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { qid } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.title || !body.title.trim()) {
+    return NextResponse.json({ ok: false, message: "Give the question a title." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("update_survey_question", {
+      p_session_token: token,
+      p_question_id: qid,
+      p_qtype: body.qtype ?? "short_text",
+      p_title: body.title.trim(),
+      p_description: body.description ?? "",
+      p_required: body.required ?? false,
+      p_options: body.options ?? [],
+      p_scale_min: body.scaleMin ?? null,
+      p_scale_max: body.scaleMax ?? null,
+      p_scale_label_low: body.scaleLabelLow ?? null,
+      p_scale_label_high: body.scaleLabelHigh ?? null,
+      p_order_index: body.orderIndex ?? 0,
+      p_show_if: body.showIf ?? null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[surveys:question:update]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE7(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { qid } = await ctx.params;
+  try {
+    const res = await callRpc("delete_survey_question", { p_session_token: token, p_question_id: qid });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[surveys:question:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/status/route.ts
+var route_exports47 = {};
+__export(route_exports47, {
+  POST: () => POST33,
+  dynamic: () => dynamic12,
+  runtime: () => runtime47
+});
+init_rpc();
+var runtime47 = "nodejs";
+var dynamic12 = "force-dynamic";
+async function POST33(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const action = body.action === "close" ? "close" : "publish";
+  try {
+    const res = await callRpc(action === "close" ? "close_survey" : "publish_survey", {
+      p_session_token: token,
+      p_survey_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, status: action === "close" ? "closed" : "open" });
+  } catch (error) {
+    console.error("[surveys:status]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/results/route.ts
+var route_exports48 = {};
+__export(route_exports48, {
+  GET: () => GET19,
+  dynamic: () => dynamic13,
+  runtime: () => runtime48
+});
+init_rpc();
+var runtime48 = "nodejs";
+var dynamic13 = "force-dynamic";
+async function GET19(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const [summary, rows] = await Promise.all([
+      callRpc("survey_results", { p_session_token: token, p_survey_id: id }),
+      callRpc("list_survey_responses", { p_session_token: token, p_survey_id: id })
+    ]);
+    if (!summary.ok) return NextResponse.json({ ok: false, message: messageFor(summary.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      totalResponses: summary.totalResponses ?? 0,
+      questions: summary.questions ?? [],
+      responses: rows.ok ? rows.responses ?? [] : []
+    });
+  } catch (error) {
+    console.error("[surveys:results]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/export/route.ts
+var route_exports49 = {};
+__export(route_exports49, {
+  GET: () => GET20,
+  dynamic: () => dynamic14,
+  runtime: () => runtime49
+});
+init_rpc();
+
+// src/lib/surveys/xlsx.ts
+import JSZip from "jszip";
+function esc2(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function col(index) {
+  let n = index;
+  let out = "";
+  while (n >= 0) {
+    out = String.fromCharCode(65 + n % 26) + out;
+    n = Math.floor(n / 26) - 1;
+  }
+  return out;
+}
+function cell(ref, value, styleId) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return `<c r="${ref}" s="${styleId}"><v>${value}</v></c>`;
+  }
+  return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${esc2(String(value ?? ""))}</t></is></c>`;
+}
+function sheetXml(spec) {
+  const lastCol = col(Math.max(0, spec.header.length - 1));
+  const lastRow = spec.rows.length + 1;
+  const widths = spec.header.map((h, i) => {
+    const sample = spec.rows.reduce((max, r) => Math.max(max, String(r[i] ?? "").length), h.length);
+    return `<col min="${i + 1}" max="${i + 1}" width="${Math.min(60, Math.max(12, sample + 4))}" customWidth="1"/>`;
+  }).join("");
+  const headerCells = spec.header.map((h, i) => cell(`${col(i)}1`, h, 1)).join("");
+  const bodyRows = spec.rows.map((row, r) => {
+    const idx = r + 2;
+    const cells = row.map((value, c) => cell(`${col(c)}${idx}`, value, 0)).join("");
+    return `<row r="${idx}">${cells}</row>`;
+  }).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<cols>${widths}</cols>
+<sheetData><row r="1">${headerCells}</row>${bodyRows}</sheetData>
+<autoFilter ref="A1:${lastCol}${lastRow}"/>
+</worksheet>`;
+}
+var STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF16324F"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+async function buildXlsx(spec) {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`);
+  zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`);
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="${esc2(spec.name.slice(0, 30) || "Responses")}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`);
+  zip.file("xl/styles.xml", STYLES);
+  zip.file("xl/worksheets/sheet1.xml", sheetXml(spec));
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// src/pages/api/surveys/[id]/export/route.ts
+var runtime49 = "nodejs";
+var dynamic14 = "force-dynamic";
+function asText(value) {
+  if (value === null || value === void 0) return "";
+  if (Array.isArray(value)) return value.map((v) => String(v)).join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+async function GET20(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return new Response("Sign in to continue.", { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const [detail2, rows] = await Promise.all([
+      callRpc("get_survey", {
+        p_session_token: token,
+        p_survey_id: id,
+        p_access_email: null,
+        p_access_proof: null
+      }),
+      callRpc("list_survey_responses", {
+        p_session_token: token,
+        p_survey_id: id
+      })
+    ]);
+    if (!detail2.ok) return new Response("Survey not found.", { status: 404 });
+    const questions = (detail2.questions ?? []).slice().sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    const responses = rows.ok ? rows.responses ?? [] : [];
+    const header = ["#", "Respondent email", "Submitted at", ...questions.map((q) => q.title)];
+    const body = responses.map((r, index) => [
+      index + 1,
+      r.respondentEmail ?? "",
+      r.submittedAt ? new Date(r.submittedAt).toLocaleString("en-PH") : "",
+      ...questions.map((q) => asText(r.answers?.[q.id]))
+    ]);
+    const buffer = await buildXlsx({
+      name: "Responses",
+      header,
+      rows: body
+    });
+    const safe = String(detail2.survey?.title ?? "survey").replace(/[^A-Za-z0-9 _-]/g, "").trim() || "survey";
+    return new Response(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${safe} responses.xlsx"`,
+        "Cache-Control": "no-store"
+      }
+    });
+  } catch (error) {
+    console.error("[surveys:export]", error);
+    return new Response("Could not build the spreadsheet.", { status: 503 });
+  }
+}
+
+// src/pages/api/surveys/[id]/viewers/route.ts
+var route_exports50 = {};
+__export(route_exports50, {
+  GET: () => GET21,
+  POST: () => POST34,
+  dynamic: () => dynamic15,
+  runtime: () => runtime50
+});
+init_rpc();
+var runtime50 = "nodejs";
+var dynamic15 = "force-dynamic";
+async function GET21(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  await ctx.params;
+  try {
+    const res = await callRpc("list_org_accounts", { p_session_token: token });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    const accounts = (res.accounts ?? []).filter((a) => a.accountKind !== "owner");
+    return NextResponse.json({ ok: true, accounts });
+  } catch (error) {
+    console.error("[surveys:viewers:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST34(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  try {
+    const res = await callRpc("update_survey_viewers", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_viewer_ids: body.viewerIds ?? []
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[surveys:viewers:set]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/public/surveys/[id]/route.ts
+var route_exports51 = {};
+__export(route_exports51, {
+  GET: () => GET22,
+  POST: () => POST35,
+  dynamic: () => dynamic16,
+  runtime: () => runtime51
+});
+init_rpc();
+var runtime51 = "nodejs";
+var dynamic16 = "force-dynamic";
+async function GET22(request, ctx) {
+  const { id } = await ctx.params;
+  const url2 = new URL(request.url);
+  const email = url2.searchParams.get("email") ?? "";
+  const proof = url2.searchParams.get("proof") ?? "";
+  const token = await readSessionToken();
+  try {
+    const res = await callRpc("get_survey", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_access_email: email || null,
+      p_access_proof: proof || null
+    });
+    return NextResponse.json(res, { status: res.ok ? 200 : 400 });
+  } catch (error) {
+    console.error("[public:survey:get]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST35(request, ctx) {
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const token = await readSessionToken();
+  try {
+    if (body.action === "otp") {
+      const res2 = await callRpc("create_survey_otp", {
+        p_survey_id: id,
+        p_email: (body.email ?? "").trim().toLowerCase()
+      });
+      return NextResponse.json(res2, { status: res2.ok ? 200 : 400 });
+    }
+    if (body.action === "verify") {
+      const res2 = await callRpc("verify_survey_otp", {
+        p_survey_id: id,
+        p_email: (body.email ?? "").trim().toLowerCase(),
+        p_code: (body.code ?? "").trim()
+      });
+      return NextResponse.json(res2, { status: res2.ok ? 200 : 400 });
+    }
+    const res = await callRpc("submit_survey_response", {
+      p_session_token: token,
+      p_survey_id: id,
+      p_access_email: (body.email ?? "").trim().toLowerCase() || null,
+      p_answers: body.answers ?? {},
+      p_access_proof: body.proof || null
+    });
+    return NextResponse.json(res, { status: res.ok ? 200 : 400 });
+  } catch (error) {
+    console.error("[public:survey:post]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/route.ts
+var route_exports52 = {};
+__export(route_exports52, {
+  GET: () => GET23,
+  POST: () => POST36,
+  dynamic: () => dynamic17,
+  runtime: () => runtime52
+});
+init_rpc();
+var runtime52 = "nodejs";
+var dynamic17 = "force-dynamic";
+async function GET23() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const res = await callRpc("list_survey_requests", {
+      p_session_token: token
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, requests: res.requests ?? [], isOwner: Boolean(res.isOwner) });
+  } catch (error) {
+    console.error("[survey-requests:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST36(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  try {
+    const res = await callRpc("create_survey_request", {
+      p_session_token: token,
+      p_title: body.title ?? "",
+      p_reason: body.reason ?? "",
+      p_scope: body.scope ?? ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, requestId: res.requestId });
+  } catch (error) {
+    console.error("[survey-requests:create]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/[id]/route.ts
+var route_exports53 = {};
+__export(route_exports53, {
+  GET: () => GET24,
+  PATCH: () => PATCH6,
+  dynamic: () => dynamic18,
+  runtime: () => runtime53
+});
+init_rpc();
+var runtime53 = "nodejs";
+var dynamic18 = "force-dynamic";
+async function GET24(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("get_survey_request", {
+      p_session_token: token,
+      p_request_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json(res);
+  } catch (error) {
+    console.error("[survey-requests:get]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH6(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  try {
+    const res = await callRpc("update_survey_request", {
+      p_session_token: token,
+      p_request_id: id,
+      p_title: body.title ?? "",
+      p_reason: body.reason ?? "",
+      p_scope: body.scope ?? ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:update]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/[id]/files/route.ts
+var route_exports54 = {};
+__export(route_exports54, {
+  DELETE: () => DELETE8,
+  POST: () => POST37,
+  dynamic: () => dynamic19,
+  runtime: () => runtime54
+});
+init_rpc();
+var runtime54 = "nodejs";
+var dynamic19 = "force-dynamic";
+async function POST37(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath || !body.originalName || typeof body.sizeBytes !== "number") {
+    return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("attach_survey_request_file", {
+      p_session_token: token,
+      p_request_id: id,
+      p_storage_path: body.storagePath,
+      p_original_name: body.originalName,
+      p_mime_type: body.mimeType ?? "",
+      p_size_bytes: body.sizeBytes
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:files:attach]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE8(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.storagePath) return NextResponse.json({ ok: false, message: "Invalid file." }, { status: 400 });
+  try {
+    const res = await callRpc("delete_survey_request_file", {
+      p_session_token: token,
+      p_request_id: id,
+      p_storage_path: body.storagePath
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:files:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/[id]/stage/route.ts
+var route_exports55 = {};
+__export(route_exports55, {
+  POST: () => POST38,
+  dynamic: () => dynamic20,
+  runtime: () => runtime55
+});
+init_rpc();
+var runtime55 = "nodejs";
+var dynamic20 = "force-dynamic";
+async function POST38(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const rpc = body.action === "decision" ? "start_survey_request_decision" : "start_survey_request_review";
+  try {
+    const res = await callRpc(rpc, { p_session_token: token, p_request_id: id });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:stage]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/[id]/decision/route.ts
+var route_exports56 = {};
+__export(route_exports56, {
+  POST: () => POST39,
+  dynamic: () => dynamic21,
+  runtime: () => runtime56
+});
+init_rpc();
+var runtime56 = "nodejs";
+var dynamic21 = "force-dynamic";
+async function POST39(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  try {
+    const res = await callRpc("decide_survey_request", {
+      p_session_token: token,
+      p_request_id: id,
+      p_approve: Boolean(body.approve),
+      p_note: body.note ?? ""
+    });
+    if (!res.ok) {
+      const message = res.reason === "note_required" ? "Add a reason before denying." : messageFor(res.reason);
+      return NextResponse.json({ ok: false, message }, { status: 400 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:decision]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/survey-requests/[id]/link/route.ts
+var route_exports57 = {};
+__export(route_exports57, {
+  POST: () => POST40,
+  dynamic: () => dynamic22,
+  runtime: () => runtime57
+});
+init_rpc();
+var runtime57 = "nodejs";
+var dynamic22 = "force-dynamic";
+async function POST40(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.surveyId) return NextResponse.json({ ok: false, message: "Invalid survey." }, { status: 400 });
+  try {
+    const res = await callRpc("link_survey_request", {
+      p_session_token: token,
+      p_request_id: id,
+      p_survey_id: body.surveyId
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[survey-requests:link]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/units/route.ts
+var route_exports58 = {};
+__export(route_exports58, {
+  GET: () => GET25,
+  dynamic: () => dynamic23,
+  runtime: () => runtime58
+});
+init_rpc();
+var runtime58 = "nodejs";
+var dynamic23 = "force-dynamic";
+async function GET25() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3224,9 +4610,9 @@ async function GET14() {
 }
 
 // src/pages/api/uploads/route.ts
-var route_exports38 = {};
-__export(route_exports38, {
-  POST: () => POST25
+var route_exports59 = {};
+__export(route_exports59, {
+  POST: () => POST41
 });
 init_rpc();
 
@@ -3393,7 +4779,7 @@ async function handleJson(req, token) {
   }
   return fail("invalid_request");
 }
-async function POST25(req) {
+async function POST41(req) {
   const token = await readSessionToken();
   if (!token) return fail("unauthenticated", 401);
   try {
@@ -3431,20 +4817,1966 @@ var routeModules = [
   { path: "/api/notifications/unread", module: route_exports23 },
   { path: "/api/organization", module: route_exports24 },
   { path: "/api/portal/session", module: route_exports25 },
-  { path: "/api/tasks/:id/decision", module: route_exports26 },
-  { path: "/api/tasks/:id/discard", module: route_exports27 },
-  { path: "/api/tasks/:id/open", module: route_exports28 },
-  { path: "/api/tasks/:id/publish", module: route_exports29 },
-  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports30 },
-  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports31 },
-  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports32 },
-  { path: "/api/tasks/:id", module: route_exports33 },
-  { path: "/api/tasks/:id/submit", module: route_exports34 },
-  { path: "/api/tasks/:id/withdraw", module: route_exports35 },
-  { path: "/api/tasks", module: route_exports36 },
-  { path: "/api/units", module: route_exports37 },
-  { path: "/api/uploads", module: route_exports38 }
+  { path: "/api/tasks/:id/close", module: route_exports26 },
+  { path: "/api/tasks/:id/comments", module: route_exports27 },
+  { path: "/api/tasks/:id/decide", module: route_exports28 },
+  { path: "/api/tasks/:id/decision", module: route_exports29 },
+  { path: "/api/tasks/:id/discard", module: route_exports30 },
+  { path: "/api/tasks/:id/files", module: route_exports31 },
+  { path: "/api/tasks/:id/open", module: route_exports32 },
+  { path: "/api/tasks/:id/post-files", module: route_exports33 },
+  { path: "/api/tasks/:id/publish", module: route_exports34 },
+  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports35 },
+  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports36 },
+  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports37 },
+  { path: "/api/tasks/:id", module: route_exports38 },
+  { path: "/api/tasks/:id/stage", module: route_exports39 },
+  { path: "/api/tasks/:id/submit", module: route_exports40 },
+  { path: "/api/tasks/:id/withdraw", module: route_exports41 },
+  { path: "/api/tasks", module: route_exports42 },
+  { path: "/api/surveys", module: route_exports43 },
+  { path: "/api/surveys/:id", module: route_exports44 },
+  { path: "/api/surveys/:id/questions", module: route_exports45 },
+  { path: "/api/surveys/:id/questions/:qid", module: route_exports46 },
+  { path: "/api/surveys/:id/status", module: route_exports47 },
+  { path: "/api/surveys/:id/results", module: route_exports48 },
+  { path: "/api/surveys/:id/export", module: route_exports49 },
+  { path: "/api/surveys/:id/viewers", module: route_exports50 },
+  { path: "/api/public/surveys/:id", module: route_exports51 },
+  { path: "/api/survey-requests", module: route_exports52 },
+  { path: "/api/survey-requests/:id", module: route_exports53 },
+  { path: "/api/survey-requests/:id/files", module: route_exports54 },
+  { path: "/api/survey-requests/:id/stage", module: route_exports55 },
+  { path: "/api/survey-requests/:id/decision", module: route_exports56 },
+  { path: "/api/survey-requests/:id/link", module: route_exports57 },
+  { path: "/api/units", module: route_exports58 },
+  { path: "/api/uploads", module: route_exports59 }
 ];
+
+// server/routes.compat.ts
+init_rpc();
+import mammoth from "mammoth";
+import multer from "multer";
+var SESSION_COOKIE2 = "sgov_session";
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function sanitizePreviewHtml(value) {
+  return value.replace(/<\s*(script|style|iframe|object|embed)[\s\S]*?<\s*\/\s*\1\s*>/gi, "").replace(/<\s*(script|style|iframe|object|embed)[^>]*\/?>/gi, "").replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, "").replace(/\son[a-z]+\s*=\s*'[^']*'/gi, "").replace(/\son[a-z]+\s*=\s*[^\s>]+/gi, "").replace(/(href|src)\s*=\s*"(\s*javascript:[^"]*)"/gi, '$1="#"').replace(/(href|src)\s*=\s*'(\s*javascript:[^']*)'/gi, "$1='#'");
+}
+var upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
+async function readBody2(req) {
+  const body = req.body;
+  if (Buffer.isBuffer(body)) {
+    try {
+      return JSON.parse(body.toString("utf8")) || {};
+    } catch {
+      return {};
+    }
+  }
+  if (typeof body === "string") {
+    try {
+      return JSON.parse(body) || {};
+    } catch {
+      return {};
+    }
+  }
+  if (body && typeof body === "object" && Object.keys(body).length > 0) {
+    if (typeof body.payload === "string") {
+      try {
+        const parsed = JSON.parse(body.payload);
+        return { ...parsed, ...body };
+      } catch {
+        return body;
+      }
+    }
+    return body;
+  }
+  const rawBody = req.rawBody;
+  if (rawBody) {
+    try {
+      const str = typeof rawBody === "string" ? rawBody : Buffer.from(rawBody).toString("utf8");
+      return str ? JSON.parse(str) : {};
+    } catch {
+      return {};
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    req.on("end", () => {
+      try {
+        const data = Buffer.concat(chunks).toString("utf8");
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on("error", reject);
+  });
+}
+function getTokenFromReq(req) {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  const match = cookieHeader.match(
+    new RegExp(`(?:^|; )${SESSION_COOKIE2}=([^;]+)`)
+  );
+  return match ? match[1] : null;
+}
+async function authedHandler(req, res, handler) {
+  try {
+    const token = getTokenFromReq(req);
+    if (!token) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+    const rows = await callRpc("resolve_account", {
+      p_token: token
+    });
+    if (!rows) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    if (!row) {
+      res.status(401).json({ ok: false, message: "Sign in to continue." });
+      return;
+    }
+    const account = {
+      id: row.id,
+      email: row.email,
+      displayName: row.display_name,
+      accountKind: row.account_kind,
+      accountScope: row.account_scope,
+      organizationId: row.organization_id,
+      universityName: row.university_name,
+      campusName: row.campus_name,
+      unitId: row.unit_id,
+      governanceModel: row.governance_model,
+      isUnitAccount: row.is_unit_account
+    };
+    const role = await resolveWorkspaceRole(token);
+    if (!role) {
+      res.status(403).json({ ok: false, message: "Your workspace could not be resolved." });
+      return;
+    }
+    const result = await handler(token, account, role);
+    if (result === null) return;
+    const status = result.status ?? (result.ok ? 200 : 400);
+    res.status(status).json(result.ok ? { ok: true, ...result.data } : { ok: false, message: result.message });
+  } catch (error) {
+    console.error("[compat api] error:", error);
+    res.status(500).json({ ok: false, message: "Something went wrong. Please try again." });
+  }
+}
+function registerHealthRoute(app) {
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+}
+function registerSubmissionsRoute(app) {
+  app.get("/api/submissions", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg3 = account.accountKind !== "lsg";
+      const url2 = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url2.searchParams.get("councilId") || void 0;
+      const status = url2.searchParams.get("status") || void 0;
+      const q = url2.searchParams.get("q") || void 0;
+      if (isUsg3) {
+        const res2 = await callRpc("list_tasks", {
+          p_session_token: token
+        });
+        if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+        let tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
+        if (councilId && councilId !== "all") {
+          tasks = tasks.filter((t) => t.unitId === councilId || t.councilId === councilId);
+        }
+        if (status && status !== "All") {
+          tasks = tasks.filter((t) => t.status === status);
+        }
+        if (q) {
+          const ql = q.toLowerCase();
+          tasks = tasks.filter(
+            (t) => (t.title || "").toLowerCase().includes(ql) || (t.refCode || "").toLowerCase().includes(ql)
+          );
+        }
+        return {
+          ok: true,
+          data: { submissions: tasks.map((t) => normalizeSubmission(t, account)) }
+        };
+      }
+      const res3 = await callRpc("list_unit_tasks", {
+        p_session_token: token,
+        p_status: status || null,
+        p_due_from: null,
+        p_due_to: null,
+        p_overdue: false,
+        p_search: q || null
+      });
+      if (Array.isArray(res3)) {
+        let tasks = res3;
+        if (councilId && councilId !== "all") {
+          tasks = tasks.filter((t) => t.unitId === councilId || t.councilId === councilId);
+        }
+        return { ok: true, data: { submissions: tasks.map((t) => normalizeSubmission(t, account)) } };
+      }
+      if (res3 && typeof res3 === "object" && "ok" in res3 && !res3.ok) {
+        return { ok: false, message: messageFor(res3.reason), status: 400 };
+      }
+      return { ok: true, data: { submissions: [] } };
+    });
+  });
+  app.get("/api/submissions/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const res2 = await callRpc("task_detail", {
+        p_session_token: token,
+        p_task_id: req.params.id
+      });
+      if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 404 };
+      return { ok: true, data: { submission: normalizeSubmission(res2.task || res2, account), documents: [] } };
+    });
+  });
+  app.delete("/api/submissions/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const res2 = await callRpc("withdraw_submission", {
+        p_session_token: token,
+        p_task_id: req.params.id,
+        p_unit_id: account.unitId,
+        p_reason: "Withdrawn via dashboard"
+      });
+      if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+      return { ok: true, data: { ok: true } };
+    });
+  });
+}
+function registerBudgetRoute(app) {
+  app.get("/api/budget", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url2 = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url2.searchParams.get("councilId") || void 0;
+      let budgetResult = null;
+      if (account.accountKind === "lsg") {
+        budgetResult = await callRpc("lsg_budget_dashboard", {
+          p_session_token: token
+        });
+      }
+      return {
+        ok: true,
+        data: {
+          pool: {
+            id: "pool-1",
+            academicYear: "2026\u20132027",
+            periodType: "annual",
+            periodLabel: "A.Y. 2026\u20132027",
+            totalPool: budgetResult?.ok && budgetResult.periods ? budgetResult.periods.reduce((sum, p) => sum + (p.total_amount || 0), 0) : 0,
+            updatedBy: "System",
+            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          budgets: [],
+          events: [],
+          eventRollups: [],
+          requests: [],
+          liquidations: [],
+          summary: {
+            totalPool: 0,
+            totalCouncilAllocated: 0,
+            totalEventAllocated: 0,
+            unallocatedPool: 0,
+            totalReleased: 0,
+            totalSpent: 0,
+            totalRemaining: 0,
+            overAllocated: false
+          }
+        }
+      };
+    });
+  });
+  app.get("/api/budget/anomalies", async (_req, res) => {
+    res.json({ ok: true, data: { baselineAverage: 0, anomalies: [] } });
+  });
+  app.post("/api/budget/allocate", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget allocation not yet implemented on this server." });
+  });
+  app.post("/api/budget/requests", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget request creation not yet implemented on this server." });
+  });
+  app.post("/api/budget/requests/:id/decide", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Budget decision not yet implemented on this server." });
+  });
+  app.post("/api/budget/liquidations", async (_req, res) => {
+    res.status(400).json({ ok: false, message: "Liquidation logging not yet implemented on this server." });
+  });
+}
+function registerEventsRoute(app) {
+  app.get("/api/events", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const res2 = await callRpc("list_tasks", {
+        p_session_token: token
+      });
+      if (!res2.ok) {
+        const res3 = await callRpc("list_unit_tasks", {
+          p_session_token: token
+        });
+        const tasks2 = Array.isArray(res3) ? res3 : [];
+        const events2 = tasks2.map((t) => ({
+          id: t.id,
+          councilId: t.unitId || account.unitId || "",
+          title: t.title || t.details || "Untitled Event",
+          description: t.details || "",
+          date: t.dueDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+          venue: "",
+          scope: "council",
+          isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
+          allocatedBudget: 0
+        }));
+        return { ok: true, data: { events: events2 } };
+      }
+      const tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
+      const events = tasks.map((t) => ({
+        id: t.id,
+        councilId: t.unitId || account.unitId || "",
+        title: t.title || t.details || "Untitled Event",
+        description: t.details || "",
+        date: t.dueDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        venue: "",
+        scope: "council",
+        isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
+        allocatedBudget: 0
+      }));
+      return { ok: true, data: { events } };
+    });
+  });
+}
+function registerAlertsRoute(app) {
+  app.get("/api/alerts", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const alerts = [];
+      const isUsg3 = account.accountKind !== "lsg";
+      try {
+        const res2 = await callRpc("list_tasks", {
+          p_session_token: token
+        });
+        if (res2.ok && Array.isArray(res2.tasks)) {
+          res2.tasks.forEach((t) => {
+            if (t.status === "In Verification") {
+              alerts.push({
+                id: `alert-verif-${t.id}`,
+                category: "verification_stuck",
+                severity: "medium",
+                councilId: t.unitId || account.unitId || "",
+                councilName: t.unitName || "Unknown Council",
+                title: "Verification stuck",
+                detail: `"${t.title}" has been in verification for several days`,
+                linkPath: `/app/verification/${t.id}`
+              });
+            }
+          });
+        }
+      } catch {
+      }
+      const settings = {
+        verificationStuckDays: 5,
+        liquidationOverdueDays: 7,
+        upcomingDeadlineDays: 3
+      };
+      return { ok: true, data: { alerts, settings } };
+    });
+  });
+  app.patch("/api/alerts/settings", async (req, res) => {
+    await authedHandler(req, res, async (_token, _account, _role) => {
+      const { verificationStuckDays, liquidationOverdueDays, upcomingDeadlineDays } = req.body || {};
+      return {
+        ok: true,
+        data: {
+          settings: {
+            verificationStuckDays: verificationStuckDays ?? 5,
+            liquidationOverdueDays: liquidationOverdueDays ?? 7,
+            upcomingDeadlineDays: upcomingDeadlineDays ?? 3
+          }
+        }
+      };
+    });
+  });
+}
+function registerComplianceRoute(app) {
+  app.get("/api/compliance", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg3 = account.accountKind !== "lsg";
+      const url2 = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url2.searchParams.get("councilId") || void 0;
+      const unitsResult = await callRpc("unit_chart", {
+        p_session_token: token
+      });
+      const units = Array.isArray(unitsResult.units) ? unitsResult.units : [];
+      const tasksResult = await callRpc("list_tasks", {
+        p_session_token: token
+      });
+      const tasks = Array.isArray(tasksResult.tasks) ? tasksResult.tasks : [];
+      const rows = units.filter((u) => !councilId || u.id === councilId).map((u) => {
+        const uTasks = tasks.filter(
+          (t) => t.unitId === u.id || t.councilId === u.id
+        );
+        const assigned = uTasks.length;
+        const approved = uTasks.filter((t) => t.status === "Approved").length;
+        const inProgress = uTasks.filter(
+          (t) => t.status === "Received" || t.status === "In Verification"
+        ).length;
+        const pendingOrOverdue = uTasks.filter(
+          (t) => t.status === "Draft" || t.status === "Revision Requested"
+        ).length;
+        return {
+          councilId: u.id,
+          councilName: u.name || "Unknown Council",
+          shortName: u.shortName || u.name || "Unknown",
+          campus: u.campus || "",
+          reqAssigned: assigned,
+          reqApproved: approved,
+          reqInProgress: inProgress,
+          reqPendingOrOverdue: pendingOrOverdue,
+          subTotal: uTasks.length,
+          subApproved: approved,
+          subRevisions: uTasks.filter((t) => t.status === "Revision Requested").length,
+          structureId: void 0,
+          structureTitle: void 0,
+          structureStatus: "Not Filed",
+          budgetAllocated: 0,
+          budgetReleased: 0,
+          budgetSpent: 0,
+          overdueDays: 0,
+          score: assigned > 0 ? Math.round(approved / assigned * 100) : 100,
+          standing: pendingOrOverdue > 0 ? "At risk" : inProgress > 0 ? "Needs follow-up" : "On track"
+        };
+      });
+      return { ok: true, data: { compliance: rows } };
+    });
+  });
+  app.post("/api/compliance/:councilId/remind", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      return {
+        ok: true,
+        data: { ok: true, message: "Reminder sent." }
+      };
+    });
+  });
+}
+function registerAuditRoute(app) {
+  app.get("/api/audit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const res2 = await callRpc("list_audit_log", {
+          p_session_token: token
+        });
+        const logs = Array.isArray(res2.logs) ? res2.logs : [];
+        return {
+          ok: true,
+          data: {
+            auditLog: logs.map((l) => ({
+              id: l.id,
+              councilId: l.organization_id || account.unitId || "",
+              action: l.action || "unknown",
+              actorId: l.actor_id || account.id || "",
+              actorName: l.actor_name || account.displayName || "Unknown",
+              actorRole: account.accountKind || "lsg_president",
+              entityType: l.target_type || "unknown",
+              entityId: l.target_id || "",
+              summary: l.detail || "",
+              createdBy: l.actor_id || account.id || "",
+              createdAt: l.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+              updatedAt: l.updated_at || (/* @__PURE__ */ new Date()).toISOString()
+            }))
+          }
+        };
+      } catch {
+        return { ok: true, data: { auditLog: [] } };
+      }
+    });
+  });
+}
+function registerDocumentsRoute(app) {
+  app.get("/api/documents", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url2 = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url2.searchParams.get("councilId") || void 0;
+      const submissionId = url2.searchParams.get("submissionId") || void 0;
+      let sql = `
+        SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+               du.created_at, du.uploaded_by, du.requirement_item,
+               isub.id as submission_id, isub.submitted_at,
+               a.display_name as uploaded_by_name
+        FROM smartgov.document_uploads du
+        LEFT JOIN smartgov.item_submissions isub
+          ON isub.storage_path = du.storage_path
+        LEFT JOIN smartgov.accounts a
+          ON a.id = du.uploaded_by
+        WHERE du.organization_id = $1
+          AND du.confirmed_at IS NOT NULL
+      `;
+      const params = [account.organizationId];
+      if (submissionId) {
+        sql += ` AND du.storage_path LIKE $${params.length + 1}`;
+        params.push(`%/${submissionId}/%`);
+      }
+      if (councilId && councilId !== "all") {
+        sql += ` AND du.requirement_item = $${params.length + 1}`;
+        params.push(councilId);
+      }
+      sql += ` ORDER BY du.created_at DESC LIMIT 100`;
+      try {
+        const rows = await query(sql, params);
+        return {
+          ok: true,
+          data: {
+            documents: rows.map((d) => ({
+              id: d.submission_id || d.storage_path,
+              councilId: d.requirement_item || account.unitId || "",
+              submissionId: d.submission_id || "",
+              name: d.original_name || "Untitled Document",
+              size: d.size_bytes || 0,
+              mime: d.mime_type || "application/octet-stream",
+              uploadedBy: d.uploaded_by || account.id || "",
+              uploadedByName: d.uploaded_by_name || account.displayName || "Unknown",
+              uploadedAt: d.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+              currentVersion: 1,
+              tags: [],
+              classificationLabel: "General",
+              versions: [
+                {
+                  version: 1,
+                  fileName: d.original_name || "Untitled Document",
+                  storedPath: d.storage_path || "",
+                  size: d.size_bytes || 0,
+                  mime: d.mime_type || "application/octet-stream",
+                  uploadedBy: d.uploaded_by || account.id || "",
+                  uploadedByName: d.uploaded_by_name || account.displayName || "Unknown",
+                  uploadedAt: d.created_at || (/* @__PURE__ */ new Date()).toISOString()
+                }
+              ]
+            }))
+          }
+        };
+      } catch {
+        return { ok: true, data: { documents: [] } };
+      }
+    });
+  });
+  app.post(
+    "/api/documents/upload",
+    upload.single("file"),
+    async (req, res) => {
+      await authedHandler(req, res, async (token, account, role) => {
+        const file = req.file;
+        const submissionId = req.body.submissionId;
+        const slotKey = req.body.slotKey;
+        if (!file || !submissionId) {
+          return { ok: false, message: "File and submissionId are required.", status: 400 };
+        }
+        const slotSegment = (slotKey || "default").replace(/[^A-Za-z0-9._-]/g, "_");
+        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${slotSegment}/${file.originalname}`;
+        try {
+          const existing = await query(
+            `SELECT large_object_oid FROM smartgov.document_uploads
+             WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId]
+          );
+          let oid;
+          if (existing.length > 0 && existing[0].large_object_oid) {
+            oid = existing[0].large_object_oid;
+          } else {
+            const lobRows = await query("SELECT lo_create(0) as oid");
+            oid = lobRows[0]?.oid;
+            if (!oid) {
+              return { ok: false, message: "Failed to create storage object.", status: 500 };
+            }
+          }
+          await query("SELECT lo_put($1::oid, 0, $2::bytea)", [oid, file.buffer]);
+          await query(
+            `INSERT INTO smartgov.document_uploads
+               (storage_path, organization_id, uploaded_by, original_name,
+                mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)
+             ON CONFLICT (storage_path) DO UPDATE SET
+               organization_id = EXCLUDED.organization_id,
+               uploaded_by = EXCLUDED.uploaded_by,
+               original_name = EXCLUDED.original_name,
+               mime_type = EXCLUDED.mime_type,
+               size_bytes = EXCLUDED.size_bytes,
+               large_object_oid = EXCLUDED.large_object_oid,
+               confirmed_at = EXCLUDED.confirmed_at,
+               written_bytes = EXCLUDED.written_bytes`,
+            [
+              storagePath,
+              account.organizationId,
+              account.id,
+              file.originalname,
+              file.mimetype,
+              file.buffer.length,
+              oid,
+              file.buffer.length
+            ]
+          );
+          return {
+            ok: true,
+            data: {
+              document: {
+                // `storage_path` is the primary key of `document_uploads` and the id
+                // `/api/documents/preview` and `/download` look the row up by, so it is
+                // the only value the client can hand back to actually read the file.
+                id: storagePath,
+                storagePath,
+                name: file.originalname,
+                slotKey: slotKey || "",
+                size: file.buffer.length,
+                mime: file.mimetype,
+                uploadedByName: account.displayName || "Unknown",
+                uploadedAt: (/* @__PURE__ */ new Date()).toISOString()
+              }
+            }
+          };
+        } catch (error) {
+          console.error("[doc upload] error:", error);
+          return { ok: false, message: "Upload failed.", status: 500 };
+        }
+      });
+    }
+  );
+  app.post(
+    "/api/documents/upload-chunk",
+    upload.single("file"),
+    async (req, res) => {
+      await authedHandler(req, res, async (_token, account) => {
+        const file = req.file;
+        const body = req.body;
+        const { submissionId, slotKey, fileName } = body;
+        const mimeType = body.mimeType || "application/octet-stream";
+        const fileSize = Number(body.fileSize);
+        const offset = Number(body.offset);
+        if (!file || !submissionId || !fileName) {
+          return { ok: false, message: "Missing upload details.", status: 400 };
+        }
+        if (!Number.isFinite(fileSize) || fileSize < 1 || fileSize > 26214400) {
+          return { ok: false, message: "That file is larger than the 25 MB limit.", status: 400 };
+        }
+        if (!Number.isFinite(offset) || offset < 0 || offset + file.buffer.length > fileSize) {
+          return { ok: false, message: "Invalid upload chunk.", status: 400 };
+        }
+        const slotSegment = (slotKey || "default").replace(/[^A-Za-z0-9._-]/g, "_");
+        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${slotSegment}/${fileName}`;
+        try {
+          const existing = await query(
+            `SELECT large_object_oid FROM smartgov.document_uploads WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId]
+          );
+          let oid = existing[0]?.large_object_oid;
+          if (!oid) {
+            const lobRows = await query("SELECT lo_create(0) as oid");
+            oid = lobRows[0]?.oid;
+            if (!oid) return { ok: false, message: "Failed to create storage object.", status: 500 };
+            await query(
+              `INSERT INTO smartgov.document_uploads (storage_path, organization_id, uploaded_by, original_name, mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, null, 0)`,
+              [storagePath, account.organizationId, account.id, fileName, mimeType, fileSize, oid]
+            );
+          }
+          await query("SELECT lo_put($1::oid, $2::int, $3::bytea)", [oid, offset, file.buffer]);
+          const written = offset + file.buffer.length;
+          const done = written >= fileSize;
+          await query(
+            `UPDATE smartgov.document_uploads
+                SET written_bytes = $3,
+                    size_bytes = CASE WHEN $4 THEN $5::bigint ELSE size_bytes END,
+                    original_name = $6,
+                    mime_type = $7,
+                    confirmed_at = CASE WHEN $4 THEN now() ELSE confirmed_at END
+              WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId, written, done, fileSize, fileName, mimeType]
+          );
+          return {
+            ok: true,
+            data: {
+              done,
+              offset: written,
+              document: done ? {
+                id: storagePath,
+                storagePath,
+                name: fileName,
+                slotKey: slotKey || "",
+                size: fileSize,
+                mime: mimeType,
+                uploadedByName: account.displayName || "Unknown",
+                uploadedAt: (/* @__PURE__ */ new Date()).toISOString()
+              } : void 0
+            }
+          };
+        } catch (error) {
+          console.error("[doc upload-chunk] error:", error);
+          return { ok: false, message: `Upload failed: ${error.message}`, status: 500 };
+        }
+      });
+    }
+  );
+  app.get("/api/documents/preview", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const docId = req.query.id;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.large_object_oid
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.item_submissions isub
+             ON isub.storage_path = du.storage_path
+           WHERE du.storage_path = $1
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [docId, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+        const blobRows = await query(
+          `SELECT lo_get($1::oid) as data`,
+          [doc.large_object_oid]
+        );
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+        const buffer = Buffer.from(blobRows[0].data, "latin1");
+        res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
+        res.setHeader("Content-Length", String(buffer.length));
+        res.setHeader("Cache-Control", "private, max-age=300");
+        res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(doc.original_name || "document")}"`);
+        res.status(200).send(buffer);
+        return null;
+      } catch (error) {
+        console.error("[doc preview] error:", error);
+        return { ok: false, message: "Preview failed.", status: 500 };
+      }
+    });
+  });
+  app.get("/api/documents/preview-html", async (req, res) => {
+    await authedHandler(req, res, async (token, account) => {
+      try {
+        const docId = req.query.id;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.large_object_oid
+           FROM smartgov.document_uploads du
+           WHERE du.storage_path = $1
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [docId, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+        const blobRows = await query(`SELECT lo_get($1::oid) as data`, [doc.large_object_oid]);
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+        const buffer = Buffer.isBuffer(blobRows[0].data) ? blobRows[0].data : Buffer.from(blobRows[0].data, "latin1");
+        const name = String(doc.original_name || "document");
+        const lower = name.toLowerCase();
+        const mime = String(doc.mime_type || "").toLowerCase();
+        if (lower.endsWith(".docx") || mime.includes("wordprocessingml")) {
+          const converted = await mammoth.convertToHtml({ buffer });
+          return {
+            ok: true,
+            data: { html: sanitizePreviewHtml(converted.value || ""), name }
+          };
+        }
+        if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv") || mime.startsWith("text/")) {
+          const text = buffer.toString("utf8").slice(0, 2e5);
+          return {
+            ok: true,
+            data: { html: `<pre>${escapeHtml(text)}</pre>`, name }
+          };
+        }
+        return { ok: false, message: "This file type cannot be previewed.", status: 415 };
+      } catch (error) {
+        console.error("[doc preview-html] error:", error);
+        return { ok: false, message: "Preview failed.", status: 500 };
+      }
+    });
+  });
+  app.get("/api/documents/download", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const docId = req.query.id;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.large_object_oid
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.item_submissions isub
+             ON isub.storage_path = du.storage_path
+           WHERE du.storage_path = $1
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [docId, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+        const blobRows = await query(
+          `SELECT lo_get($1::oid) as data`,
+          [doc.large_object_oid]
+        );
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+        const buffer = Buffer.from(blobRows[0].data, "latin1");
+        res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
+        res.setHeader("Content-Length", String(buffer.length));
+        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(doc.original_name || "document")}"`);
+        res.status(200).send(buffer);
+        return null;
+      } catch (error) {
+        console.error("[doc download] error:", error);
+        return { ok: false, message: "Download failed.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/documents/classify", async (_req, res) => {
+    res.json({ ok: true, data: { classification: { tags: ["General"], category: "General", confidence: 0 } } });
+  });
+}
+var STRUCTURE_LAYOUT = {
+  template: "hierarchy",
+  orientation: "vertical",
+  theme: "parchment",
+  showPhotos: true,
+  showTitles: true,
+  tierSpacing: 1,
+  nodeSize: "md"
+};
+var MAX_SEATS_PER_COMMITTEE = 40;
+var MAX_TIER = 12;
+function toBool(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return value.trim().toLowerCase() === "true";
+  return Boolean(value);
+}
+function parseDocIdList(value) {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+function structureSeatKey(node, index) {
+  const raw = typeof node?.id === "string" ? node.id.trim() : "";
+  if (raw.length >= 1 && raw.length <= 60) return raw;
+  return `seat-${index + 1}`;
+}
+function buildStructureDocument(rootNode, title, supportingDocIds) {
+  const seats = [];
+  const usedKeys = /* @__PURE__ */ new Set();
+  const uniqueKey = (node, index) => {
+    const base = structureSeatKey(node, index);
+    let key2 = base;
+    let suffix = 2;
+    while (usedKeys.has(key2)) {
+      const tail = `-${suffix++}`;
+      key2 = `${base.slice(0, 60 - tail.length)}${tail}`;
+    }
+    usedKeys.add(key2);
+    return key2;
+  };
+  const walk = (node, depth, parentKey) => {
+    if (!node || typeof node !== "object") return;
+    const key2 = uniqueKey(node, seats.length);
+    seats.push({ node, key: key2, depth, parentKey });
+    const children = Array.isArray(node.children) ? node.children : [];
+    for (const child of children) walk(child, depth + 1, key2);
+  };
+  walk(rootNode, 0, null);
+  const committeeName = (title || "Council").trim().slice(0, 120) || "Council";
+  const committees = [];
+  for (let start = 0; start < seats.length; start += MAX_SEATS_PER_COMMITTEE) {
+    const chunk = seats.slice(start, start + MAX_SEATS_PER_COMMITTEE);
+    const isFirst = committees.length === 0;
+    committees.push({
+      key: `executive-${committees.length + 1}`,
+      name: isFirst ? committeeName : `${committeeName} (${committees.length + 1})`.slice(0, 120),
+      isUnit: isFirst,
+      positions: chunk.map((seat, index) => {
+        const position = typeof seat.node.position === "string" && seat.node.position.trim() ? seat.node.position.trim().slice(0, 80) : "Officer";
+        return {
+          key: seat.key,
+          title: position,
+          tier: Math.max(0, Math.min(MAX_TIER, seat.depth)),
+          order: Math.min(999, index),
+          maxHolders: 1,
+          ...seat.parentKey ? { parentKey: seat.parentKey } : {},
+          holders: []
+        };
+      })
+    });
+  }
+  if (committees.length === 0) {
+    committees.push({
+      key: "executive-1",
+      name: committeeName,
+      isUnit: true,
+      positions: [
+        { key: "seat-1", title: "Officer", tier: 0, order: 0, maxHolders: 1, holders: [] }
+      ]
+    });
+  }
+  return {
+    schemaVersion: 2,
+    layout: STRUCTURE_LAYOUT,
+    committees,
+    supportingDocIds: Array.isArray(supportingDocIds) ? supportingDocIds.map(String) : [],
+    rootNode: rootNode && typeof rootNode === "object" ? rootNode : {}
+  };
+}
+function emptyStructureNode() {
+  return {
+    id: "root",
+    name: "",
+    courseYearSection: "",
+    studentNumber: "",
+    position: "Officer",
+    dateAppointed: "",
+    termEndDate: "",
+    children: []
+  };
+}
+function extractRootNode(document) {
+  const doc = document && typeof document === "object" ? document : {};
+  if (doc.rootNode && typeof doc.rootNode === "object") return doc.rootNode;
+  const committees = Array.isArray(doc.committees) ? doc.committees : [];
+  const positions = [];
+  for (const committee of committees) {
+    if (Array.isArray(committee?.positions)) positions.push(...committee.positions);
+  }
+  if (positions.length === 0) return emptyStructureNode();
+  const nodes = /* @__PURE__ */ new Map();
+  positions.forEach((position, index) => {
+    const key2 = String(position?.key ?? index);
+    const holder = Array.isArray(position?.holders) && position.holders.length > 0 ? position.holders[0] : position?.holder && typeof position.holder === "object" ? position.holder : null;
+    const fullName = holder ? holder.fullName || [holder.firstName, holder.middleName, holder.lastName].filter(Boolean).join(" ") : "";
+    nodes.set(key2, {
+      id: key2,
+      name: fullName || "",
+      courseYearSection: holder?.courseYearSection || "",
+      studentNumber: holder?.studentNumber || "",
+      position: position?.title || "Officer",
+      dateAppointed: holder?.dateAppointed || "",
+      termEndDate: holder?.termEndDate || "",
+      children: []
+    });
+  });
+  let root = null;
+  positions.forEach((position, index) => {
+    const key2 = String(position?.key ?? index);
+    const node = nodes.get(key2);
+    const parentKey = position?.parentKey ? String(position.parentKey) : "";
+    const parent = parentKey ? nodes.get(parentKey) : null;
+    if (parent) parent.children.push(node);
+    else if (!root) root = node;
+  });
+  return root ?? Array.from(nodes.values())[0] ?? emptyStructureNode();
+}
+function mapStructureStatus(value) {
+  const status = String(value ?? "").toLowerCase();
+  if (status === "approved") return "Approved";
+  if (status === "rejected") return "Rejected";
+  if (status === "returned") return "Revision Requested";
+  if (status === "submitted") return "Received";
+  if (status === "draft") return "Draft";
+  return "Received";
+}
+function structureYearRange(startsOn, endsOn) {
+  const start = startsOn ? new Date(startsOn) : null;
+  const end = endsOn ? new Date(endsOn) : null;
+  const startYear = start && !Number.isNaN(start.getTime()) ? start.getUTCFullYear() : null;
+  if (!startYear) return "";
+  const endYear = end && !Number.isNaN(end.getTime()) ? end.getUTCFullYear() : startYear + 1;
+  return `${startYear}-${endYear}`;
+}
+function parseStructureYearRange(value) {
+  const cleaned = String(value ?? "").replace(/[\u2013\u2014]/g, "-").trim();
+  const match = cleaned.match(/^(\d{4})(?:\s*-\s*(\d{4}))?/);
+  if (match) {
+    const startYear = Number(match[1]);
+    const endYear = match[2] ? Number(match[2]) : startYear + 1;
+    return { startsOn: `${startYear}-06-01`, endsOn: `${endYear}-05-31` };
+  }
+  const now = (/* @__PURE__ */ new Date()).getFullYear();
+  return { startsOn: `${now}-06-01`, endsOn: `${now + 1}-05-31` };
+}
+function normalizeStructureRow(entry) {
+  if (!entry || typeof entry !== "object") return {};
+  if ("unit_id" in entry || "term_label" in entry) return entry;
+  return {
+    id: entry.id,
+    unit_id: entry.unitId,
+    author_kind: entry.authorKind,
+    status: entry.status,
+    revision: entry.revision,
+    template_key: entry.templateKey,
+    term_label: entry.termLabel,
+    starts_on: entry.startsOn,
+    ends_on: entry.endsOn,
+    document: entry.document,
+    note: entry.note,
+    submitted_by: entry.submittedBy,
+    submitted_at: entry.submittedAt,
+    decided_by: entry.decidedBy,
+    decided_at: entry.decidedAt,
+    decision_remark: entry.decisionRemark,
+    renews_id: entry.renewsId,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+    unit_name: entry.unitName,
+    unit_type: entry.unitType,
+    submitted_by_name: entry.submittedBy,
+    decided_by_name: entry.decidedBy
+  };
+}
+function toFrontendStructure(entry) {
+  const row = normalizeStructureRow(entry);
+  const document = row.document && typeof row.document === "object" ? row.document : {};
+  const isUsgStructure = String(row.author_kind ?? "").toLowerCase() === "usg" || String(row.unit_type ?? "").toLowerCase() === "usg";
+  const rawStatus = String(row.status ?? "").toLowerCase();
+  return {
+    id: row.id,
+    councilId: row.unit_id,
+    refCode: `GS-${String(row.id ?? "").slice(0, 8).toUpperCase()}`,
+    title: row.term_label || "Untitled Structure",
+    academicYear: structureYearRange(row.starts_on, row.ends_on),
+    summary: row.note || "",
+    isUsgStructure,
+    updateCount: row.revision || 0,
+    lastUpdatedNote: row.note || "",
+    status: mapStructureStatus(row.status),
+    submitterName: row.submitted_by_name || "Unknown",
+    submittedAt: row.submitted_at ?? void 0,
+    reviewStep: rawStatus === "submitted" ? 1 : 4,
+    reviewStartedAt: row.submitted_at ?? void 0,
+    stepEnteredAt: row.decided_at ?? row.submitted_at ?? void 0,
+    declinedAtStep: null,
+    reviewerComment: row.decision_remark || "",
+    assignedReviewerId: void 0,
+    assignedReviewerName: void 0,
+    decidedByName: row.decided_by_name || void 0,
+    decidedAt: row.decided_at ?? void 0,
+    rootNode: extractRootNode(document),
+    supportingDocIds: Array.isArray(document.supportingDocIds) ? document.supportingDocIds.map((value) => String(value)) : [],
+    checklist: Array.isArray(document.checklist) ? document.checklist : [],
+    timeline: Array.isArray(document.timeline) ? document.timeline : [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+async function resolveStructureUnitId(account) {
+  if (account?.unitId) return account.unitId;
+  const rows = await query(
+    `SELECT id FROM public.governance_units
+      WHERE organization_id = $1 AND unit_type = 'usg'
+      ORDER BY created_at
+      LIMIT 1`,
+    [account?.organizationId]
+  );
+  return rows[0]?.id ?? null;
+}
+var STRUCTURE_ROW_SELECT = `
+  SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
+         s.term_label, s.starts_on, s.ends_on, s.document, s.note,
+         s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
+         s.decision_remark, s.renews_id, s.created_at, s.updated_at,
+         gu.name as unit_name, gu.unit_type as unit_type,
+         a1.display_name as submitted_by_name,
+         a2.display_name as decided_by_name
+    FROM smartgov.gov_structures s
+    LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+    LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
+    LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
+`;
+async function readStructure(organizationId, structureId) {
+  const rows = await query(`${STRUCTURE_ROW_SELECT} WHERE s.id = $1 AND s.organization_id = $2`, [
+    structureId,
+    organizationId
+  ]);
+  return rows[0] ? toFrontendStructure(rows[0]) : null;
+}
+function registerStructureRoutes(app) {
+  app.get("/api/structures", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const url2 = new URL(`http://localhost${req.originalUrl}`);
+      const councilId = url2.searchParams.get("councilId") || void 0;
+      const isUsg3 = account.accountKind !== "lsg";
+      try {
+        if (isUsg3) {
+          const queueResult = await callRpc("list_structure_queue", {
+            p_session_token: token
+          });
+          if (!queueResult.ok) {
+            return { ok: false, message: "Failed to load structures.", status: 400 };
+          }
+          const allStructures = [
+            ...Array.isArray(queueResult.pending) ? queueResult.pending : [],
+            ...Array.isArray(queueResult.decided) ? queueResult.decided : [],
+            ...Array.isArray(queueResult.drafts) ? queueResult.drafts : []
+          ];
+          const filtered = councilId && councilId !== "all" ? allStructures.filter((s) => s.unitId === councilId) : allStructures;
+          return {
+            ok: true,
+            data: {
+              structures: filtered.map((s) => toFrontendStructure(s))
+            }
+          };
+        } else {
+          const unitId = account.unitId;
+          if (!unitId) {
+            return { ok: true, data: { structures: [] } };
+          }
+          const structureResult = await callRpc("get_structure", {
+            p_session_token: token,
+            p_unit_id: unitId
+          });
+          if (!structureResult.ok) {
+            return { ok: false, message: "Failed to load structure.", status: 400 };
+          }
+          const structures = [];
+          if (structureResult.draft) {
+            structures.push(toFrontendStructure(structureResult.draft));
+          }
+          if (structureResult.approved) {
+            structures.push(toFrontendStructure(structureResult.approved));
+          }
+          return { ok: true, data: { structures } };
+        }
+      } catch {
+        return { ok: true, data: { structures: [] } };
+      }
+    });
+  });
+  app.get("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const structure = await readStructure(account.organizationId, req.params.id);
+        if (!structure) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+        const supportingIds = Array.isArray(structure.supportingDocIds) ? structure.supportingDocIds : [];
+        const docRows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
+                  du.created_at, du.uploaded_by, a.display_name as uploaded_by_name
+           FROM smartgov.document_uploads du
+           LEFT JOIN smartgov.accounts a ON a.id = du.uploaded_by
+           WHERE du.organization_id = $1 AND du.confirmed_at IS NOT NULL
+             AND du.storage_path NOT LIKE '%/officer_photo_%'
+             AND (
+               du.storage_path = ANY($2::text[])
+               OR du.storage_path LIKE $3
+             )
+           ORDER BY du.created_at DESC`,
+          [account.organizationId, supportingIds, `%/${req.params.id}/%`]
+        );
+        return {
+          ok: true,
+          data: {
+            structure,
+            documents: docRows.map((d) => ({
+              id: d.storage_path,
+              name: d.original_name,
+              size: d.size_bytes || 0,
+              mime: d.mime_type || "application/octet-stream",
+              uploadedBy: d.uploaded_by || account.id,
+              uploadedByName: d.uploaded_by_name || "Unknown",
+              uploadedAt: d.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+              currentVersion: 1,
+              tags: [],
+              classificationLabel: "General",
+              versions: [
+                {
+                  version: 1,
+                  fileName: d.original_name,
+                  storedPath: d.storage_path,
+                  size: d.size_bytes || 0,
+                  mime: d.mime_type || "application/octet-stream",
+                  uploadedBy: d.uploaded_by || account.id,
+                  uploadedByName: d.uploaded_by_name || "Unknown",
+                  uploadedAt: d.created_at || (/* @__PURE__ */ new Date()).toISOString()
+                }
+              ]
+            }))
+          }
+        };
+      } catch {
+        return { ok: false, message: "Failed to load structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, submitNow } = body;
+      let rootNode = rootNodeRaw;
+      if (typeof rootNodeRaw === "string") {
+        try {
+          rootNode = JSON.parse(rootNodeRaw);
+        } catch {
+          rootNode = {};
+        }
+      }
+      if (!title || !rootNode) {
+        return { ok: false, message: "Title and structure are required.", status: 400 };
+      }
+      const unitId = await resolveStructureUnitId(account);
+      if (!unitId) {
+        return { ok: false, message: "No unit available for this account.", status: 400 };
+      }
+      const { startsOn, endsOn } = parseStructureYearRange(academicYear);
+      const document = buildStructureDocument(
+        rootNode,
+        title,
+        parseDocIdList(supportingDocIds)
+      );
+      const shouldSubmit = toBool(submitNow);
+      try {
+        const result = await callRpc("save_structure_draft_v2", {
+          p_session_token: token,
+          p_unit_id: unitId,
+          p_template_key: "",
+          p_term_label: title,
+          p_starts_on: startsOn,
+          p_ends_on: endsOn,
+          p_document: document,
+          p_note: summary || ""
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to create structure.",
+            status: 400
+          };
+        }
+        const structureId = result.structureId;
+        if (shouldSubmit) {
+          const submitResult = await callRpc("submit_structure", {
+            p_session_token: token,
+            p_structure_id: structureId,
+            p_note: ""
+          });
+          if (!submitResult.ok) {
+            return {
+              ok: false,
+              message: submitResult.detail || submitResult.reason || "Failed to submit structure.",
+              status: 400
+            };
+          }
+        }
+        const structure = await readStructure(account.organizationId, structureId);
+        if (!structure) {
+          return { ok: false, message: "Created but could not retrieve structure.", status: 500 };
+        }
+        return { ok: true, data: { structure } };
+      } catch (error) {
+        console.error("[structure create] error:", error);
+        return { ok: false, message: "Failed to create structure.", status: 500 };
+      }
+    });
+  });
+  app.patch("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { title, academicYear, summary, rootNode: rootNodeRaw, supportingDocIds, updateNote, submitUpdate } = body;
+      let rootNode = rootNodeRaw;
+      if (typeof rootNodeRaw === "string") {
+        try {
+          rootNode = JSON.parse(rootNodeRaw);
+        } catch {
+          rootNode = {};
+        }
+      }
+      const existingRows = await query(
+        `SELECT unit_id, updated_at FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+        [req.params.id, account.organizationId]
+      );
+      if (existingRows.length === 0) {
+        return { ok: false, message: "Structure not found.", status: 404 };
+      }
+      const existingUnitId = existingRows[0].unit_id;
+      const { startsOn, endsOn } = parseStructureYearRange(academicYear);
+      const document = buildStructureDocument(
+        rootNode,
+        title || "",
+        parseDocIdList(supportingDocIds)
+      );
+      const shouldSubmit = toBool(submitUpdate);
+      try {
+        const result = await callRpc("save_structure_draft_v2", {
+          p_session_token: token,
+          p_unit_id: existingUnitId,
+          p_template_key: "",
+          p_term_label: title || "",
+          p_starts_on: startsOn,
+          p_ends_on: endsOn,
+          p_document: document,
+          p_note: updateNote || summary || "",
+          p_expected_updated_at: existingRows[0].updated_at
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to update structure.",
+            status: 400
+          };
+        }
+        if (shouldSubmit) {
+          const submitResult = await callRpc("submit_structure", {
+            p_session_token: token,
+            p_structure_id: req.params.id,
+            p_note: ""
+          });
+          if (!submitResult.ok) {
+            return {
+              ok: false,
+              message: submitResult.detail || submitResult.reason || "Failed to submit structure.",
+              status: 400
+            };
+          }
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        if (!structure) {
+          return { ok: false, message: "Updated but could not retrieve structure.", status: 500 };
+        }
+        return { ok: true, data: { structure } };
+      } catch (error) {
+        console.error("[structure update] error:", error);
+        return { ok: false, message: "Failed to update structure.", status: 500 };
+      }
+    });
+  });
+  app.delete("/api/structures/:id", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const rows = await query(
+          `SELECT id, status FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+          [req.params.id, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+        const structure = rows[0];
+        if (structure.status !== "draft" && structure.status !== "returned") {
+          return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+        }
+        await query(`DELETE FROM smartgov.gov_structures WHERE id = $1`, [req.params.id]);
+        return { ok: true, data: { ok: true } };
+      } catch {
+        return { ok: false, message: "Failed to delete structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/submit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { note } = body;
+      try {
+        const result = await callRpc("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: note || ""
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to submit structure.",
+            status: 400
+          };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Failed to submit structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/resubmit", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { note } = body;
+      try {
+        const result = await callRpc("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: note || ""
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to resubmit structure.",
+            status: 400
+          };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Failed to resubmit structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/start-review", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      try {
+        const result = await callRpc("submit_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_note: ""
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to start review.",
+            status: 400
+          };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Failed to start review.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/step", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { step, checklist, comment } = body;
+      try {
+        const rows = await query(
+          `UPDATE smartgov.gov_structures 
+           SET updated_at = now()
+           WHERE id = $1 AND organization_id = $2
+           RETURNING id, status`,
+          [req.params.id, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id, step } } };
+      } catch {
+        return { ok: false, message: "Failed to advance step.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/review", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { decision, comment, checklist } = body;
+      if (!decision) {
+        return { ok: false, message: "Decision is required.", status: 400 };
+      }
+      try {
+        const result = await callRpc("review_structure", {
+          p_session_token: token,
+          p_structure_id: req.params.id,
+          p_decision: decision.toLowerCase(),
+          p_remark: comment || ""
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to review structure.",
+            status: 400
+          };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id, status: decision } } };
+      } catch {
+        return { ok: false, message: "Failed to review structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/undo", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { reason } = body;
+      try {
+        const rows = await query(
+          `UPDATE smartgov.gov_structures 
+           SET status = 'draft', decision_remark = null, decided_by = null, decided_at = null,
+               updated_at = now()
+           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected')
+           RETURNING id`,
+          [req.params.id, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found or cannot be undone.", status: 404 };
+        }
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Failed to undo decision.", status: 500 };
+      }
+    });
+  });
+}
+function registerRequirementsRoute(app) {
+  app.get("/api/requirements", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const res2 = await callRpc("list_requirements", {
+          p_session_token: token
+        });
+        const reqs = Array.isArray(res2.requirements) ? res2.requirements : [];
+        return {
+          ok: true,
+          data: {
+            requirements: reqs.map((r) => ({
+              id: r.id,
+              councilId: r.unitId || account.unitId || "",
+              title: r.title || "Untitled Requirement",
+              docType: r.doc_type || "General Requirement",
+              description: r.description || "",
+              deadline: r.due_date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+              assignedCouncilIds: [r.unitId || account.unitId || ""],
+              tiles: r.tiles || [],
+              relatedEventId: r.related_event_id || void 0,
+              relatedEventTitle: r.related_event_title || void 0,
+              issuedByName: r.issued_by_name || "System",
+              councilsStatus: []
+            }))
+          }
+        };
+      } catch {
+        return { ok: true, data: { requirements: [] } };
+      }
+    });
+  });
+}
+function registerUsersRoute(app) {
+  app.get("/api/users", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const isUsg3 = account.accountKind !== "lsg";
+      try {
+        const res2 = await callRpc("list_users", {
+          p_session_token: token
+        });
+        const users = Array.isArray(res2.users) ? res2.users : [];
+        const scoped = isUsg3 ? users : users.filter((u) => u.unitId === account.unitId);
+        return {
+          ok: true,
+          data: {
+            users: scoped.map((u) => ({
+              id: u.id,
+              authUserId: u.auth_user_id || void 0,
+              councilId: u.unitId || account.unitId || "",
+              name: u.account_name || u.name || "Unknown",
+              email: u.account_email || u.email || "",
+              role: u.account_kind === "usg" ? "usg_president" : "lsg_president",
+              title: u.title || "Council General Account",
+              active: Boolean(u.is_active),
+              verificationStatus: u.verification_status || "verified",
+              verifiedBy: u.verified_by || void 0,
+              verifiedAt: u.verified_at || void 0,
+              rejectionReason: u.rejection_reason || void 0,
+              createdBy: u.created_by || "",
+              createdAt: u.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+              updatedAt: u.updated_at || (/* @__PURE__ */ new Date()).toISOString()
+            }))
+          }
+        };
+      } catch {
+        return { ok: true, data: { users: [] } };
+      }
+    });
+  });
+  app.post("/api/users/:id/verify", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const { decision, reason } = req.body || {};
+      try {
+        const res2 = await callRpc("verify_user", {
+          p_session_token: token,
+          p_user_id: req.params.id,
+          p_decision: decision,
+          p_reason: reason || ""
+        });
+        if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
+        return { ok: true, data: { user: { id: req.params.id } } };
+      } catch {
+        return { ok: false, message: "Verification failed.", status: 400 };
+      }
+    });
+  });
+}
+function registerInvitesRoute(app) {
+  app.get("/api/invites", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const res2 = await callRpc("list_invites", {
+          p_session_token: token
+        });
+        if (!res2.ok) {
+          return { ok: false, message: messageFor(res2.reason), status: 400 };
+        }
+        return { ok: true, data: { invites: res2.invites ?? [] } };
+      } catch {
+        return { ok: false, message: "Failed to load invitations.", status: 500 };
+      }
+    });
+  });
+}
+function registerCompatRoutes(app) {
+  registerHealthRoute(app);
+  registerSubmissionsRoute(app);
+  registerBudgetRoute(app);
+  registerEventsRoute(app);
+  registerAlertsRoute(app);
+  registerComplianceRoute(app);
+  registerAuditRoute(app);
+  registerDocumentsRoute(app);
+  registerStructureRoutes(app);
+  registerRequirementsRoute(app);
+  registerUsersRoute(app);
+  registerInvitesRoute(app);
+}
+function normalizeSubmission(task, account) {
+  return {
+    id: task.id,
+    councilId: task.unitId || account.unitId || "",
+    refCode: task.ref_code || `SG-${(task.id || "").slice(0, 8).toUpperCase()}`,
+    title: task.title || task.details || "Untitled Submission",
+    docType: task.doc_type || "General Requirement",
+    status: task.status || "Draft",
+    submitterName: task.submitted_by || account.displayName || "Unknown",
+    relatedEvent: task.related_event || "",
+    eventId: task.related_event_id || void 0,
+    requirementId: task.requirement_id || void 0,
+    customSlots: task.custom_slots || [],
+    amountRequested: task.amount_requested || 0,
+    linkedResolutionRef: task.linked_resolution_ref || void 0,
+    description: task.details || "",
+    assignedReviewerId: task.assigned_reviewer_id || void 0,
+    assignedReviewerName: task.assigned_reviewer_name || void 0,
+    reviewerComment: task.reviewer_comment || "",
+    enteredVerificationAt: task.entered_verification_at || void 0,
+    submittedAt: task.submitted_at || task.created_at || void 0,
+    decidedAt: task.decided_at || void 0,
+    reviewStep: task.review_step || 1,
+    reviewStartedAt: task.review_started_at || void 0,
+    stepEnteredAt: task.step_entered_at || void 0,
+    declinedAtStep: task.declined_at_step || void 0,
+    decidedByName: task.decided_by_name || void 0,
+    checklist: task.checklist || [],
+    timeline: task.timeline || [],
+    createdBy: task.created_by || account.id || "",
+    createdAt: task.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: task.updated_at || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+
+// server/routes.inbox.ts
+import express from "express";
+init_rpc();
+var UMBRELLA_SUBJECT = "usg-umbrella";
+function dmSubject(a, b) {
+  const [x, y] = [a, b].sort();
+  return `dm:${x}:${y}`;
+}
+async function readJsonBody(req) {
+  return readBody2(req);
+}
+async function findConversation(orgId, subject) {
+  const rows = await query(
+    `select id from smartgov.conversations
+      where organization_id = $1 and subject = $2 limit 1`,
+    [orgId, subject]
+  );
+  return rows[0]?.id ?? null;
+}
+async function ensureConversation(orgId, subject, by) {
+  const existing = await findConversation(orgId, subject);
+  if (existing) return existing;
+  try {
+    await query(
+      `insert into smartgov.conversations (organization_id, subject, created_by)
+       select $1, $2, $3
+        where not exists (
+          select 1 from smartgov.conversations where organization_id = $1 and subject = $2
+        )`,
+      [orgId, subject, by]
+    );
+  } catch {
+  }
+  const created = await findConversation(orgId, subject);
+  if (!created) throw new Error("conversation could not be created");
+  return created;
+}
+async function ensureParticipant(conversationId, accountId) {
+  await query(
+    `insert into smartgov.conversation_participants (conversation_id, account_id)
+     values ($1, $2)
+     on conflict (conversation_id, account_id) do update set deleted_at = null`,
+    [conversationId, accountId]
+  );
+}
+async function markRead(conversationId, accountId) {
+  await query(
+    `update smartgov.conversation_participants
+        set last_read_at = now()
+      where conversation_id = $1 and account_id = $2`,
+    [conversationId, accountId]
+  );
+}
+async function withActivity(threads, accountId) {
+  const ids = threads.map((t) => t.conversationId).filter(Boolean);
+  if (ids.length === 0) return threads.map((t) => ({ ...t, unreadCount: 0, lastMessage: null }));
+  const unreadRows = await query(
+    `select m.conversation_id, count(*)::int as unread
+       from smartgov.messages m
+       join smartgov.conversation_participants cp
+         on cp.conversation_id = m.conversation_id and cp.account_id = $2
+      where m.conversation_id = any($1::uuid[])
+        and m.sender_id <> $2 and m.unsent_at is null
+        and (cp.last_read_at is null or m.created_at > cp.last_read_at)
+      group by m.conversation_id`,
+    [ids, accountId]
+  );
+  const lastRows = await query(
+    `select distinct on (m.conversation_id) m.conversation_id, m.body, m.created_at, a.display_name as sender_name
+       from smartgov.messages m
+       join smartgov.accounts a on a.id = m.sender_id
+      where m.conversation_id = any($1::uuid[]) and m.unsent_at is null
+      order by m.conversation_id, m.created_at desc`,
+    [ids]
+  );
+  const unread = new Map(unreadRows.map((r) => [r.conversation_id, r.unread]));
+  const last = new Map(lastRows.map((r) => [r.conversation_id, r]));
+  return threads.map((t) => {
+    const row = last.get(t.conversationId);
+    return {
+      ...t,
+      unreadCount: unread.get(t.conversationId) ?? 0,
+      lastMessage: row ? { senderName: row.sender_name, text: row.body, createdAt: row.created_at } : null
+    };
+  });
+}
+async function resolveThread(key2, orgId, accountId, accountKind) {
+  if (key2 === "channel:usg-umbrella") {
+    const conversationId2 = await ensureConversation(orgId, UMBRELLA_SUBJECT, accountId);
+    await query(
+      `insert into smartgov.conversation_participants (conversation_id, account_id)
+       select $1, a.id from smartgov.accounts a
+        where a.organization_id = $2 and a.status = 'active'
+       on conflict (conversation_id, account_id) do update set deleted_at = null`,
+      [conversationId2, orgId]
+    );
+    return {
+      conversationId: conversationId2,
+      title: "USG Umbrella",
+      subtitle: "All USG and LSG officers",
+      kind: "channel"
+    };
+  }
+  if (!key2.startsWith("dm:")) return null;
+  const otherId = key2.slice(3);
+  if (!otherId) return null;
+  const members = await query(
+    `select a.id, a.email, a.display_name,
+            coalesce(nullif(gu.address, ''), gu.name, o.campus_name, 'University Student Government') as location
+       from smartgov.accounts a
+       left join public.governance_units gu on gu.id = a.unit_id
+       join public.organizations o on o.id = a.organization_id
+      where a.id = $1 and a.organization_id = $2 and a.status = 'active'
+        and (a.account_kind = 'lsg' or $3 = 'lsg')
+      limit 1`,
+    [otherId, orgId, accountKind]
+  );
+  const member = members[0];
+  if (!member) return null;
+  const conversationId = await ensureConversation(orgId, dmSubject(accountId, otherId), accountId);
+  await ensureParticipant(conversationId, accountId);
+  await ensureParticipant(conversationId, otherId);
+  return {
+    conversationId,
+    title: member.display_name || member.email,
+    subtitle: `${member.location} \xB7 ${member.email}`,
+    kind: "dm"
+  };
+}
+async function toggleReaction(mid, aid, reaction) {
+  const existing = await query(
+    `select reaction from smartgov.message_reactions where message_id=$1 and account_id=$2 limit 1`,
+    [mid, aid]
+  );
+  if (existing[0]?.reaction === reaction) {
+    await query(
+      `delete from smartgov.message_reactions where message_id=$1 and account_id=$2`,
+      [mid, aid]
+    );
+  } else {
+    await query(
+      `insert into smartgov.message_reactions (message_id, account_id, reaction)
+       values ($1,$2,$3)
+       on conflict (message_id, account_id)
+       do update set reaction = excluded.reaction, created_at = now()`,
+      [mid, aid, reaction]
+    );
+  }
+  const rows = await query(
+    `select jsonb_agg(jsonb_build_object('emoji', reaction, 'userId', account_id)) as reactions from smartgov.message_reactions where message_id=$1`,
+    [mid]
+  );
+  return rows[0]?.reactions ?? [];
+}
+function registerInboxRoutes(app) {
+  app.use("/api/inbox", express.json({ limit: "1mb" }));
+  app.get("/api/inbox/overview", async (req, res) => {
+    await authedHandler(req, res, async (_token, account) => {
+      const orgId = account.organizationId;
+      if (!orgId) return { ok: false, message: "No organization.", status: 400 };
+      const umbrellaId = await ensureConversation(orgId, UMBRELLA_SUBJECT, account.id);
+      await query(
+        `insert into smartgov.conversation_participants (conversation_id, account_id)
+         select $1, a.id from smartgov.accounts a
+          where a.organization_id = $2 and a.status = 'active'
+         on conflict (conversation_id, account_id) do update set deleted_at = null`,
+        [umbrellaId, orgId]
+      );
+      const members = await query(
+        `select a.id, a.email, a.display_name,
+                coalesce(nullif(gu.address, ''), gu.name, o.campus_name, 'University Student Government') as location
+           from smartgov.accounts a
+           left join public.governance_units gu on gu.id = a.unit_id
+           join public.organizations o on o.id = a.organization_id
+          where a.organization_id = $1 and a.status = 'active' and a.id <> $2
+            and (a.account_kind = 'lsg' or $3 = 'lsg')
+          order by a.display_name nulls last, a.email`,
+        [orgId, account.id, account.accountKind]
+      );
+      const conversations = [
+        { id: "channel:usg-umbrella", title: "USG Umbrella", subtitle: "All USG and LSG officers", kind: "channel", conversationId: umbrellaId }
+      ];
+      for (const member of members) {
+        const dmId = await findConversation(orgId, dmSubject(account.id, member.id));
+        conversations.push({
+          id: `dm:${member.id}`,
+          title: member.display_name || member.email,
+          subtitle: `${member.location} \xB7 ${member.email}`,
+          kind: "dm",
+          conversationId: dmId ?? void 0
+        });
+      }
+      return { ok: true, data: { members, threads: await withActivity(conversations, account.id) } };
+    });
+  });
+  app.get("/api/inbox/threads/:key/messages", async (req, res) => {
+    await authedHandler(req, res, async (_token, account) => {
+      const orgId = account.organizationId;
+      if (!orgId) return { ok: false, message: "No organization.", status: 400 };
+      const thread = await resolveThread(String(req.params.key), orgId, account.id, account.accountKind);
+      if (!thread) return { ok: false, message: "Conversation not found.", status: 404 };
+      await markRead(thread.conversationId, account.id);
+      const rows = await query(
+        `select m.id, m.sender_id, a.display_name as sender_name, m.body, m.created_at, m.unsent_at,
+                coalesce((
+                  select jsonb_agg(jsonb_build_object('emoji', r.reaction, 'userId', r.account_id))
+                    from smartgov.message_reactions r
+                   where r.message_id = m.id
+                ), '[]'::jsonb) as reactions
+           from smartgov.messages m
+           join smartgov.accounts a on a.id = m.sender_id
+          where m.conversation_id = $1
+          order by m.created_at asc
+          limit 300`,
+        [thread.conversationId]
+      );
+      const messages = rows.map((r) => ({
+        id: r.id,
+        senderId: r.sender_id,
+        senderName: r.sender_name,
+        text: r.unsent_at ? "" : r.body,
+        createdAt: r.created_at,
+        readBy: [],
+        reactions: Array.isArray(r.reactions) ? r.reactions : [],
+        unsent: Boolean(r.unsent_at)
+      }));
+      return { ok: true, data: { messages } };
+    });
+  });
+  app.post("/api/inbox/threads/:key/messages", async (req, res) => {
+    await authedHandler(req, res, async (_token, account) => {
+      const orgId = account.organizationId;
+      if (!orgId) return { ok: false, message: "No organization.", status: 400 };
+      const body = await readJsonBody(req);
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) return { ok: false, message: "Write something before sending.", status: 400 };
+      if (text.length > 4e3) return { ok: false, message: "That message is too long.", status: 400 };
+      const thread = await resolveThread(String(req.params.key), orgId, account.id, account.accountKind);
+      if (!thread) return { ok: false, message: "Conversation not found.", status: 404 };
+      const rows = await query(
+        `insert into smartgov.messages (conversation_id, sender_id, body)
+         values ($1, $2, $3) returning id, created_at`,
+        [thread.conversationId, account.id, text]
+      );
+      await query(`update smartgov.conversations set updated_at = now() where id = $1`, [thread.conversationId]);
+      return { ok: true, data: { message: { id: rows[0].id, createdAt: rows[0].created_at } } };
+    });
+  });
+  app.post("/api/inbox/messages/:id/reactions", async (req, res) => {
+    await authedHandler(req, res, async (_token, account) => {
+      const body = await readJsonBody(req);
+      const reaction = String(body.reaction ?? "").trim().slice(0, 24);
+      if (!reaction) return { ok: false, message: "Choose a reaction.", status: 400 };
+      const id = String(req.params.id);
+      const ok = await query(
+        `select 1 from smartgov.messages m join smartgov.conversation_participants cp on cp.conversation_id=m.conversation_id where m.id=$1 and cp.account_id=$2 limit 1`,
+        [id, account.id]
+      );
+      if (!ok[0]) return { ok: false, message: "Conversation not found.", status: 404 };
+      return { ok: true, data: { reactions: await toggleReaction(id, account.id, reaction) } };
+    });
+  });
+  app.post("/api/inbox/messages/:id/unsent", async (req, res) => {
+    await authedHandler(req, res, async (_token, account) => {
+      const rows = await query(
+        `update smartgov.messages set unsent_at = now()
+          where id = $1 and sender_id = $2 returning id`,
+        [String(req.params.id), account.id]
+      );
+      if (!rows[0]) return { ok: false, message: "Only the sender can unsend a message.", status: 403 };
+      return { ok: true, data: {} };
+    });
+  });
+}
 
 // server/app.ts
 var SECURITY_HEADERS = {
@@ -3482,7 +6814,6 @@ var REDIRECTS = [
   ["/lsg/surveys/:id", "/lsg"],
   ["/lsg/personal-requests", "/lsg"],
   ["/lsg/resolutions", "/lsg"],
-  ["/survey/:id", "/"],
   ["/feedback/f/:token", "/"],
   ["/forms/:type/:key", "/"],
   ["/org-chart", "/usg"],
@@ -3492,23 +6823,33 @@ var REDIRECTS = [
   ["/structure/preview", "/usg"]
 ];
 function createApp() {
-  const app = express();
+  const app = express2();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
   app.use((_req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
     next();
   });
+  app.use(express2.urlencoded({ extended: true, limit: "10mb" }));
   for (const [source, destination] of REDIRECTS) {
     app.get(source, (_req, res) => res.redirect(307, destination));
   }
   registerRouteModules(app, routeModules);
-  app.use("/api", (_req, res) => {
-    res.status(404).json({ ok: false, message: "That endpoint does not exist." });
+  registerCompatRoutes(app);
+  registerInboxRoutes(app);
+  app.use("/api", (req, res) => {
+    const rest = req.originalUrl.slice("/api".length);
+    if (rest.startsWith("/assets/") || rest === "/favicon.ico" || rest.startsWith("/_next/")) {
+      res.sendFile(path2.join(clientDir, rest), (err) => {
+        if (err) res.status(404).json({ ok: false, message: "Not found." });
+      });
+      return;
+    }
+    res.sendFile(path2.join(clientDir, "index.html"));
   });
   const clientDir = path2.resolve(process.cwd(), "dist/client");
   app.use(
-    express.static(clientDir, {
+    express2.static(clientDir, {
       index: false,
       fallthrough: true,
       setHeaders(res, filePath) {

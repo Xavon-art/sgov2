@@ -9,7 +9,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { api } from '../../api';
 import type { GovStructureNode } from '../../sourceDomain';
 
 function getInitials(name: string): string {
@@ -21,55 +20,58 @@ function getInitials(name: string): string {
     .join('');
 }
 
+// Photos that have already painted once stay in this set for the session, so a
+// re-render or a remount shows them immediately instead of flashing initials.
+const loadedPhotos = new Set<string>();
+
 export const OfficerPhoto: React.FC<{
   docId?: string;
   name: string;
   sizeClass?: string;
 }> = ({ docId, name, sizeClass = 'w-12 h-12' }) => {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [ready, setReady] = useState(() => Boolean(docId && loadedPhotos.has(docId)));
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    if (!docId) {
-      const timer = setTimeout(() => setBlobUrl(null), 0);
-      return () => clearTimeout(timer);
-    }
-    api.documents
-      .fetchBlobUrl(docId, 'preview')
-      .then((url) => {
-        if (!active) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        objectUrl = url;
-        setBlobUrl(url);
-      })
-      .catch(() => {
-        if (active) setBlobUrl(null);
-      });
-
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
+    setFailed(false);
+    setReady(Boolean(docId && loadedPhotos.has(docId)));
   }, [docId]);
 
-  if (blobUrl) {
+  if (!docId || failed) {
     return (
-      <img
-        src={blobUrl}
-        alt={name || 'Officer portrait'}
-        className={`${sizeClass} rounded-[10px] object-cover hairline-border bg-[#F4F2EA] shrink-0`}
-      />
+      <div
+        className={`${sizeClass} rounded-[10px] bg-[#16324F] text-[#E7D3A1] flex items-center justify-center text-[13px] font-semibold shrink-0`}
+      >
+        {getInitials(name)}
+      </div>
     );
   }
 
+  // Served straight from the file endpoint so the browser can cache and paint it
+  // without a fetch → blob round trip; initials show until the image is ready.
   return (
     <div
-      className={`${sizeClass} rounded-[10px] bg-[#16324F] text-[#E7D3A1] flex items-center justify-center text-[13px] font-semibold shrink-0`}
+      className={`${sizeClass} relative rounded-[10px] overflow-hidden hairline-border bg-[#16324F] shrink-0`}
     >
-      {getInitials(name)}
+      {!ready && (
+        <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold text-[#E7D3A1]">
+          {getInitials(name)}
+        </div>
+      )}
+      <img
+        src={`/api/documents/preview?id=${encodeURIComponent(docId)}`}
+        alt={name || 'Officer portrait'}
+        loading="eager"
+        decoding="async"
+        className={`w-full h-full object-cover transition-opacity duration-150 ${
+          ready ? 'opacity-100' : 'opacity-0'
+        }`}
+        onLoad={() => {
+          loadedPhotos.add(docId);
+          setReady(true);
+        }}
+        onError={() => setFailed(true)}
+      />
     </div>
   );
 };

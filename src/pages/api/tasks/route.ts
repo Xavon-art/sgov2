@@ -30,7 +30,22 @@ export async function GET(request: Request) {
       if (!res.ok) {
         return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
       }
-      return NextResponse.json({ ok: true, scope: res.scope ?? "organization", tasks: res.tasks ?? [] });
+      const rows = Array.isArray(res.tasks) ? res.tasks : [];
+      // The RPC counts only the legacy `done` status. This module uses
+      // `under_review` / `approved`, so derive the submitted count from the
+      // assignment statuses the card actually displays.
+      const tasks = rows.map((row: any) => {
+        const assignments = Array.isArray(row?.assignments) ? row.assignments : [];
+        const submitted = assignments.filter(
+          (a: any) => !["draft", "pending"].includes(String(a?.status ?? "").toLowerCase()),
+        ).length;
+        return {
+          ...row,
+          doneUnits: submitted,
+          totalUnits: assignments.length || Number(row?.totalUnits ?? 0),
+        };
+      });
+      return NextResponse.json({ ok: true, scope: res.scope ?? "organization", tasks });
     }
 
     const status = url.searchParams.get("status") ?? "";

@@ -1,4 +1,5 @@
 import type { DocumentRecord, GovernmentStructure } from "./sourceDomain";
+import { uploadDocument } from "./upload";
 
 export class ApiError extends Error {
   status: number;
@@ -34,6 +35,40 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  invites: {
+    list: () =>
+      request<{ ok: boolean; invites?: Array<{
+        id: string;
+        email: string;
+        campusName: string;
+        unitType: string;
+        unitId?: string | null;
+        status: string;
+        invitedBy: string;
+        createdAt: string;
+        activatedAt: string | null;
+        expiresAt: string;
+      }> }>("/api/invites"),
+    create: (payload: {
+      email: string;
+      campusName: string;
+      unitType?: string;
+      unitId?: string;
+    }) =>
+      request<{ ok: boolean; delivered: boolean; email: string; message?: string }>(
+        "/api/invites",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: payload.email,
+            campusName: payload.campusName,
+            unitType: payload.unitType ?? "lsg",
+            unitId: payload.unitId ?? undefined,
+          }),
+        },
+      ),
+  },
   structures: {
     list: (councilId?: string) => {
       const qs = councilId ? `?councilId=${encodeURIComponent(councilId)}` : "";
@@ -148,27 +183,20 @@ export const api = {
       options: { submissionId: string; slotKey?: string; parentDocumentId?: string },
       onProgress?: (pct: number) => void,
     ): Promise<DocumentRecord> => {
-      onProgress?.(10);
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("submissionId", options.submissionId);
-      if (options.slotKey) formData.append("slotKey", options.slotKey);
-      if (options.parentDocumentId) formData.append("parentDocumentId", options.parentDocumentId);
-
-      const res = await fetch("/api/documents/upload", {
-        method: "POST",
-        body: formData,
-      });
-      const text = await res.text();
-      const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-      if (!res.ok || !data.document) {
-        throw new ApiError(
-          typeof data.message === "string" ? data.message : "Upload failed.",
-          res.status,
-        );
-      }
-      onProgress?.(100);
-      return data.document as DocumentRecord;
+      const doc = await uploadDocument(file, options.submissionId, options.slotKey || "default", onProgress);
+      return {
+        id: doc.id,
+        submissionId: options.submissionId,
+        slotKey: doc.slotKey || options.slotKey,
+        name: doc.name,
+        size: doc.size,
+        mime: doc.mime,
+        uploadedBy: "",
+        uploadedByName: doc.uploadedByName,
+        uploadedAt: doc.uploadedAt,
+        currentVersion: 1,
+        versions: [],
+      } as unknown as DocumentRecord;
     },
     fetchBlobUrl: async (docId: string, mode: "preview" | "download", version?: number): Promise<string> => {
       const qs = version ? `&version=${version}` : "";

@@ -22,10 +22,19 @@ import { OverviewPage } from "@/portal/pages/OverviewPage";
 import { GovernmentStructurePage } from "@/portal/pages/GovernmentStructurePage";
 import { SubmissionsPage } from "@/portal/pages/SubmissionsPage";
 import { NewSubmissionPage } from "@/portal/pages/NewSubmissionPage";
+import { RequirementsPage } from "@/portal/pages/RequirementsPage";
+import { RequirementFormPage } from "@/portal/pages/RequirementFormPage";
+import { RequirementDetailPage } from "@/portal/pages/RequirementDetailPage";
 import { VerificationPage as PortalVerificationPage } from "@/portal/pages/VerificationPage";
+import { SurveysPage } from "@/portal/pages/SurveysPage";
+import { SurveyResultsPage } from "@/portal/pages/SurveyResultsPage";
+import { PublicSurveyPage } from "@/portal/pages/PublicSurveyPage";
+import { SurveyRequestFormPage } from "@/portal/pages/SurveyRequestFormPage";
+import { SurveyRequestDetailPage } from "@/portal/pages/SurveyRequestDetailPage";
 import { BudgetPage } from "@/portal/pages/BudgetPage";
+import { SubmissionDetailPage } from "@/portal/pages/SubmissionDetailPage";
+import { TaskReviewPage } from "@/portal/pages/TaskReviewPage";
 import { StatusTrackingPage } from "@/portal/pages/StatusTrackingPage";
-import { DocumentsPage } from "@/portal/pages/DocumentsPage";
 import { ReportsPage } from "@/portal/pages/ReportsPage";
 import { EventsPage } from "@/portal/pages/EventsPage";
 import { InboxPage } from "@/portal/pages/InboxPage";
@@ -68,6 +77,7 @@ export default function App() {
       <Route path="/dev/outbox" element={<DevOutboxPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/invite/:token/verify" element={<VerifyPage />} />
+      <Route path="/survey/:id" element={<PublicSurveyPage />} />
       <Route element={<CreateShell />}>
         <Route path="/create" element={<CreatePage />} />
         <Route path="/create/institution" element={<InstitutionPage />} />
@@ -88,11 +98,20 @@ export default function App() {
         <Route path="/app/government-structure/:id/edit" element={<GovernmentStructurePage />} />
         <Route path="/app/submissions" element={<SubmissionsPage />} />
         <Route path="/app/submissions/new" element={<NewSubmissionPage />} />
+        <Route path="/app/submissions/:id/review" element={<TaskReviewPage />} />
+        <Route path="/app/submissions/:id" element={<SubmissionDetailPage />} />
         <Route path="/app/submissions/:id/edit" element={<NewSubmissionPage />} />
+        <Route path="/app/requirements" element={<RequirementsPage />} />
+        <Route path="/app/requirements/new" element={<RequirementFormPage />} />
+        <Route path="/app/requirements/:id" element={<RequirementDetailPage />} />
         <Route path="/app/verification" element={<PortalVerificationPage />} />
         <Route path="/app/verification/:id" element={<PortalVerificationPage />} />
+        <Route path="/app/surveys/requests/new" element={<SurveyRequestFormPage />} />
+        <Route path="/app/surveys/requests/:id" element={<SurveyRequestDetailPage />} />
+        <Route path="/app/surveys/requests/:id/edit" element={<SurveyRequestFormPage />} />
+        <Route path="/app/surveys" element={<SurveysPage />} />
+        <Route path="/app/surveys/:id" element={<SurveyResultsPage />} />
         <Route path="/app/status-tracking" element={<StatusTrackingPage />} />
-        <Route path="/app/documents" element={<DocumentsPage />} />
         <Route path="/app/reports" element={<ReportsPage />} />
         <Route path="/app/budget" element={<BudgetPage />} />
         <Route path="/app/budget/requests/:id" element={<BudgetPage />} />

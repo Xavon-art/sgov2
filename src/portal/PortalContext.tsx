@@ -149,10 +149,11 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Realtime: whenever Supabase signals a change for this account, refresh the portal snapshot.
-  // This replaces 60-second polling with near-instant updates on insert/change events.
+  // Messages are deliberately excluded -- the Inbox subscribes to those itself, and
+  // reloading the whole session on every chat message made the app look like it refreshed.
   useRealtimeSignals(
     snapshot.user.id || null,
-    ["message", "notification", "structure", "task", "budget", "event"],
+    ["notification", "structure", "task", "budget", "event", "invite", "unit"],
     triggerRefresh,
   );
 

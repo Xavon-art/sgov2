@@ -1,29 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
   ChevronRight,
-  Clock,
-  Download,
+  ClipboardList,
   Eye,
   FileText,
-  History,
   ListChecks,
   MessageSquare,
   ShieldCheck,
-  X,
-  XCircle,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
-import type { AppOutletContext } from "../AppLayout";
 import type { SubmissionStatus } from "../types";
 import { StatusPill } from "../components/ui/StatusPill";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
-import { DocumentPreviewModal } from "../components/ui/DocumentPreviewModal";
-import { ProgressSteps } from "../components/ui/ProgressSteps";
 import { Timeline } from "../components/ui/Timeline";
-import { AiBadge } from "../components/ui/AiBadge";
 
 const REVIEW_STEPS = [
   { step: 1, label: "Intake & Details" },
@@ -31,21 +23,6 @@ const REVIEW_STEPS = [
   { step: 3, label: "Requirements Checklist" },
   { step: 4, label: "Final Decision" },
 ];
-
-function formatDateTime(iso?: string): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("en-PH", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 function formatShortDate(iso: string): string {
   try {
@@ -57,19 +34,6 @@ function formatShortDate(iso: string): string {
   } catch {
     return iso;
   }
-}
-
-function formatElapsed(fromIso: string, toMs: number): string {
-  const diffMs = Math.max(0, toMs - new Date(fromIso).getTime());
-  const totalMinutes = Math.floor(diffMs / 60000);
-  if (totalMinutes < 1) return "under 1m";
-  if (totalMinutes < 60) return `${totalMinutes}m`;
-  const hours = Math.floor(totalMinutes / 60);
-  const mins = totalMinutes % 60;
-  if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
 type Dossier = {
@@ -117,14 +81,14 @@ export const VerificationPage: React.FC = () => {
   const navigate = useNavigate();
   const { pushToast, triggerRefresh } = useAuth();
   const portal = usePortal();
-  const { isUsg, isReadOnlyView, effectiveCouncilId, can, ownCouncil } = useScope();
+  const { isUsg, isReadOnlyView, effectiveCouncilId, can } = useScope();
 
-  const submissions = portal.submissions as any[];
+  const submissions = portal.submissions;
   const councils = portal.councils;
 
   // Queue state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkDecision, setBulkDecision] = useState<"Approved" | "Revision Requested" | null>(null);
+  const [bulkDecision, setBulkDecision] = useState<"Approved" | "Revision Requested" | "">("");
   const [bulkComment, setBulkComment] = useState("");
   const [bulkWorking, setBulkWorking] = useState(false);
 
@@ -138,59 +102,57 @@ export const VerificationPage: React.FC = () => {
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [declineModalType, setDeclineModalType] = useState<"Revision Requested" | "Rejected" | null>(null);
   const [declineReason, setDeclineReason] = useState("");
-  const [undoModalOpen, setUndoModalOpen] = useState(false);
-  const [undoReason, setUndoReason] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
-  const [previewDoc, setPreviewDoc] = useState<{ id: string; name: string } | null>(null);
-
   const filteredSubmissions = useMemo(() => {
-    return submissions.filter((s: any) => {
+    return submissions.filter((s) => {
       const matchCouncil = !isUsg || isReadOnlyView ? s.councilId === effectiveCouncilId : true;
       return matchCouncil;
     });
   }, [submissions, isUsg, isReadOnlyView, effectiveCouncilId]);
 
   const awaitingQueue = filteredSubmissions.filter(
-    (s: any) => s.status === "Received" || s.status === "In Verification"
+    (s) => s.status === "Received" || s.status === "In Verification"
   );
 
-  const loadDossier = useCallback(async () => {
-    if (!detailId) return;
-    try {
-      const res = await fetch(`/api/tasks/${encodeURIComponent(detailId)}`);
-      if (!res.ok) throw new Error("Unable to load submission.");
-      const data = await res.json();
-      const task = data.task || data;
-      setDossier({
-        id: task.id || detailId,
-        councilId: task.unitId || task.councilId || "",
-        refCode: `GS-${String(task.id || detailId).slice(0, 8).toUpperCase()}`,
-        title: task.title || task.details || "Untitled",
-        docType: "Resolution",
-        status: (task.status as SubmissionStatus) || "Received",
-        submitterName: task.submittedBy || "Unknown",
-        relatedEvent: task.title || "",
-        amountRequested: 0,
-        description: task.details || "",
-        submittedAt: task.createdAt || new Date().toISOString(),
-        updatedAt: task.updatedAt || new Date().toISOString(),
-        createdAt: task.createdAt || new Date().toISOString(),
-        reviewStep: 1,
-        timeline: [],
-        documents: task.documents || [],
-      } as unknown as Dossier);
-      setDossierError(null);
-    } catch (err) {
-      setDossierError(err instanceof Error ? err.message : "Unable to load submission.");
-    }
-  }, [detailId]);
-
   useEffect(() => {
-    if (detailId) {
-      loadDossier();
-    }
-  }, [detailId, loadDossier]);
+    if (!detailId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(detailId)}`);
+        if (!res.ok) throw new Error("Unable to load submission.");
+        const data = await res.json();
+        const task = data.task || data;
+        if (cancelled) return;
+        setDossier({
+          id: task.id || detailId,
+          councilId: task.unitId || task.councilId || "",
+          refCode: `GS-${String(task.id || detailId).slice(0, 8).toUpperCase()}`,
+          title: task.title || task.details || "Untitled",
+          docType: "Resolution",
+          status: (task.status as SubmissionStatus) || "Received",
+          submitterName: task.submittedBy || "Unknown",
+          relatedEvent: task.title || "",
+          amountRequested: 0,
+          description: task.details || "",
+          submittedAt: task.createdAt || new Date().toISOString(),
+          updatedAt: task.updatedAt || new Date().toISOString(),
+          createdAt: task.createdAt || new Date().toISOString(),
+          reviewStep: 1,
+          timeline: [],
+          documents: task.documents || [],
+        } as unknown as Dossier);
+        setDossierError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setDossierError(err instanceof Error ? err.message : "Unable to load submission.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detailId]);
 
   const handleStartReview = async () => {
     if (!dossier) return;
@@ -272,42 +234,6 @@ export const VerificationPage: React.FC = () => {
     }
   };
 
-  const handleUndo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!dossier || !undoReason.trim()) return;
-    setSubmittingDecision(true);
-    try {
-      const res = await fetch(`/api/tasks/${encodeURIComponent(dossier.id)}/undo`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: undoReason.trim() }),
-      });
-      if (!res.ok) throw new Error("Undo failed.");
-      setDossier((prev) => (prev ? { ...prev, status: "In Verification" as const } : prev));
-      setUndoModalOpen(false);
-      setUndoReason("");
-      triggerRefresh();
-      pushToast("Decision undone", "Reopened for continued review.", "success");
-    } catch (err) {
-      setDossierError(err instanceof Error ? err.message : "Undo failed.");
-    } finally {
-      setSubmittingDecision(false);
-    }
-  };
-
-  const handleResubmit = async (sub: any, note: string) => {
-    try {
-      const res = await fetch(`/api/tasks/${encodeURIComponent(sub.id)}/submit`, {
-        method: "POST",
-      });
-      if (!res.ok) throw new Error("Resubmit failed.");
-      pushToast("Resubmitted", `${sub.refCode} returned to USG queue.`, "success");
-      triggerRefresh();
-    } catch (err) {
-      pushToast("Resubmit failed", err instanceof Error ? err.message : "Unable to resubmit.", "error");
-    }
-  };
-
   const handleBulkSubmit = async () => {
     if (!bulkDecision) return;
     if (bulkDecision === "Revision Requested" && !bulkComment.trim()) {
@@ -325,7 +251,7 @@ export const VerificationPage: React.FC = () => {
       }
       pushToast("Bulk review applied", `Updated ${selectedIds.length} submission(s).`, "success");
       setSelectedIds([]);
-      setBulkDecision(null);
+      setBulkDecision("");
       setBulkComment("");
       triggerRefresh();
     } catch (err) {
@@ -362,7 +288,7 @@ export const VerificationPage: React.FC = () => {
       );
     }
 
-    const council = councils.find((c: any) => c.id === dossier.councilId);
+    const council = councils.find((c) => c.id === dossier.councilId);
     const canReviewHere = isUsg && !isReadOnlyView && can.reviewSubmissions;
     const isDecided =
       dossier.status === "Approved" ||
@@ -559,11 +485,10 @@ export const VerificationPage: React.FC = () => {
                 No documents attached yet.
               </div>
             ) : (
-              (dossier.documents || []).map((doc: any) => (
+              (dossier.documents || []).map((doc) => (
                 <div
                   key={doc.id}
                   className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#FAFAF7] cursor-pointer"
-                  onClick={() => setPreviewDoc({ id: doc.id, name: doc.name })}
                 >
                   <div className="flex items-center gap-3">
                     <FileText className="w-4 h-4 text-[#7D8EA1]" />
@@ -592,7 +517,7 @@ export const VerificationPage: React.FC = () => {
 
         <section className="bg-white rounded-[16px] hairline-border p-5">
           <h2 className="text-[15px] font-semibold text-[#0D2135] mb-3">Review Timeline</h2>
-          <Timeline entries={(dossier.timeline || []).map((t: any) => ({
+          <Timeline entries={(dossier.timeline || []).map((t) => ({
             id: t.id,
             status: t.status,
             step: t.step,
@@ -610,7 +535,7 @@ export const VerificationPage: React.FC = () => {
 
   // ==================== QUEUE VIEW ====================
   const overdueCount = awaitingQueue.filter(
-    (s: any) => s.status === "In Verification"
+    (s) => s.status === "In Verification"
   ).length;
 
   return (
@@ -625,6 +550,22 @@ export const VerificationPage: React.FC = () => {
           </p>
         </div>
       </div>
+
+      <Link
+        to="/app/surveys"
+        className="bg-white rounded-[16px] hairline-border p-4 flex items-center justify-between gap-3 hover:bg-[#FAFAF7]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="w-9 h-9 rounded-full bg-[#FBF3DE] flex items-center justify-center">
+            <ClipboardList className="w-4 h-4 text-[#A8822F]" />
+          </span>
+          <div>
+            <p className="text-[13px] font-semibold text-[#0D2135]">Surveys</p>
+            <p className="text-[11px] text-[#7D8EA1]">Build surveys, share links, and watch responses live.</p>
+          </div>
+        </div>
+        <span className="text-[11px] font-semibold text-[#A8822F]">Open →</span>
+      </Link>
 
       <section className="bg-[#F4F2EA] rounded-[16px] hairline-border border-l-4 border-l-[#C9A24B] p-4">
         <div className="flex items-center justify-between pb-2.5 hairline-b">
@@ -681,7 +622,7 @@ export const VerificationPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <select
                 value={bulkDecision || ""}
-                onChange={(e) => setBulkDecision(e.target.value as any)}
+                onChange={(e) => setBulkDecision(e.target.value as "Approved" | "Revision Requested" | "")}
                 className="px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[12px] text-[#0D2135]"
               >
                 <option value="">Bulk decision</option>
@@ -721,7 +662,7 @@ export const VerificationPage: React.FC = () => {
                         if (selectedIds.length === awaitingQueue.length && awaitingQueue.length > 0) {
                           setSelectedIds([]);
                         } else {
-                          setSelectedIds(awaitingQueue.map((s: any) => s.id));
+                          setSelectedIds(awaitingQueue.map((s) => s.id));
                         }
                       }}
                       className="w-4 h-4 rounded border-[rgba(22,50,79,0.25)] accent-[#16324F]"
@@ -744,8 +685,8 @@ export const VerificationPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                awaitingQueue.map((sub: any) => {
-                  const council = councils.find((c: any) => c.id === sub.councilId);
+                awaitingQueue.map((sub) => {
+                  const council = councils.find((c) => c.id === sub.councilId);
                   const isSelected = selectedIds.includes(sub.id);
                   return (
                     <tr

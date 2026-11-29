@@ -149,7 +149,10 @@ export const GovernmentStructurePage: React.FC = () => {
   const loadList = useCallback(async () => {
     setLoadingList(true);
     try {
-      const sRes = await api.structures.list(isUsg ? effectiveCouncilId : undefined);
+      // Only narrow to one council when the USG is explicitly viewing it.
+      // `effectiveCouncilId` is a placeholder for USG accounts, and filtering by
+      // it hid every real structure.
+      const sRes = await api.structures.list(isReadOnlyView ? effectiveCouncilId : undefined);
       setStructures(sRes.structures);
     } catch (err) {
       pushToast(
@@ -160,7 +163,7 @@ export const GovernmentStructurePage: React.FC = () => {
     } finally {
       setLoadingList(false);
     }
-  }, [isUsg, effectiveCouncilId, pushToast]);
+  }, [isReadOnlyView, effectiveCouncilId, pushToast]);
 
   const loadDetail = useCallback(
     async (targetId: string) => {

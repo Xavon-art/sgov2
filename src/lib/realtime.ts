@@ -5,13 +5,23 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase-client";
 
 /**
- * Signal kinds written into public.realtime_events by database triggers.
- * The payload carries only an account UUID and a kind -- never a message body or
- * a notification title. When one arrives, the caller reloads through its normal
- * authenticated API, so a client cannot use this channel to read data that is
- * not addressed to it.
+ * Signal kinds sent by database triggers through `realtime.send` on the
+ * `sgov-signals-<account>` topic. The payload carries only a kind -- never a
+ * message body or a notification title. When one arrives, the caller reloads
+ * through its normal authenticated API, so a client cannot use this channel to
+ * read data that is not addressed to it.
  */
-const SIGNAL_KINDS = ["message", "notification", "structure", "task", "budget", "event"] as const;
+const SIGNAL_KINDS = [
+  "message",
+  "notification",
+  "structure",
+  "task",
+  "budget",
+  "event",
+  "invite",
+  "unit",
+  "survey",
+] as const;
 
 type Listener = {
   kindsRef: { current: string[] };
@@ -57,25 +67,18 @@ export function useRealtimeSignals(
       const channel = client.channel(topic);
       const listeners = new Set<Listener>();
 
-      channel.on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "realtime_events",
-          filter: `channel=eq.${accountId}`,
-        },
-        (payload) => {
-          const signalKind =
-            ((payload as any).new as { kind?: string } | null)?.kind ?? "";
-          if (!signalKind) return;
+      // The database publishes with `realtime.send(...)` on this topic, which is
+      // a broadcast -- not a postgres_changes row event. One handler per kind
+      // keeps the per-panel filters working while still using a single channel.
+      for (const kind of SIGNAL_KINDS) {
+        channel.on("broadcast", { event: kind }, () => {
           for (const listener of listeners) {
-            if (listener.kindsRef.current.includes(signalKind)) {
+            if (listener.kindsRef.current.includes(kind)) {
               listener.changeRef.current();
             }
           }
-        },
-      );
+        });
+      }
 
       channel.subscribe();
       shared = { channel, listeners };

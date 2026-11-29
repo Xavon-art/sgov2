@@ -3,19 +3,27 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import {
   BellRing,
   Building2,
+  ChevronRight,
+  Clock,
+  Copy,
   Eye,
   FileCheck2,
+  FileText,
   ListChecks,
+  Mail,
   Megaphone,
   Plus,
   RotateCcw,
   Send,
   ShieldAlert,
+  ShieldCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AppOutletContext } from "../AppLayout";
 import type { AlertSettings, ComplianceRow, PublicUser, UserRole } from "../sourceDomain";
+import { api } from "../api";
 import type { AuditLogEntry } from "../sourceDomain";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
@@ -45,20 +53,40 @@ export const CompliancePage: React.FC = () => {
   const [remindMessage, setRemindMessage] = useState("");
   const [sendingReminder, setSendingReminder] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadCompliance = useCallback(async () => {
     try {
       const res = await fetch("/api/compliance", { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load compliance");
       const data = await res.json();
-      setRows(data.compliance || []);
+      const allRows = data.compliance || [];
+
+      // Build set of activated invite unitIds so we only show LSGs this USG invited
+      let activatedInviteUnitIds: Set<string> = new Set();
+      try {
+        const invitesRes = await api.invites.list();
+        if (invitesRes.ok && invitesRes.invites) {
+          activatedInviteUnitIds = new Set(
+            invitesRes.invites
+              .filter((i: any) => i.status.toLowerCase() === "activated" && i.unitId)
+              .map((i: any) => i.unitId)
+          );
+        }
+      } catch {
+        // Invite list is optional — show all compliance rows if it fails
+      }
+
+      const filteredRows = activatedInviteUnitIds.size > 0
+        ? allRows.filter((row: any) => activatedInviteUnitIds.has(row.councilId))
+        : allRows;
+      setRows(filteredRows);
     } catch {
       // handled gracefully
     }
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    loadCompliance();
+  }, [loadCompliance, portal.pollTick]);
 
   const openRemindModal = (row: ComplianceRow) => {
     setRemindRow(row);
@@ -186,8 +214,12 @@ export const CompliancePage: React.FC = () => {
         </div>
       </section>
 
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        {remindRow && (
+      {remindRow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0D2135]/40"
+            onClick={() => setRemindRow(null)}
+          />
           <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
             <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">Send Reminder</h3>
             <p className="text-[13px] text-[#4A6580] mt-1">Notify {remindRow.councilName} about outstanding items.</p>
@@ -220,8 +252,8 @@ export const CompliancePage: React.FC = () => {
               </div>
             </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -430,6 +462,123 @@ export const CouncilManagementPage: React.FC = () => {
   const councils = portal.councils;
   const users: PublicUser[] = [];
 
+  // ===== Invite LSG state =====
+  type InviteRow = {
+    id: string;
+    email: string;
+    campusName: string;
+    unitType: string;
+    unitId?: string | null;
+    status: string;
+    invitedBy: string;
+    createdAt: string;
+    activatedAt: string | null;
+    expiresAt: string;
+  };
+
+  const [invites, setInvites] = useState<InviteRow[]>([]);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [email, setEmail] = useState("");
+  const [campusName, setCampusName] = useState("");
+  const [resending, setResending] = useState<string | null>(null);
+
+  const loadInvites = useCallback(async () => {
+    setInviteLoading(true);
+    try {
+      const res = await api.invites.list();
+      if (res.ok && res.invites) {
+        setInvites(res.invites);
+      }
+    } catch {
+      // handled gracefully
+    } finally {
+      setInviteLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadInvites();
+  }, [loadInvites, portal.pollTick]);
+
+  const pendingInvites = useMemo(
+    () => invites.filter((i) => i.status.toLowerCase() === "pending"),
+    [invites]
+  );
+
+  const activatedInviteUnitIds = useMemo(
+    () =>
+      new Set(
+        invites
+          .filter((i) => i.status.toLowerCase() === "activated" && i.unitId)
+          .map((i) => i.unitId!)
+      ),
+    [invites]
+  );
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !campusName.trim()) {
+      pushToast("Missing fields", "Please enter both email and campus/location.", "error");
+      return;
+    }
+    setInviting(true);
+    try {
+      const res = await api.invites.create({
+        email: email.trim(),
+        campusName: campusName.trim(),
+        unitType: "lsg",
+      });
+
+      if (res.ok) {
+        pushToast("Invitation sent", `Invite delivered to ${res.email}.`, "success");
+        setEmail("");
+        setCampusName("");
+        void loadInvites();
+      } else {
+        pushToast("Invite failed", res.message ?? "We could not create that invitation.", "error");
+      }
+    } catch (err) {
+      pushToast("Invite failed", err instanceof Error ? err.message : "Unable to send invitation.", "error");
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleResend = async (inviteId: string) => {
+    setResending(inviteId);
+    try {
+      const res = await fetch(`/api/invites/resend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteId }),
+      });
+      if (!res.ok) throw new Error("Resend failed");
+      pushToast("Invite resent", "A new invitation email has been sent.", "success");
+      void loadInvites();
+    } catch (err) {
+      pushToast("Resend failed", err instanceof Error ? err.message : "Unable to resend invitation.", "error");
+    } finally {
+      setResending(null);
+    }
+  };
+
+  const handleCancel = async (inviteId: string) => {
+    if (!window.confirm("Cancel this invitation? The invitee will not be able to activate it.")) return;
+    try {
+      const res = await fetch(`/api/invites/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteId }),
+      });
+      if (!res.ok) throw new Error("Cancel failed");
+      pushToast("Invitation cancelled", "The invitee can no longer activate this invite.", "success");
+      void loadInvites();
+    } catch (err) {
+      pushToast("Cancel failed", err instanceof Error ? err.message : "Unable to cancel invitation.", "error");
+    }
+  };
+
   const handleVerify = async (userId: string, decision: "approve" | "reject", reason?: string) => {
     try {
       const res = await fetch(`/api/users/${encodeURIComponent(userId)}/verify`, {
@@ -453,49 +602,138 @@ export const CouncilManagementPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Council Management</h1>
-          <p className="text-[13px] text-[#4A6580] mt-1">Pending account verification, council directory, and role control.</p>
+          <p className="text-[13px] text-[#4A6580] mt-1">Pending account verification, council directory, LSG invitations, and role control.</p>
         </div>
       </div>
 
+      {/* ===== INVITE LSG SECTION ===== */}
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
         <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="text-[15px] font-semibold text-[#0D2135]">Pending Account Verifications</h2>
+            <UserPlus className="w-5 h-5 text-[#16324F]" />
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Invite LSG Council</h2>
+          </div>
+          <div className="text-[12px] font-semibold text-[#4A6580]">
+            {pendingInvites.length} pending
           </div>
         </div>
-        <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-          {users.length === 0 ? (
-            <div className="px-5 py-8 text-center text-[#7D8EA1] text-[12px]">
-              No pending account verifications. All accounts are active.
+        <div className="px-5 py-4">
+          <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
+            <div className="col-span-1 sm:col-span-2 lg:col-span-2">
+              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                Email address
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="officer@campus.edu"
+                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
+                disabled={inviting}
+              />
             </div>
-          ) : (
-            users.map((user) => (
-              <div key={user.id} className="px-5 py-4 flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-[13px] font-medium text-[#0D2135]">{user.name}</p>
-                  <p className="text-[11px] text-[#7D8EA1]">{user.email} · {user.title}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleVerify(user.id, "approve")}
-                    className="px-3 py-1.5 rounded-[8px] bg-[#EAF2EC] text-[#4F7A5A] text-[12px] font-semibold hover:bg-[#DFF0E8] cursor-pointer"
-                  >
-                    Verify & Activate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleVerify(user.id, "reject", "Insufficient documentation")}
-                    className="px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-semibold hover:bg-[#FDECEC] cursor-pointer"
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
+            <div className="col-span-1 sm:col-span-2 lg:col-span-1">
+              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                Campus / Department location
+              </label>
+              <input
+                type="text"
+                value={campusName}
+                onChange={(e) => setCampusName(e.target.value)}
+                placeholder="e.g. Sumacab Campus"
+                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
+                disabled={inviting}
+              />
+            </div>
+            <div className="col-span-1 sm:col-span-1 lg:col-span-1">
+              <button
+                type="submit"
+                disabled={inviting}
+                className="w-full px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {inviting ? "Sending…" : "Send Invitation"}
+              </button>
+            </div>
+          </form>
         </div>
       </section>
+
+      {/* Pending invitations list */}
+      {pendingInvites.length > 0 && (
+        <section className="bg-white rounded-[16px] hairline-border overflow-hidden mt-6">
+          <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#16324F]" />
+              <h2 className="text-[15px] font-semibold text-[#0D2135]">Pending Invitations</h2>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
+                  <th className="py-3 px-4">Email</th>
+                  <th className="py-3 px-4">Campus / Department location</th>
+                  <th className="py-3 px-4 text-center">Status</th>
+                  <th className="py-3 px-4 text-center">Created</th>
+                  <th className="py-3 px-4 text-center">Expires</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[rgba(22,50,79,0.08)] text-[13px]">
+                {pendingInvites.map((invite) => (
+                  <tr key={invite.id} className="hover:bg-[#FAFAF7] transition-colors">
+                    <td className="py-3.5 px-4">
+                      <p className="font-medium text-[#0D2135]">{invite.email}</p>
+                      <p className="text-[11px] text-[#7D8EA1]">Invited by {invite.invitedBy}</p>
+                    </td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">{invite.campusName}</td>
+                    <td className="py-3.5 px-4 text-center">
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${invite.status.toLowerCase() === "activated" ? "bg-[#EAF2EC] text-[#4F7A5A]" : "bg-[#F4F2EA] text-[#16324F]"}`}>
+                        {invite.status.charAt(0).toUpperCase() + invite.status.slice(1)}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-center tabular-nums">{new Date(invite.createdAt).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</td>
+                    <td className="py-3.5 px-4 text-center tabular-nums">{new Date(invite.expiresAt).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</td>
+                    <td className="py-3.5 px-4 text-right">
+                      {invite.status.toLowerCase() === "pending" && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={resending === invite.id}
+                            onClick={() => handleResend(invite.id)}
+                            className="px-3 py-1.5 rounded-[8px] bg-[#E7D3A1]/35 text-[#A8822F] text-[11px] font-semibold hover:bg-[#E7D3A1]/50 cursor-pointer disabled:opacity-60"
+                          >
+                            {resending === invite.id ? "Sending…" : "Resend"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCancel(invite.id)}
+                            className="px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[11px] font-semibold hover:bg-[#FDECEC] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                      {invite.status.toLowerCase() === "activated" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(invite.email);
+                            pushToast("Copied", `${invite.email} copied to clipboard.`, "info");
+                          }}
+                          className="px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[11px] font-semibold hover:bg-[#EAE7DC] cursor-pointer"
+                        >
+                          Copy Email
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
         <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
@@ -505,26 +743,20 @@ export const CouncilManagementPage: React.FC = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
-                <th className="py-3 px-4">Council</th>
-                <th className="py-3 px-4">Campus</th>
-                <th className="py-3 px-4 text-center">Type</th>
-                <th className="py-3 px-4 text-center">Officers</th>
+                <th className="py-3 px-4">Campus / Department location</th>
+                <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[rgba(22,50,79,0.08)] text-[13px]">
-              {councils.map((c: any) => (
+              {councils
+                .filter((c: any) => c.type !== "usg" && activatedInviteUnitIds.has(c.id))
+                .map((c: any) => (
                 <tr key={c.id} className="hover:bg-[#FAFAF7] transition-colors">
                   <td className="py-3.5 px-4">
-                    <p className="font-medium text-[#0D2135]">{c.name}</p>
+                    <p className="font-medium text-[#0D2135]">{c.campus}</p>
                   </td>
-                  <td className="py-3.5 px-4 text-[#4A6580]">{c.campus}</td>
-                  <td className="py-3.5 px-4 text-center">
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${c.type === "usg" ? "bg-[#E7D3A1]/35 text-[#A8822F]" : "bg-[#F4F2EA] text-[#4A6580]"}`}>
-                      {c.type.toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-center tabular-nums">0</td>
+                  <td className="py-3.5 px-4 text-[#4A6580]">{c.email || "—"}</td>
                   <td className="py-3.5 px-4 text-right">
                     {isUsg && (
                       <button
@@ -538,6 +770,20 @@ export const CouncilManagementPage: React.FC = () => {
                   </td>
                 </tr>
               ))}
+              {councils.filter((c: any) => c.type !== "usg" && activatedInviteUnitIds.has(c.id)).length === 0 && councils.some((c: any) => c.type !== "usg") && (
+                <tr>
+                  <td colSpan={3} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
+                    No invited LSGs yet. Send an invitation to add one under your umbrella.
+                  </td>
+                </tr>
+              )}
+              {councils.every((c: any) => c.type === "usg") && (
+                <tr>
+                  <td colSpan={3} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
+                    No LSG councils found under your umbrella.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

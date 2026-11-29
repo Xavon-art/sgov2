@@ -606,8 +606,12 @@ export const BudgetPage: React.FC = () => {
         </section>
       )}
 
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        {reqOpen && (
+      {reqOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0D2135]/40"
+            onClick={() => setReqOpen(false)}
+          />
           <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
             <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
               Request budget release
@@ -679,8 +683,8 @@ export const BudgetPage: React.FC = () => {
               </div>
             </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

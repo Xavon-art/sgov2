@@ -62,7 +62,7 @@ const RPC_MESSAGES: Record<string, string> = {
     "The owner has not finalized the template for this program yet, so no standalone submission is accepted. Come back once the items are set.",
   unsupported_file_type:
     "That file type is not accepted here. Choose one of the allowed types for this item.",
-  file_too_large: "That file is larger than the 10 MB limit for one item.",
+  file_too_large: "That file is larger than the 25 MB limit for one file.",
   already_uploaded:
     "A file is already attached to this item. Replace it to upload a different one.",
   missing_document:

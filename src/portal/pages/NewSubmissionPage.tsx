@@ -32,29 +32,23 @@ const DOC_TYPE_OPTIONS: DocumentType[] = [
   "General Requirement",
 ];
 
+// USG only posts the assignment here. Supporting files are reference material,
+// so there is a single optional slot that accepts any file type and multiple files.
+const SUPPORTING_SLOT: RequiredSlot = {
+  key: "supporting_docs",
+  label: "Supporting Attachments",
+  acceptedExts: [],
+  required: false,
+  multiple: true,
+};
+
 const DOCUMENT_REQUIREMENTS: Record<DocumentType, RequiredSlot[]> = {
-  Resolution: [
-    { key: "signed_resolution", label: "Signed Resolution (PDF)", acceptedExts: ["PDF"], required: true },
-    { key: "supporting_docs", label: "Supporting Documents (Optional)", acceptedExts: ["PDF", "DOCX", "XLSX", "JPG", "PNG"], required: false, multiple: true },
-  ],
-  Endorsement: [
-    { key: "endorsement_letter", label: "Endorsement Letter (PDF or DOCX)", acceptedExts: ["PDF", "DOCX"], required: true },
-  ],
-  "Activity Proposal": [
-    { key: "proposal_doc", label: "Activity Proposal (PDF or DOCX)", acceptedExts: ["PDF", "DOCX"], required: true },
-    { key: "budget_breakdown", label: "Budget Breakdown (XLSX or PDF, Optional)", acceptedExts: ["XLSX", "PDF"], required: false },
-  ],
-  "Budget Release Request": [
-    { key: "budget_breakdown", label: "Budget Breakdown (XLSX or PDF)", acceptedExts: ["XLSX", "PDF"], required: true },
-    { key: "supporting_pdf", label: "Signed Resolution / Request Letter (PDF)", acceptedExts: ["PDF"], required: true },
-  ],
-  "Liquidation Report": [
-    { key: "liquidation_form", label: "Liquidation Form (PDF)", acceptedExts: ["PDF"], required: true },
-    { key: "receipts", label: "Official Receipts (Images or PDFs)", acceptedExts: ["PDF", "JPG", "PNG"], required: true, multiple: true },
-  ],
-  "General Requirement": [
-    { key: "requirement_file", label: "Requirement Document", acceptedExts: ["PDF", "DOCX", "XLSX", "JPG", "PNG"], required: true },
-  ],
+  Resolution: [SUPPORTING_SLOT],
+  Endorsement: [SUPPORTING_SLOT],
+  "Activity Proposal": [SUPPORTING_SLOT],
+  "Budget Release Request": [SUPPORTING_SLOT],
+  "Liquidation Report": [SUPPORTING_SLOT],
+  "General Requirement": [SUPPORTING_SLOT],
 };
 
 export const NewSubmissionPage: React.FC = () => {
@@ -64,7 +58,7 @@ export const NewSubmissionPage: React.FC = () => {
   const navigate = useNavigate();
   const { pushToast } = useAuth();
   const portal = usePortal();
-  const { ownCouncil, can } = useScope();
+  const { ownCouncil, can, isUsg } = useScope();
 
   const requirements = portal.requirements;
   const submissions = portal.submissions as any[];
@@ -77,8 +71,8 @@ export const NewSubmissionPage: React.FC = () => {
   const [eventId, setEventId] = useState("");
   const [assignedRequirement, setAssignedRequirement] = useState<any>(null);
   const [customSlots, setCustomSlots] = useState<RequiredSlot[] | undefined>(undefined);
-  const [amountRequested, setAmountRequested] = useState<string>("15000");
   const [linkedResolutionRef, setLinkedResolutionRef] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [description, setDescription] = useState("");
   const [documents, setDocuments] = useState<Array<{
     id: string;
@@ -91,6 +85,8 @@ export const NewSubmissionPage: React.FC = () => {
   }>>([]);
   const [previewDoc, setPreviewDoc] = useState<{ id: string; name: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [targetMode, setTargetMode] = useState<"all" | "selected">("all");
+  const [selectedUnits, setSelectedUnits] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [existsInDb, setExistsInDb] = useState<boolean>(Boolean(editId));
 
@@ -124,7 +120,6 @@ export const NewSubmissionPage: React.FC = () => {
     setDocType(existing.docType);
     setRelatedEvent(existing.relatedEvent || "");
     setEventId(existing.eventId || "");
-    setAmountRequested(String(existing.amountRequested || 0));
     setLinkedResolutionRef(existing.linkedResolutionRef || "");
     setDescription(existing.description);
     setExistsInDb(true);
@@ -135,6 +130,17 @@ export const NewSubmissionPage: React.FC = () => {
     return DOCUMENT_REQUIREMENTS[docType] || [];
   }, [customSlots, docType]);
 
+  const lsgCouncils = useMemo(
+    () => portal.councils.filter((c) => c.type !== "usg"),
+    [portal.councils],
+  );
+
+  const targetUnitIds = useMemo(() => {
+    if (!isUsg) return ownCouncil?.id ? [ownCouncil.id] : [];
+    if (targetMode === "all") return lsgCouncils.map((c) => c.id);
+    return selectedUnits;
+  }, [isUsg, ownCouncil, targetMode, lsgCouncils, selectedUnits]);
+
   const missingRequiredSlots = useMemo(() => {
     return requiredSlots.filter(
       (slot) => slot.required && !documents.some((d) => d.slotKey === slot.key)
@@ -142,6 +148,27 @@ export const NewSubmissionPage: React.FC = () => {
   }, [requiredSlots, documents]);
 
   const canSubmitAttachments = missingRequiredSlots.length === 0;
+
+  const linkPostFiles = useCallback(async (taskId: string, docs: Array<{ id: string; name: string; mime: string; size: number }>) => {
+    if (!isUsg || docs.length === 0) return;
+    // The post form uploads before the task exists, so the files are stored
+    // under a temporary id. Recording the storage path here is what makes the
+    // attachment (and its thumbnail) show up on the feed card.
+    await Promise.all(
+      docs.map((d) =>
+        fetch(`/api/tasks/${encodeURIComponent(taskId)}/post-files`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            storagePath: d.id,
+            originalName: d.name,
+            mimeType: d.mime,
+            sizeBytes: d.size,
+          }),
+        }).catch(() => undefined),
+      ),
+    );
+  }, [isUsg]);
 
   const ensureDraftSaved = useCallback(async (): Promise<string> => {
     const cleanTitle = title.trim() || `Untitled ${docType}`;
@@ -152,9 +179,10 @@ export const NewSubmissionPage: React.FC = () => {
         body: JSON.stringify({
           title: cleanTitle,
           details: description,
-          dueDate: undefined,
+          dueDate: dueDate || null,
         }),
       });
+      await linkPostFiles(submissionId, documents);
       return submissionId;
     }
 
@@ -164,7 +192,8 @@ export const NewSubmissionPage: React.FC = () => {
       body: JSON.stringify({
         title: cleanTitle,
         details: description,
-        unitIds: [ownCouncil?.id || ""],
+        dueDate: dueDate || null,
+        unitIds: targetUnitIds,
         requirements: [],
       }),
     });
@@ -176,12 +205,22 @@ export const NewSubmissionPage: React.FC = () => {
     const newId = (data as { taskId?: string }).taskId || submissionId;
     setSubmissionId(newId);
     setExistsInDb(true);
+    await linkPostFiles(newId, documents);
     return newId;
-  }, [title, docType, description, existsInDb, submissionId, ownCouncil]);
+  }, [title, docType, description, dueDate, existsInDb, submissionId, targetUnitIds, documents, linkPostFiles]);
 
   const handleSaveDraft = useCallback(async () => {
     if (!title.trim()) {
       setFormError("Please enter a submission title before saving.");
+      setStep(1);
+      return;
+    }
+    if (targetUnitIds.length === 0) {
+      setFormError(
+        isUsg
+          ? "Choose at least one LSG council that must submit this."
+          : "Your account is not seated in a council yet, so it cannot submit.",
+      );
       setStep(1);
       return;
     }
@@ -196,12 +235,21 @@ export const NewSubmissionPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [title, ensureDraftSaved, pushToast, navigate]);
+  }, [title, ensureDraftSaved, pushToast, navigate, targetUnitIds, isUsg]);
 
   const handleSubmitFinal = useCallback(async () => {
     setFormError(null);
     if (!title.trim()) {
       setFormError("Submission title is required.");
+      setStep(1);
+      return;
+    }
+    if (targetUnitIds.length === 0) {
+      setFormError(
+        isUsg
+          ? "Choose at least one LSG council that must submit this."
+          : "Your account is not seated in a council yet, so it cannot submit.",
+      );
       setStep(1);
       return;
     }
@@ -220,9 +268,12 @@ export const NewSubmissionPage: React.FC = () => {
     setSaving(true);
     try {
       if (existsInDb) {
-        await fetch(`/api/tasks/${encodeURIComponent(submissionId)}/submit`, {
-          method: "POST",
-        });
+        await linkPostFiles(submissionId, documents);
+        if (!isUsg) {
+          await fetch(`/api/tasks/${encodeURIComponent(submissionId)}/submit`, {
+            method: "POST",
+          });
+        }
       } else {
         const res = await fetch("/api/tasks", {
           method: "POST",
@@ -230,13 +281,22 @@ export const NewSubmissionPage: React.FC = () => {
           body: JSON.stringify({
             title: title.trim(),
             details: description,
-            unitIds: [ownCouncil?.id || ""],
+            dueDate: dueDate || null,
+            unitIds: targetUnitIds,
             requirements: [],
           }),
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           throw new Error(data.message || "Submission failed.");
+        }
+        const data = await res.json().catch(() => ({}));
+        const newId = (data as { taskId?: string }).taskId || submissionId;
+        await linkPostFiles(newId, documents);
+        if (!isUsg) {
+          await fetch(`/api/tasks/${encodeURIComponent(newId)}/submit`, {
+            method: "POST",
+          });
         }
       }
       pushToast("Submitted to USG", "Your submission is now in the USG Central queue.", "success");
@@ -246,7 +306,7 @@ export const NewSubmissionPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [title, canSubmitAttachments, missingRequiredSlots, can, existsInDb, submissionId, ownCouncil, pushToast, navigate]);
+  }, [title, description, dueDate, canSubmitAttachments, missingRequiredSlots, can, existsInDb, submissionId, pushToast, navigate, targetUnitIds, isUsg, documents, linkPostFiles]);
 
   const handleUploadedDoc = useCallback((doc: {
     id: string;
@@ -268,6 +328,28 @@ export const NewSubmissionPage: React.FC = () => {
     });
     pushToast("File attached", `${doc.name} uploaded.`, "success");
   }, [pushToast]);
+
+  if (!isUsg && !editId && !reqIdParam) {
+    return (
+      <div className="max-w-[560px] mx-auto flex flex-col items-center gap-3 py-20 text-center">
+        <ShieldAlert className="w-8 h-8 text-[#A8822F]" />
+        <h1 className="font-serif-title text-[24px] font-semibold text-[#0D2135]">
+          Submissions are assigned by USG
+        </h1>
+        <p className="text-[13px] text-[#4A6580]">
+          You can submit only the requirements USG sent to your council. Open one from your
+          Submissions list to fill it in.
+        </p>
+        <Link
+          to="/app/submissions"
+          className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135]"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Go to Submissions</span>
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[740px] mx-auto flex flex-col gap-6 pb-8">
@@ -352,6 +434,21 @@ export const NewSubmissionPage: React.FC = () => {
             />
           </div>
 
+          <div>
+            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+              Deadline
+            </label>
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
+            />
+            <p className="text-[11px] text-[#7D8EA1] mt-1">
+              LSG councils see this deadline on the assignment. Leave blank if none.
+            </p>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
@@ -403,33 +500,80 @@ export const NewSubmissionPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {isUsg && (
             <div>
               <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-                Amount Requested (PHP)
+                Who must submit this? *
               </label>
-              <input
-                type="number"
-                min={0}
-                step={100}
-                value={amountRequested}
-                onChange={(e) => setAmountRequested(e.target.value)}
-                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] tabular-nums"
-              />
+              <div className="flex flex-wrap gap-2 mb-2">
+                <button
+                  type="button"
+                  onClick={() => setTargetMode("all")}
+                  className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold cursor-pointer ${
+                    targetMode === "all"
+                      ? "bg-[#16324F] text-white"
+                      : "bg-[#F4F2EA] text-[#16324F] hover:bg-[#EAE7DC]"
+                  }`}
+                >
+                  All LSG councils
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetMode("selected")}
+                  className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold cursor-pointer ${
+                    targetMode === "selected"
+                      ? "bg-[#16324F] text-white"
+                      : "bg-[#F4F2EA] text-[#16324F] hover:bg-[#EAE7DC]"
+                  }`}
+                >
+                  Choose specific councils
+                </button>
+              </div>
+              {targetMode === "selected" &&
+                (lsgCouncils.length === 0 ? (
+                  <p className="text-[12px] text-[#7D8EA1]">
+                    No LSG councils yet. Invite one from Council Management first.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {lsgCouncils.map((c) => (
+                      <label
+                        key={c.id}
+                        className="flex items-center gap-2 px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[12px] text-[#0D2135] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedUnits.includes(c.id)}
+                          onChange={(e) =>
+                            setSelectedUnits((prev) =>
+                              e.target.checked
+                                ? [...prev, c.id]
+                                : prev.filter((id) => id !== c.id),
+                            )
+                          }
+                        />
+                        <span>{c.campus || c.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))}
+              <p className="text-[11px] text-[#7D8EA1] mt-1">
+                Only the selected councils see this in Submissions, and only they can submit it.
+              </p>
             </div>
+          )}
 
-            <div>
-              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-                Linked Resolution Reference (Optional)
-              </label>
-              <input
-                type="text"
-                value={linkedResolutionRef}
-                onChange={(e) => setLinkedResolutionRef(e.target.value)}
-                placeholder="e.g., ATA-RES-2026-012"
-                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
-              />
-            </div>
+          <div>
+            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+              Linked Resolution Reference (Optional)
+            </label>
+            <input
+              type="text"
+              value={linkedResolutionRef}
+              onChange={(e) => setLinkedResolutionRef(e.target.value)}
+              placeholder="e.g., ATA-RES-2026-012"
+              className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
+            />
           </div>
 
           <div>
@@ -502,14 +646,12 @@ export const NewSubmissionPage: React.FC = () => {
                   <span className="font-semibold text-[#0D2135]">{docType}</span>
                 </div>
                 <div>
-                  <span className="text-[#7D8EA1] block">Related Event</span>
-                  <span className="font-semibold text-[#0D2135]">{relatedEvent || "Council Activity"}</span>
+                  <span className="text-[#7D8EA1] block">Deadline</span>
+                  <span className="font-semibold text-[#0D2135]">{dueDate || "None"}</span>
                 </div>
                 <div>
-                  <span className="text-[#7D8EA1] block">Amount Requested</span>
-                  <span className="font-semibold text-[#0D2135] tabular-nums">
-                    ₱{(Number(amountRequested) || 0).toLocaleString("en-PH")}
-                  </span>
+                  <span className="text-[#7D8EA1] block">Related Event</span>
+                  <span className="font-semibold text-[#0D2135]">{relatedEvent || "Council Activity"}</span>
                 </div>
               </div>
             </div>
@@ -523,8 +665,8 @@ export const NewSubmissionPage: React.FC = () => {
                     Supporting Attachments
                   </h2>
                   <p className="text-[12px] text-[#4A6580] mt-0.5">
-                    Required files for <strong>{docType}</strong>. Drafts can be saved incomplete;
-                    final submission requires all mandatory slots.
+                    Optional reference files for <strong>{docType}</strong>. Add any file type,
+                    up to 25 MB each. You can attach more than one file.
                   </p>
                 </div>
                 <span
@@ -534,7 +676,7 @@ export const NewSubmissionPage: React.FC = () => {
                       : "bg-[#F9EFE9] text-[#B8693A]"
                   }`}
                 >
-                  {canSubmitAttachments ? "Requirements complete" : `${missingRequiredSlots.length} required missing`}
+                  {canSubmitAttachments ? "Attachments optional" : `${missingRequiredSlots.length} required missing`}
                 </span>
               </div>
 
@@ -566,7 +708,12 @@ export const NewSubmissionPage: React.FC = () => {
                         submissionId={submissionId}
                         slotKey={slot.key}
                         acceptExts={slot.acceptedExts}
-                        hint={`${slot.acceptedExts.join(", ")}. Max 25 MB per file.`}
+                        hint={
+                          slot.acceptedExts.length > 0
+                            ? `${slot.acceptedExts.join(", ")}. Max 25 MB per file.`
+                            : "Any file type. Max 25 MB per file. You can add more files."
+                        }
+                        multiple={slot.multiple}
                         documents={slotDocs}
                         onUploaded={handleUploadedDoc}
                         onPreview={(d) => setPreviewDoc(d)}
@@ -602,7 +749,7 @@ export const NewSubmissionPage: React.FC = () => {
       {step === 3 && (
         <section className="bg-white rounded-[16px] hairline-border p-6 space-y-5">
           <h2 className="text-[16px] font-semibold text-[#0D2135]">
-            Step 3: Review & Submit to USG
+            {isUsg ? "Step 3: Review & Post submission" : "Step 3: Review & Submit to USG"}
           </h2>
 
           <div className="bg-[#FAFAF7] rounded-[12px] hairline-border p-4 space-y-2 text-[13px]">
@@ -661,11 +808,17 @@ export const NewSubmissionPage: React.FC = () => {
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] text-[#0D2135] text-[13px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4" />
-              <span>{saving ? "Submitting…" : "Submit to USG"}</span>
+              <span>
+                {saving
+                  ? isUsg ? "Posting…" : "Submitting…"
+                  : isUsg ? "Post submission" : "Submit to USG"}
+              </span>
             </button>
           </div>
           <p className="text-[11px] text-[#7D8EA1] text-center">
-            Submitted by LSG → appears in USG queue → decision and feedback return to LSG
+            {isUsg
+              ? "Posted to the selected councils → they submit their requirements → you review the results"
+              : "Submitted by LSG → appears in USG queue → decision and feedback return to LSG"}
           </p>
         </section>
       )}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import {
   AlertCircle,
@@ -12,6 +12,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { api } from "../api";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AppOutletContext } from "../AppLayout";
 import { SummaryStrip } from "../ui/SummaryStrip";
@@ -58,6 +59,25 @@ export const OverviewPage: React.FC = () => {
   const [broadcastPriority, setBroadcastPriority] = useState<"Notice" | "Advisory" | "Urgent">(
     "Advisory",
   );
+
+  const [invitedCouncilIds, setInvitedCouncilIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    api.invites.list()
+      .then((res) => {
+        if (res.ok && res.invites) {
+          const ids = new Set(
+            res.invites
+              .filter((i: any) => i.status.toLowerCase() === "activated" && i.unitId)
+              .map((i: any) => i.unitId)
+          );
+          setInvitedCouncilIds(ids);
+        }
+      })
+      .catch(() => {
+        // Silently fail — invite list is optional for the overview
+      });
+  }, [portal.pollTick]);
 
   const submissions = portal.submissions;
   const budgets = portal.budgets;
@@ -532,7 +552,9 @@ export const OverviewPage: React.FC = () => {
     );
   }
 
-  const lsgCouncils = councils.filter((council) => council.type === "lsg");
+  const lsgCouncils = councils.filter(
+    (council) => council.type === "lsg" && invitedCouncilIds.has(council.id),
+  );
   const awaitingQueue = submissions.filter(
     (submission) => submission.status === "Received" || submission.status === "In Verification",
   );
@@ -688,6 +710,7 @@ export const OverviewPage: React.FC = () => {
             <thead>
               <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
                 <th className="py-3 px-4">Council Name</th>
+                <th className="py-3 px-4 text-[#4A6580]">Email</th>
                 <th className="py-3 px-4 text-center">Pending</th>
                 <th className="py-3 px-4 text-center">Overdue</th>
                 <th className="py-3 px-4">Budget Used</th>
@@ -711,6 +734,7 @@ export const OverviewPage: React.FC = () => {
                       <p className="font-semibold text-[#0D2135]">{council.name}</p>
                       <p className="text-[11px] text-[#7D8EA1]">{council.campus}</p>
                     </td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">{council.email || "—"}</td>
                     <td className="py-3.5 px-4 text-center font-semibold tabular-nums">{pending}</td>
                     <td
                       className={`py-3.5 px-4 text-center font-semibold tabular-nums ${

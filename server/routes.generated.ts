@@ -26,17 +26,38 @@ import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
 import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
+import * as api_tasks_id_closeRoute from "@/pages/api/tasks/[id]/close/route";
+import * as api_tasks_id_commentsRoute from "@/pages/api/tasks/[id]/comments/route";
+import * as api_tasks_id_decideRoute from "@/pages/api/tasks/[id]/decide/route";
 import * as api_tasks_id_decisionRoute from "@/pages/api/tasks/[id]/decision/route";
 import * as api_tasks_id_discardRoute from "@/pages/api/tasks/[id]/discard/route";
+import * as api_tasks_id_filesRoute from "@/pages/api/tasks/[id]/files/route";
 import * as api_tasks_id_openRoute from "@/pages/api/tasks/[id]/open/route";
+import * as api_tasks_id_post_filesRoute from "@/pages/api/tasks/[id]/post-files/route";
 import * as api_tasks_id_publishRoute from "@/pages/api/tasks/[id]/publish/route";
 import * as api_tasks_id_requirements_reqId_answerRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/answer/route";
 import * as api_tasks_id_requirements_reqId_fileRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/file/route";
 import * as api_tasks_id_requirements_reqId_reviewRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/review/route";
 import * as api_tasks_id_Route from "@/pages/api/tasks/[id]/route";
+import * as api_tasks_id_stageRoute from "@/pages/api/tasks/[id]/stage/route";
 import * as api_tasks_id_submitRoute from "@/pages/api/tasks/[id]/submit/route";
 import * as api_tasks_id_withdrawRoute from "@/pages/api/tasks/[id]/withdraw/route";
 import * as api_tasksRoute from "@/pages/api/tasks/route";
+import * as api_surveysRoute from "@/pages/api/surveys/route";
+import * as api_surveys_idRoute from "@/pages/api/surveys/[id]/route";
+import * as api_surveys_id_questionsRoute from "@/pages/api/surveys/[id]/questions/route";
+import * as api_surveys_id_questions_qidRoute from "@/pages/api/surveys/[id]/questions/[qid]/route";
+import * as api_surveys_id_statusRoute from "@/pages/api/surveys/[id]/status/route";
+import * as api_surveys_id_resultsRoute from "@/pages/api/surveys/[id]/results/route";
+import * as api_surveys_id_exportRoute from "@/pages/api/surveys/[id]/export/route";
+import * as api_surveys_id_viewersRoute from "@/pages/api/surveys/[id]/viewers/route";
+import * as api_public_surveys_idRoute from "@/pages/api/public/surveys/[id]/route";
+import * as api_survey_requestsRoute from "@/pages/api/survey-requests/route";
+import * as api_survey_requests_idRoute from "@/pages/api/survey-requests/[id]/route";
+import * as api_survey_requests_id_filesRoute from "@/pages/api/survey-requests/[id]/files/route";
+import * as api_survey_requests_id_stageRoute from "@/pages/api/survey-requests/[id]/stage/route";
+import * as api_survey_requests_id_decisionRoute from "@/pages/api/survey-requests/[id]/decision/route";
+import * as api_survey_requests_id_linkRoute from "@/pages/api/survey-requests/[id]/link/route";
 import * as api_unitsRoute from "@/pages/api/units/route";
 import * as api_uploadsRoute from "@/pages/api/uploads/route";
 
@@ -66,17 +87,38 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/organization", module: api_organizationRoute },
   { path: "/api/portal/session", module: api_portal_sessionRoute },
+  { path: "/api/tasks/:id/close", module: api_tasks_id_closeRoute },
+  { path: "/api/tasks/:id/comments", module: api_tasks_id_commentsRoute },
+  { path: "/api/tasks/:id/decide", module: api_tasks_id_decideRoute },
   { path: "/api/tasks/:id/decision", module: api_tasks_id_decisionRoute },
   { path: "/api/tasks/:id/discard", module: api_tasks_id_discardRoute },
+  { path: "/api/tasks/:id/files", module: api_tasks_id_filesRoute },
   { path: "/api/tasks/:id/open", module: api_tasks_id_openRoute },
+  { path: "/api/tasks/:id/post-files", module: api_tasks_id_post_filesRoute },
   { path: "/api/tasks/:id/publish", module: api_tasks_id_publishRoute },
   { path: "/api/tasks/:id/requirements/:reqId/answer", module: api_tasks_id_requirements_reqId_answerRoute },
   { path: "/api/tasks/:id/requirements/:reqId/file", module: api_tasks_id_requirements_reqId_fileRoute },
   { path: "/api/tasks/:id/requirements/:reqId/review", module: api_tasks_id_requirements_reqId_reviewRoute },
   { path: "/api/tasks/:id", module: api_tasks_id_Route },
+  { path: "/api/tasks/:id/stage", module: api_tasks_id_stageRoute },
   { path: "/api/tasks/:id/submit", module: api_tasks_id_submitRoute },
   { path: "/api/tasks/:id/withdraw", module: api_tasks_id_withdrawRoute },
   { path: "/api/tasks", module: api_tasksRoute },
+  { path: "/api/surveys", module: api_surveysRoute },
+  { path: "/api/surveys/:id", module: api_surveys_idRoute },
+  { path: "/api/surveys/:id/questions", module: api_surveys_id_questionsRoute },
+  { path: "/api/surveys/:id/questions/:qid", module: api_surveys_id_questions_qidRoute },
+  { path: "/api/surveys/:id/status", module: api_surveys_id_statusRoute },
+  { path: "/api/surveys/:id/results", module: api_surveys_id_resultsRoute },
+  { path: "/api/surveys/:id/export", module: api_surveys_id_exportRoute },
+  { path: "/api/surveys/:id/viewers", module: api_surveys_id_viewersRoute },
+  { path: "/api/public/surveys/:id", module: api_public_surveys_idRoute },
+  { path: "/api/survey-requests", module: api_survey_requestsRoute },
+  { path: "/api/survey-requests/:id", module: api_survey_requests_idRoute },
+  { path: "/api/survey-requests/:id/files", module: api_survey_requests_id_filesRoute },
+  { path: "/api/survey-requests/:id/stage", module: api_survey_requests_id_stageRoute },
+  { path: "/api/survey-requests/:id/decision", module: api_survey_requests_id_decisionRoute },
+  { path: "/api/survey-requests/:id/link", module: api_survey_requests_id_linkRoute },
   { path: "/api/units", module: api_unitsRoute },
   { path: "/api/uploads", module: api_uploadsRoute },
 ];

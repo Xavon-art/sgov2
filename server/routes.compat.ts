@@ -1,10 +1,33 @@
 import express, { type Express } from "express";
+import mammoth from "mammoth";
 import { callRpc, query, type RpcResult } from "@/lib/auth/rpc";
 import { messageFor } from "@/lib/auth/messages";
 import multer from "multer";
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
 
 const SESSION_COOKIE = "sgov_session";
+
+// `mammoth` ships no type declarations; `server/types/mammoth.d.ts` supplies them.
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Mammoth emits clean semantic HTML, but a document is still untrusted input.
+function sanitizePreviewHtml(value: string): string {
+  return value
+    .replace(/<\s*(script|style|iframe|object|embed)[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*(script|style|iframe|object|embed)[^>]*\/?>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, "")
+    .replace(/\son[a-z]+\s*=\s*'[^']*'/gi, "")
+    .replace(/\son[a-z]+\s*=\s*[^\s>]+/gi, "")
+    .replace(/(href|src)\s*=\s*"(\s*javascript:[^"]*)"/gi, '$1="#"')
+    .replace(/(href|src)\s*=\s*'(\s*javascript:[^']*)'/gi, "$1='#'");
+}
 
 // Multer: hold uploaded file in memory (max 10 MB) so we can stream it to
 // PostgreSQL large objects via the existing claim/write/confirm RPC chain.
@@ -15,7 +38,7 @@ const upload = multer({
 
 // Read body and parse JSON. express.urlencoded() populates req.body for
 // form-encoded data. Frontend sends JSON as a "payload" string field.
-async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
+export async function readBody(req: ExpressRequest): Promise<Record<string, unknown>> {
   const body = (req as any).body;
   if (Buffer.isBuffer(body)) {
     try {
@@ -80,7 +103,7 @@ function getTokenFromReq(req: ExpressRequest): string | null {
   return match ? match[1] : null;
 }
 
-async function authedHandler(
+export async function authedHandler(
   req: ExpressRequest,
   res: ExpressResponse,
   handler: (token: string, account: any, role: any) => Promise<{ ok: boolean; data?: any; message?: string; status?: number } | null>,
@@ -599,7 +622,10 @@ export function registerDocumentsRoute(app: Express): void {
           return { ok: false, message: "File and submissionId are required.", status: 400 };
         }
 
-        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${file.originalname}`;
+        // `slotKey` keeps each upload slot on its own path. Without it, two officer
+        // portraits in the same structure box share one path and overwrite each other.
+        const slotSegment = (slotKey || "default").replace(/[^A-Za-z0-9._-]/g, "_");
+        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${slotSegment}/${file.originalname}`;
 
         try {
           // Step 1: Check if document already exists at this path
@@ -655,7 +681,11 @@ export function registerDocumentsRoute(app: Express): void {
             ok: true,
             data: {
               document: {
-                id: submissionId,
+                // `storage_path` is the primary key of `document_uploads` and the id
+                // `/api/documents/preview` and `/download` look the row up by, so it is
+                // the only value the client can hand back to actually read the file.
+                id: storagePath,
+                storagePath,
                 name: file.originalname,
                 slotKey: slotKey || "",
                 size: file.buffer.length,
@@ -668,6 +698,85 @@ export function registerDocumentsRoute(app: Express): void {
         } catch (error) {
           console.error("[doc upload] error:", error);
           return { ok: false, message: "Upload failed.", status: 500 };
+        }
+      });
+    },
+  );
+
+  // Vercel rejects bodies over ~4.5 MB, so large files arrive in chunks.
+  app.post(
+    "/api/documents/upload-chunk",
+    upload.single("file"),
+    async (req, res) => {
+      await authedHandler(req, res, async (_token, account) => {
+        const file = (req as ExpressRequest & { file?: Express.Multer.File }).file;
+        const body = (req as ExpressRequest & { body: Record<string, string> }).body;
+        const { submissionId, slotKey, fileName } = body;
+        const mimeType = body.mimeType || "application/octet-stream";
+        const fileSize = Number(body.fileSize);
+        const offset = Number(body.offset);
+        if (!file || !submissionId || !fileName) {
+          return { ok: false, message: "Missing upload details.", status: 400 };
+        }
+        if (!Number.isFinite(fileSize) || fileSize < 1 || fileSize > 26214400) {
+          return { ok: false, message: "That file is larger than the 25 MB limit.", status: 400 };
+        }
+        if (!Number.isFinite(offset) || offset < 0 || offset + file.buffer.length > fileSize) {
+          return { ok: false, message: "Invalid upload chunk.", status: 400 };
+        }
+        const slotSegment = (slotKey || "default").replace(/[^A-Za-z0-9._-]/g, "_");
+        const storagePath = `${account.organizationId}/proposals/${submissionId}/v1/${submissionId}/${slotSegment}/${fileName}`;
+        try {
+          const existing = await query(
+            `SELECT large_object_oid FROM smartgov.document_uploads WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId],
+          );
+          let oid = existing[0]?.large_object_oid;
+          if (!oid) {
+            const lobRows = await query("SELECT lo_create(0) as oid");
+            oid = lobRows[0]?.oid;
+            if (!oid) return { ok: false, message: "Failed to create storage object.", status: 500 };
+            await query(
+              `INSERT INTO smartgov.document_uploads (storage_path, organization_id, uploaded_by, original_name, mime_type, size_bytes, large_object_oid, confirmed_at, written_bytes)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, null, 0)`,
+              [storagePath, account.organizationId, account.id, fileName, mimeType, fileSize, oid],
+            );
+          }
+          await query("SELECT lo_put($1::oid, $2::int, $3::bytea)", [oid, offset, file.buffer]);
+          const written = offset + file.buffer.length;
+          const done = written >= fileSize;
+          await query(
+            `UPDATE smartgov.document_uploads
+                SET written_bytes = $3,
+                    size_bytes = CASE WHEN $4 THEN $5::bigint ELSE size_bytes END,
+                    original_name = $6,
+                    mime_type = $7,
+                    confirmed_at = CASE WHEN $4 THEN now() ELSE confirmed_at END
+              WHERE storage_path = $1 AND organization_id = $2`,
+            [storagePath, account.organizationId, written, done, fileSize, fileName, mimeType],
+          );
+          return {
+            ok: true,
+            data: {
+              done,
+              offset: written,
+              document: done
+                ? {
+                    id: storagePath,
+                    storagePath,
+                    name: fileName,
+                    slotKey: slotKey || "",
+                    size: fileSize,
+                    mime: mimeType,
+                    uploadedByName: account.displayName || "Unknown",
+                    uploadedAt: new Date().toISOString(),
+                  }
+                : undefined,
+            },
+          };
+        } catch (error) {
+          console.error("[doc upload-chunk] error:", error);
+          return { ok: false, message: `Upload failed: ${(error as Error).message}`, status: 500 };
         }
       });
     },
@@ -716,11 +825,84 @@ export function registerDocumentsRoute(app: Express): void {
         const buffer = Buffer.from(blobRows[0].data, "latin1");
         res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
         res.setHeader("Content-Length", String(buffer.length));
+        // Officer portraits are re-read on every chart render; letting the browser
+        // keep them makes the second paint instant.
+        res.setHeader("Cache-Control", "private, max-age=300");
         res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(doc.original_name || "document")}"`);
         res.status(200).send(buffer);
         return null; // signal that we already sent the response
       } catch (error) {
         console.error("[doc preview] error:", error);
+        return { ok: false, message: "Preview failed.", status: 500 };
+      }
+    });
+  });
+
+  // Renders the files a browser cannot display on its own (Word documents and
+  // plain text) as HTML, so the preview modal has something to show.
+  app.get("/api/documents/preview-html", async (req, res) => {
+    await authedHandler(req, res, async (token, account) => {
+      try {
+        const docId = req.query.id as string;
+        if (!docId) {
+          return { ok: false, message: "Document ID is required.", status: 400 };
+        }
+
+        const rows = await query(
+          `SELECT du.storage_path, du.original_name, du.mime_type, du.large_object_oid
+           FROM smartgov.document_uploads du
+           WHERE du.storage_path = $1
+             AND du.organization_id = $2
+             AND du.confirmed_at IS NOT NULL
+           LIMIT 1`,
+          [docId, account.organizationId],
+        );
+
+        if (rows.length === 0) {
+          return { ok: false, message: "Document not found.", status: 404 };
+        }
+
+        const doc = rows[0];
+        if (!doc.large_object_oid) {
+          return { ok: false, message: "Document content not available.", status: 404 };
+        }
+
+        const blobRows = await query(`SELECT lo_get($1::oid) as data`, [doc.large_object_oid]);
+        if (blobRows.length === 0 || !blobRows[0].data) {
+          return { ok: false, message: "Document content is empty.", status: 404 };
+        }
+
+        const buffer = Buffer.isBuffer(blobRows[0].data)
+          ? blobRows[0].data
+          : Buffer.from(blobRows[0].data, "latin1");
+        const name = String(doc.original_name || "document");
+        const lower = name.toLowerCase();
+        const mime = String(doc.mime_type || "").toLowerCase();
+
+        if (lower.endsWith(".docx") || mime.includes("wordprocessingml")) {
+          const converted = await mammoth.convertToHtml({ buffer });
+          return {
+            ok: true,
+            data: { html: sanitizePreviewHtml(converted.value || ""), name },
+          };
+        }
+
+        if (
+          lower.endsWith(".txt") ||
+          lower.endsWith(".md") ||
+          lower.endsWith(".csv") ||
+          mime.startsWith("text/")
+        ) {
+          const text = buffer.toString("utf8").slice(0, 200_000);
+          return {
+            ok: true,
+            data: { html: `<pre>${escapeHtml(text)}</pre>`, name },
+          };
+        }
+
+        return { ok: false, message: "This file type cannot be previewed.", status: 415 };
+      } catch (error) {
+        console.error("[doc preview-html] error:", error);
         return { ok: false, message: "Preview failed.", status: 500 };
       }
     });
@@ -784,36 +966,336 @@ export function registerDocumentsRoute(app: Express): void {
 }
 
 // ==================== GOVERNMENT STRUCTURES ====================
-export function registerStructureRoutes(app: Express): void {
-  // Helper: convert DB structure row to frontend GovernmentStructure shape
-  function toFrontendStructure(row: any): any {
-    return {
-      id: row.id,
-      title: row.term_label || "Untitled Structure",
-      academicYear: row.starts_on ? `${row.starts_on.getFullYear()}` : "",
-      summary: row.note || "",
-      rootNode: row.document || {},
-      status: row.status,
-      unitId: row.unit_id,
-      unitName: row.unit_name || "",
-      unitType: row.unit_type || "",
-      revision: row.revision || 0,
-      templateKey: row.template_key || "",
-      startsOn: row.starts_on ? new Date(row.starts_on).toISOString().slice(0, 10) : "",
-      endsOn: row.ends_on ? new Date(row.ends_on).toISOString().slice(0, 10) : "",
-      submittedBy: row.submitted_by,
-      submittedByName: row.submitted_by_name || "",
-      submittedAt: row.submitted_at,
-      decidedBy: row.decided_by,
-      decidedByName: row.decided_by_name || "",
-      decidedAt: row.decided_at,
-      decisionRemark: row.decision_remark,
-      renewsId: row.renews_id,
-      renewsTermLabel: row.renews_term_label,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
+
+// The chart editor edits a node tree (`rootNode` → `children`). The database
+// stores schema-v2 documents (`committees` → `positions`) and its validator
+// rejects a bare tree. Both shapes are kept in the document: the committee list
+// is derived from the tree so the write passes validation, and the tree itself
+// travels alongside it so the editor can read back exactly what it wrote.
+const STRUCTURE_LAYOUT = {
+  template: "hierarchy",
+  orientation: "vertical",
+  theme: "parchment",
+  showPhotos: true,
+  showTitles: true,
+  tierSpacing: 1,
+  nodeSize: "md",
+};
+
+const MAX_SEATS_PER_COMMITTEE = 40;
+const MAX_TIER = 12;
+
+// url-encoded bodies arrive as strings, so "false" is truthy and a JSON array is
+// just text. Both need decoding before they are trusted.
+function toBool(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return value.trim().toLowerCase() === "true";
+  return Boolean(value);
+}
+
+function parseDocIdList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
   }
+  return [];
+}
+
+function structureSeatKey(node: any, index: number): string {
+  const raw = typeof node?.id === "string" ? node.id.trim() : "";
+  if (raw.length >= 1 && raw.length <= 60) return raw;
+  return `seat-${index + 1}`;
+}
+
+function buildStructureDocument(
+  rootNode: unknown,
+  title: string,
+  supportingDocIds: unknown,
+): Record<string, unknown> {
+  type Seat = { node: any; key: string; depth: number; parentKey: string | null };
+
+  const seats: Seat[] = [];
+  const usedKeys = new Set<string>();
+
+  const uniqueKey = (node: any, index: number): string => {
+    const base = structureSeatKey(node, index);
+    let key = base;
+    let suffix = 2;
+    while (usedKeys.has(key)) {
+      const tail = `-${suffix++}`;
+      key = `${base.slice(0, 60 - tail.length)}${tail}`;
+    }
+    usedKeys.add(key);
+    return key;
+  };
+
+  const walk = (node: any, depth: number, parentKey: string | null) => {
+    if (!node || typeof node !== "object") return;
+    const key = uniqueKey(node, seats.length);
+    seats.push({ node, key, depth, parentKey });
+    const children = Array.isArray(node.children) ? node.children : [];
+    for (const child of children) walk(child, depth + 1, key);
+  };
+  walk(rootNode, 0, null);
+
+  const committeeName = (title || "Council").trim().slice(0, 120) || "Council";
+  const committees: any[] = [];
+
+  for (let start = 0; start < seats.length; start += MAX_SEATS_PER_COMMITTEE) {
+    const chunk = seats.slice(start, start + MAX_SEATS_PER_COMMITTEE);
+    const isFirst = committees.length === 0;
+    committees.push({
+      key: `executive-${committees.length + 1}`,
+      name: isFirst ? committeeName : `${committeeName} (${committees.length + 1})`.slice(0, 120),
+      isUnit: isFirst,
+      positions: chunk.map((seat, index) => {
+        const position =
+          typeof seat.node.position === "string" && seat.node.position.trim()
+            ? seat.node.position.trim().slice(0, 80)
+            : "Officer";
+        return {
+          key: seat.key,
+          title: position,
+          tier: Math.max(0, Math.min(MAX_TIER, seat.depth)),
+          order: Math.min(999, index),
+          maxHolders: 1,
+          ...(seat.parentKey ? { parentKey: seat.parentKey } : {}),
+          holders: [],
+        };
+      }),
+    });
+  }
+
+  if (committees.length === 0) {
+    committees.push({
+      key: "executive-1",
+      name: committeeName,
+      isUnit: true,
+      positions: [
+        { key: "seat-1", title: "Officer", tier: 0, order: 0, maxHolders: 1, holders: [] },
+      ],
+    });
+  }
+
+  return {
+    schemaVersion: 2,
+    layout: STRUCTURE_LAYOUT,
+    committees,
+    supportingDocIds: Array.isArray(supportingDocIds) ? supportingDocIds.map(String) : [],
+    rootNode: rootNode && typeof rootNode === "object" ? rootNode : {},
+  };
+}
+
+function emptyStructureNode(): any {
+  return {
+    id: "root",
+    name: "",
+    courseYearSection: "",
+    studentNumber: "",
+    position: "Officer",
+    dateAppointed: "",
+    termEndDate: "",
+    children: [],
+  };
+}
+
+// Rebuild the editor tree from a stored document. Documents written by the
+// editor carry `rootNode`; anything older is reconstructed from its seats.
+function extractRootNode(document: unknown): any {
+  const doc = document && typeof document === "object" ? (document as any) : {};
+  if (doc.rootNode && typeof doc.rootNode === "object") return doc.rootNode;
+
+  const committees = Array.isArray(doc.committees) ? doc.committees : [];
+  const positions: any[] = [];
+  for (const committee of committees) {
+    if (Array.isArray(committee?.positions)) positions.push(...committee.positions);
+  }
+  if (positions.length === 0) return emptyStructureNode();
+
+  const nodes = new Map<string, any>();
+  positions.forEach((position: any, index: number) => {
+    const key = String(position?.key ?? index);
+    const holder =
+      Array.isArray(position?.holders) && position.holders.length > 0
+        ? position.holders[0]
+        : position?.holder && typeof position.holder === "object"
+          ? position.holder
+          : null;
+    const fullName = holder
+      ? holder.fullName ||
+        [holder.firstName, holder.middleName, holder.lastName].filter(Boolean).join(" ")
+      : "";
+    nodes.set(key, {
+      id: key,
+      name: fullName || "",
+      courseYearSection: holder?.courseYearSection || "",
+      studentNumber: holder?.studentNumber || "",
+      position: position?.title || "Officer",
+      dateAppointed: holder?.dateAppointed || "",
+      termEndDate: holder?.termEndDate || "",
+      children: [],
+    });
+  });
+
+  let root: any = null;
+  positions.forEach((position: any, index: number) => {
+    const key = String(position?.key ?? index);
+    const node = nodes.get(key);
+    const parentKey = position?.parentKey ? String(position.parentKey) : "";
+    const parent = parentKey ? nodes.get(parentKey) : null;
+    if (parent) parent.children.push(node);
+    else if (!root) root = node;
+  });
+
+  return root ?? Array.from(nodes.values())[0] ?? emptyStructureNode();
+}
+
+function mapStructureStatus(value: unknown): string {
+  const status = String(value ?? "").toLowerCase();
+  if (status === "approved") return "Approved";
+  if (status === "rejected") return "Rejected";
+  if (status === "returned") return "Revision Requested";
+  if (status === "submitted") return "Received";
+  if (status === "draft") return "Draft";
+  return "Received";
+}
+
+function structureYearRange(startsOn: unknown, endsOn: unknown): string {
+  const start = startsOn ? new Date(startsOn as any) : null;
+  const end = endsOn ? new Date(endsOn as any) : null;
+  const startYear = start && !Number.isNaN(start.getTime()) ? start.getUTCFullYear() : null;
+  if (!startYear) return "";
+  const endYear = end && !Number.isNaN(end.getTime()) ? end.getUTCFullYear() : startYear + 1;
+  return `${startYear}-${endYear}`;
+}
+
+function parseStructureYearRange(value: unknown): { startsOn: string; endsOn: string } {
+  const cleaned = String(value ?? "").replace(/[\u2013\u2014]/g, "-").trim();
+  const match = cleaned.match(/^(\d{4})(?:\s*-\s*(\d{4}))?/);
+  if (match) {
+    const startYear = Number(match[1]);
+    const endYear = match[2] ? Number(match[2]) : startYear + 1;
+    return { startsOn: `${startYear}-06-01`, endsOn: `${endYear}-05-31` };
+  }
+  const now = new Date().getFullYear();
+  return { startsOn: `${now}-06-01`, endsOn: `${now + 1}-05-31` };
+}
+
+// `list_structure_queue` answers in camelCase; direct row reads are snake_case.
+function normalizeStructureRow(entry: any): any {
+  if (!entry || typeof entry !== "object") return {};
+  if ("unit_id" in entry || "term_label" in entry) return entry;
+  return {
+    id: entry.id,
+    unit_id: entry.unitId,
+    author_kind: entry.authorKind,
+    status: entry.status,
+    revision: entry.revision,
+    template_key: entry.templateKey,
+    term_label: entry.termLabel,
+    starts_on: entry.startsOn,
+    ends_on: entry.endsOn,
+    document: entry.document,
+    note: entry.note,
+    submitted_by: entry.submittedBy,
+    submitted_at: entry.submittedAt,
+    decided_by: entry.decidedBy,
+    decided_at: entry.decidedAt,
+    decision_remark: entry.decisionRemark,
+    renews_id: entry.renewsId,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+    unit_name: entry.unitName,
+    unit_type: entry.unitType,
+    submitted_by_name: entry.submittedBy,
+    decided_by_name: entry.decidedBy,
+  };
+}
+
+// Convert a stored structure into the shape the portal expects.
+function toFrontendStructure(entry: any): any {
+  const row = normalizeStructureRow(entry);
+  const document = row.document && typeof row.document === "object" ? row.document : {};
+  const isUsgStructure =
+    String(row.author_kind ?? "").toLowerCase() === "usg" ||
+    String(row.unit_type ?? "").toLowerCase() === "usg";
+  const rawStatus = String(row.status ?? "").toLowerCase();
+
+  return {
+    id: row.id,
+    councilId: row.unit_id,
+    refCode: `GS-${String(row.id ?? "").slice(0, 8).toUpperCase()}`,
+    title: row.term_label || "Untitled Structure",
+    academicYear: structureYearRange(row.starts_on, row.ends_on),
+    summary: row.note || "",
+    isUsgStructure,
+    updateCount: row.revision || 0,
+    lastUpdatedNote: row.note || "",
+    status: mapStructureStatus(row.status),
+    submitterName: row.submitted_by_name || "Unknown",
+    submittedAt: row.submitted_at ?? undefined,
+    reviewStep: rawStatus === "submitted" ? 1 : 4,
+    reviewStartedAt: row.submitted_at ?? undefined,
+    stepEnteredAt: row.decided_at ?? row.submitted_at ?? undefined,
+    declinedAtStep: null,
+    reviewerComment: row.decision_remark || "",
+    assignedReviewerId: undefined,
+    assignedReviewerName: undefined,
+    decidedByName: row.decided_by_name || undefined,
+    decidedAt: row.decided_at ?? undefined,
+    rootNode: extractRootNode(document),
+    supportingDocIds: Array.isArray(document.supportingDocIds)
+      ? document.supportingDocIds.map((value: unknown) => String(value))
+      : [],
+    checklist: Array.isArray(document.checklist) ? document.checklist : [],
+    timeline: Array.isArray(document.timeline) ? document.timeline : [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// USG accounts carry no unit of their own; their structure belongs to the
+// organization's root (usg) unit, which is what `submit_structure` auto-approves.
+async function resolveStructureUnitId(account: any): Promise<string | null> {
+  if (account?.unitId) return account.unitId;
+  const rows = await query(
+    `SELECT id FROM public.governance_units
+      WHERE organization_id = $1 AND unit_type = 'usg'
+      ORDER BY created_at
+      LIMIT 1`,
+    [account?.organizationId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+const STRUCTURE_ROW_SELECT = `
+  SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
+         s.term_label, s.starts_on, s.ends_on, s.document, s.note,
+         s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
+         s.decision_remark, s.renews_id, s.created_at, s.updated_at,
+         gu.name as unit_name, gu.unit_type as unit_type,
+         a1.display_name as submitted_by_name,
+         a2.display_name as decided_by_name
+    FROM smartgov.gov_structures s
+    LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+    LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
+    LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
+`;
+
+async function readStructure(organizationId: string, structureId: string): Promise<any | null> {
+  const rows = await query(`${STRUCTURE_ROW_SELECT} WHERE s.id = $1 AND s.organization_id = $2`, [
+    structureId,
+    organizationId,
+  ]);
+  return rows[0] ? toFrontendStructure(rows[0]) : null;
+}
+
+export function registerStructureRoutes(app: Express): void {
 
   // GET /api/structures - list structures
   app.get("/api/structures", async (req, res) => {
@@ -845,25 +1327,7 @@ export function registerStructureRoutes(app: Express): void {
           return {
             ok: true,
             data: {
-              structures: filtered.map((s: any) => ({
-                id: s.id,
-                title: s.termLabel || s.term_label || "Untitled Structure",
-                academicYear: s.startsOn || s.starts_on || "",
-                summary: s.note || "",
-                rootNode: s.document || {},
-                status: s.status,
-                unitId: s.unitId || s.unit_id,
-                unitName: s.unitName || s.unit_name || "",
-                unitType: s.unitType || s.unit_type || "",
-                revision: s.revision || 0,
-                submittedBy: s.submittedBy || s.submitted_by,
-                submittedAt: s.submittedAt || s.submitted_at,
-                decidedBy: s.decidedBy || s.decided_by,
-                decidedAt: s.decidedAt || s.decided_at,
-                decisionRemark: s.decisionRemark || s.decision_remark,
-                createdAt: s.createdAt || s.created_at,
-                updatedAt: s.updatedAt || s.updated_at,
-              })),
+              structures: filtered.map((s: any) => toFrontendStructure(s)),
             },
           };
         } else {
@@ -902,40 +1366,29 @@ export function registerStructureRoutes(app: Express): void {
   app.get("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
-        // Query gov_structures directly by ID
-        const rows = await query(
-          `SELECT s.id, s.organization_id, s.unit_id, s.author_kind, s.created_by,
-                  s.template_key, s.term_label, s.starts_on, s.ends_on, s.status,
-                  s.revision, s.document, s.note, s.submitted_by, s.submitted_at,
-                  s.decided_by, s.decided_at, s.decision_remark, s.renews_id,
-                  s.created_at, s.updated_at,
-                  gu.name as unit_name, gu.unit_type as unit_type,
-                  a1.display_name as submitted_by_name,
-                  a2.display_name as decided_by_name
-           FROM smartgov.gov_structures s
-           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
-           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
-           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
-           WHERE s.id = $1 AND s.organization_id = $2`,
-          [req.params.id, account.organizationId],
-        );
-
-        if (rows.length === 0) {
+        const structure = await readStructure(account.organizationId, req.params.id);
+        if (!structure) {
           return { ok: false, message: "Structure not found.", status: 404 };
         }
 
-        const row = rows[0];
-        const structure = toFrontendStructure(row);
-
-        // Get documents linked to this structure
+        // Supporting files: the ones the structure recorded, or — for structures
+        // saved before that list existed — whatever was uploaded under its id.
+        const supportingIds: string[] = Array.isArray(structure.supportingDocIds)
+          ? structure.supportingDocIds
+          : [];
         const docRows = await query(
           `SELECT du.storage_path, du.original_name, du.mime_type, du.size_bytes,
                   du.created_at, du.uploaded_by, a.display_name as uploaded_by_name
            FROM smartgov.document_uploads du
            LEFT JOIN smartgov.accounts a ON a.id = du.uploaded_by
            WHERE du.organization_id = $1 AND du.confirmed_at IS NOT NULL
+             AND du.storage_path NOT LIKE '%/officer_photo_%'
+             AND (
+               du.storage_path = ANY($2::text[])
+               OR du.storage_path LIKE $3
+             )
            ORDER BY du.created_at DESC`,
-          [account.organizationId],
+          [account.organizationId, supportingIds, `%/${req.params.id}/%`],
         );
 
         return {
@@ -1001,16 +1454,19 @@ export function registerStructureRoutes(app: Express): void {
         return { ok: false, message: "Title and structure are required.", status: 400 };
       }
 
-      const isUsg = account.accountKind !== "lsg";
-      const unitId = isUsg ? account.organizationId : (account.unitId || account.organizationId);
+      const unitId = await resolveStructureUnitId(account);
 
       if (!unitId) {
         return { ok: false, message: "No unit available for this account.", status: 400 };
       }
 
-      // Parse academic year for dates
-      const startsOn = academicYear ? `${academicYear.split("–")[0].trim()}-01-01` : "2026-01-01";
-      const endsOn = academicYear ? `${academicYear.split("–")[1]?.trim() || "2027"}-12-31` : "2027-12-31";
+      const { startsOn, endsOn } = parseStructureYearRange(academicYear);
+      const document = buildStructureDocument(
+        rootNode,
+        title,
+        parseDocIdList(supportingDocIds),
+      );
+      const shouldSubmit = toBool(submitNow);
 
       try {
         const result = await callRpc<any>("save_structure_draft_v2", {
@@ -1020,53 +1476,42 @@ export function registerStructureRoutes(app: Express): void {
           p_term_label: title,
           p_starts_on: startsOn,
           p_ends_on: endsOn,
-          p_document: rootNode,
+          p_document: document,
           p_note: summary || "",
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to create structure.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to create structure.",
+            status: 400,
+          };
         }
 
         const structureId = result.structureId;
 
         // If submitNow, submit immediately
-        if (submitNow) {
+        if (shouldSubmit) {
           const submitResult = await callRpc<any>("submit_structure", {
             p_session_token: token,
             p_structure_id: structureId,
             p_note: "",
           });
           if (!submitResult.ok) {
-            return { ok: false, message: submitResult.reason || "Failed to submit structure.", status: 400 };
+            return {
+              ok: false,
+              message: submitResult.detail || submitResult.reason || "Failed to submit structure.",
+              status: 400,
+            };
           }
         }
 
-        // Fetch the created structure to return
-        const rows = await query(
-          `SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
-                  s.term_label, s.starts_on, s.ends_on, s.document, s.note,
-                  s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
-                  s.decision_remark, s.renews_id, s.created_at, s.updated_at,
-                  gu.name as unit_name, gu.unit_type as unit_type,
-                  a1.display_name as submitted_by_name,
-                  a2.display_name as decided_by_name
-           FROM smartgov.gov_structures s
-           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
-           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
-           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
-           WHERE s.id = $1`,
-          [structureId],
-        );
-
-        if (rows.length === 0) {
+        const structure = await readStructure(account.organizationId, structureId);
+        if (!structure) {
           return { ok: false, message: "Created but could not retrieve structure.", status: 500 };
         }
 
-        return {
-          ok: true,
-          data: { structure: toFrontendStructure(rows[0]) },
-        };
+        return { ok: true, data: { structure } };
       } catch (error) {
         console.error("[structure create] error:", error);
         return { ok: false, message: "Failed to create structure.", status: 500 };
@@ -1109,8 +1554,13 @@ export function registerStructureRoutes(app: Express): void {
       }
 
       const existingUnitId = existingRows[0].unit_id;
-      const startsOn = academicYear ? `${academicYear.split("–")[0].trim()}-01-01` : "2026-01-01";
-      const endsOn = academicYear ? `${academicYear.split("–")[1]?.trim() || "2027"}-12-31` : "2027-12-31";
+      const { startsOn, endsOn } = parseStructureYearRange(academicYear);
+      const document = buildStructureDocument(
+        rootNode,
+        title || "",
+        parseDocIdList(supportingDocIds),
+      );
+      const shouldSubmit = toBool(submitUpdate);
 
       try {
         const result = await callRpc<any>("save_structure_draft_v2", {
@@ -1120,49 +1570,41 @@ export function registerStructureRoutes(app: Express): void {
           p_term_label: title || "",
           p_starts_on: startsOn,
           p_ends_on: endsOn,
-          p_document: rootNode || {},
+          p_document: document,
           p_note: updateNote || summary || "",
           p_expected_updated_at: existingRows[0].updated_at,
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to update structure.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to update structure.",
+            status: 400,
+          };
         }
 
         // If submitUpdate, submit immediately
-        if (submitUpdate) {
+        if (shouldSubmit) {
           const submitResult = await callRpc<any>("submit_structure", {
             p_session_token: token,
             p_structure_id: req.params.id,
             p_note: "",
           });
           if (!submitResult.ok) {
-            return { ok: false, message: submitResult.reason || "Failed to submit structure.", status: 400 };
+            return {
+              ok: false,
+              message: submitResult.detail || submitResult.reason || "Failed to submit structure.",
+              status: 400,
+            };
           }
         }
 
-        // Fetch updated structure
-        const rows = await query(
-          `SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
-                  s.term_label, s.starts_on, s.ends_on, s.document, s.note,
-                  s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
-                  s.decision_remark, s.renews_id, s.created_at, s.updated_at,
-                  gu.name as unit_name, gu.unit_type as unit_type,
-                  a1.display_name as submitted_by_name,
-                  a2.display_name as decided_by_name
-           FROM smartgov.gov_structures s
-           LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
-           LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
-           LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
-           WHERE s.id = $1`,
-          [req.params.id],
-        );
-
-        if (rows.length === 0) {
+        const structure = await readStructure(account.organizationId, req.params.id);
+        if (!structure) {
           return { ok: false, message: "Updated but could not retrieve structure.", status: 500 };
         }
 
-        return { ok: true, data: { structure: toFrontendStructure(rows[0]) } };
+        return { ok: true, data: { structure } };
       } catch (error) {
         console.error("[structure update] error:", error);
         return { ok: false, message: "Failed to update structure.", status: 500 };
@@ -1212,10 +1654,15 @@ export function registerStructureRoutes(app: Express): void {
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to submit structure.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to submit structure.",
+            status: 400,
+          };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: result.status || "submitted" } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
       } catch {
         return { ok: false, message: "Failed to submit structure.", status: 500 };
       }
@@ -1236,10 +1683,15 @@ export function registerStructureRoutes(app: Express): void {
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to resubmit structure.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to resubmit structure.",
+            status: 400,
+          };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: result.status || "submitted" } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
       } catch {
         return { ok: false, message: "Failed to resubmit structure.", status: 500 };
       }
@@ -1259,10 +1711,15 @@ export function registerStructureRoutes(app: Express): void {
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to start review.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to start review.",
+            status: 400,
+          };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: "submitted" } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
       } catch {
         return { ok: false, message: "Failed to start review.", status: 500 };
       }
@@ -1291,7 +1748,8 @@ export function registerStructureRoutes(app: Express): void {
           return { ok: false, message: "Structure not found.", status: 404 };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: rows[0].status, step } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id, step } } };
       } catch {
         return { ok: false, message: "Failed to advance step.", status: 500 };
       }
@@ -1321,10 +1779,15 @@ export function registerStructureRoutes(app: Express): void {
         });
 
         if (!result.ok) {
-          return { ok: false, message: result.reason || "Failed to review structure.", status: 400 };
+          return {
+            ok: false,
+            message: result.detail || result.reason || "Failed to review structure.",
+            status: 400,
+          };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: decision } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id, status: decision } } };
       } catch {
         return { ok: false, message: "Failed to review structure.", status: 500 };
       }
@@ -1352,7 +1815,8 @@ export function registerStructureRoutes(app: Express): void {
           return { ok: false, message: "Structure not found or cannot be undone.", status: 404 };
         }
 
-        return { ok: true, data: { structure: { id: req.params.id, status: "draft" } } };
+        const structure = await readStructure(account.organizationId, req.params.id);
+        return { ok: true, data: { structure: structure ?? { id: req.params.id } } };
       } catch {
         return { ok: false, message: "Failed to undo decision.", status: 500 };
       }
@@ -1454,6 +1918,25 @@ export function registerUsersRoute(app: Express): void {
   });
 }
 
+// ==================== INVITES ====================
+export function registerInvitesRoute(app: Express): void {
+  app.get("/api/invites", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      try {
+        const res2 = await callRpc<RpcResult & { invites?: any[] }>("list_invites", {
+          p_session_token: token,
+        });
+        if (!res2.ok) {
+          return { ok: false, message: messageFor(res2.reason), status: 400 };
+        }
+        return { ok: true, data: { invites: res2.invites ?? [] } };
+      } catch {
+        return { ok: false, message: "Failed to load invitations.", status: 500 };
+      }
+    });
+  });
+}
+
 // ==================== REGISTER ALL ====================
 export function registerCompatRoutes(app: Express): void {
   registerHealthRoute(app);
@@ -1467,6 +1950,7 @@ export function registerCompatRoutes(app: Express): void {
   registerStructureRoutes(app);
   registerRequirementsRoute(app);
   registerUsersRoute(app);
+  registerInvitesRoute(app);
 }
 
 // ==================== HELPERS ====================

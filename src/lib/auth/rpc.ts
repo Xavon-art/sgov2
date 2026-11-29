@@ -24,7 +24,12 @@ export type { RpcResult };
 
 type RpcSignature = {
   names: string[] | null;
+  /** Declared parameter types, in order. Used to encode JSON arguments. */
+  types: string[] | null;
+  /** Total declared parameters, including ones that carry a default. */
   arity: number;
+  /** Parameters that must be supplied; the rest may be omitted. */
+  required: number;
   setReturning: boolean;
 };
 
@@ -117,34 +122,57 @@ function inputNames(
 
 async function signatureFor(name: string, arity: number): Promise<RpcSignature | null> {
   const cache = signatures();
-  const cached = cache.get(name);
-  if (cached) return cached.find((item) => item.arity === arity) ?? null;
-  const { rows } = await pool().query<{
-    proname: string;
-    proargnames: string[] | null;
-    proargmodes: unknown;
-    pronargs: number;
-    proretset: boolean;
-  }>(
-    `select p.proname, p.proargnames, p.proargmodes, p.pronargs, p.proretset
-       from pg_proc p
-       join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public'
-         and p.proname = $1
-         and p.prokind = 'f'
-       order by p.pronargs, p.oid`,
-    [name],
+  let found = cache.get(name);
+  if (!found) {
+    const { rows } = await pool().query<{
+      proname: string;
+      proargnames: string[] | null;
+      proargmodes: unknown;
+      pronargs: number;
+      pronargdefaults: number;
+      proretset: boolean;
+      argtypes: string[] | null;
+    }>(
+      `select p.proname, p.proargnames, p.proargmodes, p.pronargs,
+              p.pronargdefaults, p.proretset,
+              (select array_agg(t.typname::text order by a.ord)
+                 from unnest(p.proargtypes::oid[]) with ordinality as a(oid, ord)
+                 join pg_type t on t.oid = a.oid) as argtypes
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname in ('public', 'smartgov')
+           and p.proname = $1
+           and p.prokind = 'f'
+         order by (n.nspname = 'public') desc, p.pronargs, p.oid`,
+      [name],
+    );
+    found = rows.map((row) => {
+      const size = Number(row.pronargs);
+      const defaults = Number(row.pronargdefaults ?? 0);
+      // `name[]` can arrive as a raw "{a,b}" string; accept both shapes.
+      const rawTypes: unknown = row.argtypes;
+      const types = Array.isArray(rawTypes)
+        ? rawTypes.map(String)
+        : typeof rawTypes === "string"
+          ? rawTypes.replace(/^\{|\}$/g, "").split(",").filter(Boolean)
+          : null;
+      return {
+        names: inputNames(row.proargnames, row.proargmodes, size),
+        types,
+        arity: size,
+        required: Math.max(0, size - defaults),
+        setReturning: Boolean(row.proretset),
+      };
+    });
+    cache.set(name, found);
+  }
+  // An exact call is preferred; otherwise a function whose trailing parameters
+  // carry defaults can still serve a shorter call.
+  return (
+    found.find((item) => item.arity === arity) ??
+    found.find((item) => item.required <= arity && arity < item.arity) ??
+    null
   );
-  const found = rows.map((row) => {
-    const size = Number(row.pronargs);
-    return {
-      names: inputNames(row.proargnames, row.proargmodes, size),
-      arity: size,
-      setReturning: Boolean(row.proretset),
-    };
-  });
-  cache.set(name, found);
-  return found.find((item) => item.arity === arity) ?? null;
 }
 
 function quoteIdentifier(value: string): string {
@@ -152,11 +180,34 @@ function quoteIdentifier(value: string): string {
 }
 
 async function callDirect<T>(fn: string, args: Record<string, unknown>): Promise<T> {
-  const arity = Object.keys(args).length;
-  const signature = await signatureFor(fn, arity);
-  const params = signature?.names?.length ? signature.names.map((key) => args[key]) : Object.values(args);
-  if (signature?.names?.length && params.some((value) => value === undefined)) {
-    throw new Error(`RPC "${fn}" is missing an argument.`);
+  const given = Object.values(args);
+  const signature = await signatureFor(fn, given.length);
+  let params: unknown[];
+  if (signature?.names?.length) {
+    params = signature.names.map((key, index) => {
+      const value = args[key];
+      if (value !== undefined) return value;
+      // Trailing parameters with a default may simply be omitted by the caller.
+      if (index >= signature.required) return null;
+      throw new Error(`RPC "${fn}" is missing an argument.`);
+    });
+  } else {
+    params = [...given];
+    // Unnamed wrappers in `public` still declare the full parameter list, so a
+    // shorter call has to be padded with nulls for the defaulted tail.
+    while (signature && params.length < signature.arity) params.push(null);
+  }
+  // The pg driver renders a JS array as a Postgres array literal, which jsonb
+  // cannot parse. Encode JSON-typed arguments as JSON text instead.
+  if (signature?.types?.length) {
+    params = params.map((value, index) => {
+      const type = signature.types?.[index];
+      if (value === null || value === undefined) return value;
+      if ((type === "json" || type === "jsonb") && typeof value !== "string") {
+        return JSON.stringify(value);
+      }
+      return value;
+    });
   }
   const placeholders = params.map((_, index) => `$${index + 1}`).join(", ");
   const call = `public.${quoteIdentifier(fn)}(${placeholders})`;

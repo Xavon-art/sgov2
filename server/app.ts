@@ -3,6 +3,7 @@ import path from "node:path";
 import { registerRouteModules } from "./http";
 import { routeModules } from "./routes.generated";
 import { registerCompatRoutes } from "./routes.compat";
+import { registerInboxRoutes } from "./routes.inbox";
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -41,7 +42,6 @@ const REDIRECTS: Array<[string, string]> = [
   ["/lsg/surveys/:id", "/lsg"],
   ["/lsg/personal-requests", "/lsg"],
   ["/lsg/resolutions", "/lsg"],
-  ["/survey/:id", "/"],
   ["/feedback/f/:token", "/"],
   ["/forms/:type/:key", "/"],
   ["/org-chart", "/usg"],
@@ -72,8 +72,25 @@ export function createApp(): Express {
   // Compatibility routes for ported USG/LSG dashboard pages
   registerCompatRoutes(app);
 
-  app.use("/api", (_req, res) => {
-    res.status(404).json({ ok: false, message: "That endpoint does not exist." });
+  // Inbox messenger (umbrella channel + direct messages)
+  registerInboxRoutes(app);
+
+  // Vercel rewrites all routes to /api/[...path]. All real API routes are registered
+  // above (registerRouteModules + registerCompatRoutes), so anything still under /api/
+  // at this point is either a frontend deep link or a static asset.
+  app.use("/api", (req, res) => {
+    const rest = req.originalUrl.slice("/api".length);
+
+    // Serve static assets directly (e.g. /api/assets/index.js -> dist/client/assets/index.js)
+    if (rest.startsWith("/assets/") || rest === "/favicon.ico" || rest.startsWith("/_next/")) {
+      res.sendFile(path.join(clientDir, rest), (err) => {
+        if (err) res.status(404).json({ ok: false, message: "Not found." });
+      });
+      return;
+    }
+
+    // SPA fallback for frontend deep links (e.g. /app/admin/councils)
+    res.sendFile(path.join(clientDir, "index.html"));
   });
 
   const clientDir = path.resolve(process.cwd(), "dist/client");

@@ -10,9 +10,9 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
+import { uploadDocument } from "../../upload";
 
 const MAX_BYTES = 25 * 1024 * 1024;
-const ALLOWED_EXTS = ["pdf", "docx", "xlsx", "jpg", "jpeg", "png"];
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -20,12 +20,15 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const isImageName = (name: string) => /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
+
 interface FileUploaderProps {
   submissionId: string;
   slotKey: string;
   acceptExts?: string[];
   hint?: string;
   documents: Array<{ id: string; name: string; slotKey?: string }>;
+  multiple?: boolean;
   onUploaded: (doc: {
     id: string;
     name: string;
@@ -44,6 +47,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
   acceptExts,
   hint,
   documents,
+  multiple = false,
   onUploaded,
   onPreview,
 }) => {
@@ -51,47 +55,48 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
   const [progress, setProgress] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // Slot definitions use display casing ("PDF", "XLSX"); compare lowercase.
+  // An empty list means any file type is accepted — only the 25 MB cap applies.
+  const acceptList = (acceptExts ?? []).map((e) => e.replace(/^\./, "").toLowerCase());
+
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const ext = file.name.split(".").pop()?.toLowerCase();
-    if (!ext || (acceptExts && !acceptExts.includes(ext))) {
-      alert("This file type is not supported.");
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      alert("File exceeds 25 MB limit.");
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length === 0) return;
+
+    const files = picked.filter((file) => {
+      if (acceptList.length > 0) {
+        const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+        if (!acceptList.includes(ext)) {
+          alert(`${file.name}: this file type is not supported.`);
+          return false;
+        }
+      }
+      if (file.size > MAX_BYTES) {
+        alert(`${file.name}: exceeds the 25 MB limit.`);
+        return false;
+      }
+      return true;
+    });
+
+    if (files.length === 0) {
+      if (fileInput.current) fileInput.current.value = "";
       return;
     }
 
     setUploading(true);
     setProgress(0);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("submissionId", submissionId);
-      formData.append("slotKey", slotKey);
-
-      const res = await fetch("/api/documents/upload", {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) throw new Error("Upload failed.");
-      const data = await res.json();
-      const doc = data.document as {
-        id: string;
-        name: string;
-        slotKey?: string;
-        size: number;
-        mime: string;
-        uploadedByName: string;
-        uploadedAt: string;
-      };
-      onUploaded(doc);
-      fileInput.current!.value = "";
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const doc = await uploadDocument(file, submissionId, slotKey, (pct) => {
+          setProgress(Math.round(((index + pct / 100) / files.length) * 100));
+        });
+        onUploaded(doc);
+      }
     } catch (err) {
       alert(err instanceof Error ? err.message : "Upload failed.");
     } finally {
+      if (fileInput.current) fileInput.current.value = "";
       setUploading(false);
       setProgress(0);
     }
@@ -99,7 +104,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
 
   const handleDownload = (doc: { id: string; name: string }) => {
     const a = document.createElement("a");
-    a.href = `/api/documents/${encodeURIComponent(doc.id)}/download`;
+    a.href = `/api/documents/download?id=${encodeURIComponent(doc.id)}`;
     a.download = doc.name;
     document.body.appendChild(a);
     a.click();
@@ -117,13 +122,28 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
               key={doc.id}
               className="flex items-center justify-between gap-3 px-3 py-2 rounded-[8px] bg-[#F4F2EA] hairline-border"
             >
-              <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-[#7D8EA1]" />
+              <div className="flex items-center gap-2 min-w-0">
+                {isImageName(doc.name) ? (
+                  <button
+                    type="button"
+                    onClick={() => onPreview(doc)}
+                    className="shrink-0 rounded-[6px] overflow-hidden hairline-border cursor-pointer"
+                    title="Preview image"
+                  >
+                    <img
+                      src={`/api/documents/preview?id=${encodeURIComponent(doc.id)}`}
+                      alt={doc.name}
+                      className="w-12 h-12 object-cover"
+                    />
+                  </button>
+                ) : (
+                  <FileText className="w-4 h-4 text-[#7D8EA1] shrink-0" />
+                )}
                 <span className="text-[12px] font-medium text-[#0D2135] truncate">
                   {doc.name}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => handleDownload(doc)}
@@ -158,14 +178,15 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
         ) : (
           <>
             <UploadCloud className="w-4 h-4 mr-2" />
-            Attach file
+            {multiple ? "Attach files" : "Attach file"}
           </>
         )}
       </button>
       <input
         ref={fileInput}
         type="file"
-        accept={acceptExts ? acceptExts.map((e) => `.${e}`).join(",") : undefined}
+        accept={acceptList.length > 0 ? acceptList.map((e) => `.${e}`).join(",") : undefined}
+        multiple={multiple}
         onChange={handleFileSelect}
         className="hidden"
       />
