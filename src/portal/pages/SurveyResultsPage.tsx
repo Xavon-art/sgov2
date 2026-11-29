@@ -14,7 +14,7 @@ type Question = {
   scaleMax?: number | null;
 };
 
-type Summary = { id: string; title: string; type: string; section?: string; counts?: Record<string, number> };
+type Summary = { id: string; title: string; type: string; section?: string; counts?: Record<string, number>; answered?: number };
 
 type Row = { id: string; respondentEmail?: string; submittedAt?: string; answers?: Record<string, unknown> };
 
@@ -85,8 +85,15 @@ export const SurveyResultsPage: React.FC = () => {
 
   const chart = useMemo(() => summary.filter((q) => q.section !== "identity").map((q) => {
     const counts = q.counts ?? {};
-    const max = Math.max(1, ...Object.values(counts).map((n) => Number(n)));
-    return { ...q, entries: Object.entries(counts).sort((a, b) => Number(b[1]) - Number(a[1])), max };
+    const answered = Number(q.answered ?? 0);
+    const entries = Object.entries(counts)
+      .map(([answer, count]) => ({
+        answer,
+        count: Number(count),
+        pct: answered > 0 ? (Number(count) / answered) * 100 : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+    return { ...q, answered, entries };
   }), [summary]);
 
   if (!survey) {
@@ -165,16 +172,21 @@ export const SurveyResultsPage: React.FC = () => {
           <p className="text-[12px] text-[#7D8EA1]">No questions yet.</p>
         ) : chart.map((q) => (
           <div key={q.id} className="space-y-1.5">
-            <p className="text-[12px] font-semibold text-[#0D2135]">{q.title}</p>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-[12px] font-semibold text-[#0D2135]">{q.title}</p>
+              <span className="text-[11px] text-[#7D8EA1]">{q.answered} of {total} answered</span>
+            </div>
             {q.entries.length === 0 ? (
               <p className="text-[11px] text-[#7D8EA1]">No answers yet.</p>
-            ) : q.entries.map(([answer, count]) => (
-              <div key={answer} className="flex items-center gap-2">
-                <span className="w-[45%] truncate text-[11px] text-[#4A6580]">{answer}</span>
+            ) : q.entries.map((entry) => (
+              <div key={entry.answer} className="flex items-center gap-2">
+                <span className="w-[45%] truncate text-[11px] text-[#4A6580]">{entry.answer}</span>
                 <span className="flex-1 h-2.5 rounded-full bg-[#F4F2EA] overflow-hidden">
-                  <span className="block h-full bg-[#A8822F]" style={{ width: `${Math.round((Number(count) / q.max) * 100)}%` }} />
+                  <span className="block h-full bg-[#A8822F]" style={{ width: `${Math.round(entry.pct)}%` }} />
                 </span>
-                <span className="w-8 text-right text-[11px] font-semibold text-[#0D2135]">{Number(count)}</span>
+                <span className="w-20 text-right text-[11px] font-semibold text-[#0D2135]">
+                  {entry.count} ({Math.round(entry.pct)}%)
+                </span>
               </div>
             ))}
           </div>

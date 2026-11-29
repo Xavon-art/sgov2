@@ -41,6 +41,7 @@ export const PublicSurveyPage: React.FC = () => {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState("");
 
   const load = useCallback(async (mail: string, token: string) => {
     setLoading(true);
@@ -50,6 +51,12 @@ export const PublicSurveyPage: React.FC = () => {
       if (token) qs.set("proof", token);
       const res = await fetch(`/api/public/surveys/${encodeURIComponent(id)}?${qs.toString()}`, { cache: "no-store" });
       const data = await res.json();
+      if (data.viewerEmail && !mail) setEmail(String(data.viewerEmail));
+      if (data.alreadySubmitted) {
+        setBlocked("You already submitted a response for this survey.");
+      } else {
+        setBlocked("");
+      }
       if (data.ok && data.needsOtp) {
         setNeedsOtp(true);
         setSurvey(data.survey ?? null);
@@ -127,7 +134,19 @@ export const PublicSurveyPage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "submit", email, proof, answers }),
       }).then((r) => r.json());
-      if (!res.ok) throw new Error(res.reason === "past_deadline" ? "This survey is closed." : "Could not send your answers.");
+      if (!res.ok) {
+        if (res.reason === "already_submitted") {
+          setBlocked("You already submitted a response for this survey.");
+          return;
+        }
+        throw new Error(
+          res.reason === "email_required"
+            ? "Enter your email to continue."
+            : res.reason === "past_deadline"
+              ? "This survey is closed."
+              : "Could not send your answers.",
+        );
+      }
       setDone(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send your answers.");
@@ -152,6 +171,34 @@ export const PublicSurveyPage: React.FC = () => {
       <div className="bg-white rounded-[16px] hairline-border p-8 text-center space-y-2">
         <p className="text-[18px] font-semibold text-[#0D2135]">Thanks for answering!</p>
         <p className="text-[13px] text-[#4A6580]">Your response was recorded.</p>
+      </div>,
+    );
+  }
+
+  if (blocked) {
+    return shell(
+      <div className="bg-white rounded-[16px] hairline-border p-8 text-center space-y-2">
+        <p className="text-[18px] font-semibold text-[#0D2135]">Already submitted</p>
+        <p className="text-[13px] text-[#4A6580]">{blocked}</p>
+      </div>,
+    );
+  }
+
+  if (survey && survey.accessMode === "public" && !email.trim()) {
+    return shell(
+      <div className="bg-white rounded-[16px] hairline-border p-6 space-y-3">
+        <h1 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">{survey.title ?? "Survey"}</h1>
+        <p className="text-[12px] text-[#4A6580]">Enter your email so we can record your response once.</p>
+        <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className={field} />
+        {error && <p className="text-[12px] font-semibold text-[#A64545]">{error}</p>}
+        <button
+          type="button"
+          disabled={busy || !email.trim()}
+          onClick={() => { void load(email.trim(), ""); }}
+          className="w-full py-2.5 rounded-[10px] bg-[#16324F] text-white text-[13px] font-semibold disabled:opacity-50 cursor-pointer"
+        >
+          {busy ? "Please wait…" : "Continue"}
+        </button>
       </div>,
     );
   }
