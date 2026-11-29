@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, CalendarClock, CheckCircle2, X, XCircle } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AppOutletContext } from "../AppLayout";
 import type { Submission, SubmissionStatus } from "../types";
@@ -32,15 +32,83 @@ export const StatusTrackingPage: React.FC = () => {
   const nowMs = Date.now();
 
   const [loading, setLoading] = useState(false);
+  const [eventQueue, setEventQueue] = useState<Array<{
+    id: string;
+    title: string;
+    eventDate: string;
+    venue?: string | null;
+    scope?: string;
+    unitId?: string | null;
+    honorStatus?: string;
+    status?: string;
+    source?: string;
+    createdBy?: string;
+    canDecide?: boolean;
+    claimNote?: string | null;
+    cancelledAt?: string | null;
+  }>>([]);
+  const [denyTarget, setDenyTarget] = useState<string | null>(null);
+  const [denyReason, setDenyReason] = useState("");
+  const [eventBusy, setEventBusy] = useState("");
+
+  const loadEvents = useCallback(async () => {
+    try {
+      const res = await fetch("/api/events", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !Array.isArray(data.events)) return;
+      setEventQueue(data.events);
+    } catch {
+      setEventQueue([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEvents();
+  }, [loadEvents, portal.pollTick]);
+
+  const decideEvent = async (id: string, decision: "honored" | "not_honored", note: string) => {
+    if (decision === "not_honored" && note.trim().length < 3) {
+      pushToast("Reason required", "Write why the event is denied.", "error");
+      return;
+    }
+    setEventBusy(id);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(id)}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, note: note.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not save the decision.");
+      setEventQueue((current) =>
+        current.map((event) =>
+          event.id === id
+            ? { ...event, honorStatus: decision, status: decision === "honored" ? "honored" : "rejected", canDecide: false }
+            : event,
+        ),
+      );
+      setDenyTarget(null);
+      setDenyReason("");
+      pushToast(
+        decision === "honored" ? "Event approved" : "Event denied",
+        decision === "honored" ? "It is now on the calendar." : "The council sees your reason.",
+        "success",
+      );
+    } catch (error) {
+      pushToast("Decision failed", error instanceof Error ? error.message : "Try again.", "error");
+    } finally {
+      setEventBusy("");
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // Data already loaded via PortalContext
+      await Promise.all([loadEvents(), Promise.resolve(portal.triggerRefresh())]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadEvents, portal]);
 
   const filteredSubmissions = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
@@ -54,6 +122,17 @@ export const StatusTrackingPage: React.FC = () => {
       return matchCouncil && matchQuery;
     });
   }, [submissions, globalSearch, isUsg, isReadOnlyView, effectiveCouncilId]);
+
+  const pendingEvents = useMemo(
+    () =>
+      eventQueue.filter((event) => {
+        if ((event.honorStatus ?? "pending") !== "pending") return false;
+        if (isUsg) return event.source !== "usg";
+        return event.unitId === effectiveCouncilId || event.createdBy === portal.user.id;
+      }),
+    [eventQueue, isUsg, effectiveCouncilId, portal.user.id],
+  );
+  const pendingEventCount = pendingEvents.length;
 
   const stageGroups = PIPELINE_STAGES.map((stage) => ({
     stage,
@@ -76,6 +155,75 @@ export const StatusTrackingPage: React.FC = () => {
           {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+
+      {(isUsg || pendingEventCount > 0) && (
+        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+          <div className="px-5 py-3.5 hairline-b flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-[#A8822F]" />
+              <h2 className="text-[14px] font-semibold text-[#0D2135]">Event approvals</h2>
+              <span className="px-2 py-0.5 rounded-full bg-[#F7EFD8] text-[#A8822F] text-[10px] font-semibold tabular-nums">
+                {pendingEventCount}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/app/events")}
+              className="text-[11px] font-semibold text-[#16324F] hover:underline cursor-pointer"
+            >
+              Open events
+            </button>
+          </div>
+          <div className="divide-y divide-[rgba(22,50,79,0.08)]">
+            {pendingEventCount === 0 ? (
+              <p className="px-5 py-5 text-[12px] text-[#7D8EA1]">
+                {isUsg ? "No council events are waiting for a decision." : "No event is waiting for USG approval."}
+              </p>
+            ) : (
+              pendingEvents.map((event) => {
+                const council = councils.find((c: any) => c.id === event.unitId);
+                return (
+                  <div key={event.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-semibold text-[#0D2135] truncate">{event.title}</p>
+                      <p className="text-[11px] text-[#4A6580]">
+                        {council?.shortName || "Council"} · {event.eventDate}
+                        {event.venue ? ` · ${event.venue}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {event.canDecide ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={eventBusy === event.id}
+                            onClick={() => decideEvent(event.id, "honored", "")}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={eventBusy === event.id}
+                            onClick={() => { setDenyTarget(event.id); setDenyReason(""); }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-[#A64545] text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Deny
+                          </button>
+                        </>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-[#F7EFD8] text-[#A8822F] text-[10px] font-semibold">
+                          Waiting for USG
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         {stageGroups.map((group) => {
@@ -127,6 +275,54 @@ export const StatusTrackingPage: React.FC = () => {
         })}
       </div>
 
+      {denyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(13,33,53,0.45)] p-4">
+          <div className="w-full max-w-md bg-white rounded-[16px] shadow-xl hairline-border p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[16px] font-semibold text-[#0D2135]">Deny event</h2>
+                <p className="text-[12px] text-[#4A6580] mt-1">The council will see your reason.</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => { setDenyTarget(null); setDenyReason(""); }}
+                className="text-[#7D8EA1] hover:text-[#0D2135] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="block mt-4 text-[11px] font-semibold text-[#4A6580]" htmlFor="event-deny-reason">
+              Reason
+            </label>
+            <textarea
+              id="event-deny-reason"
+              value={denyReason}
+              onChange={(e) => setDenyReason(e.target.value)}
+              rows={3}
+              placeholder="Why is this event not honoured?"
+              className="mt-1.5 w-full rounded-[8px] hairline-border px-3 py-2 text-[12px] text-[#0D2135] outline-none focus:border-[#16324F]"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setDenyTarget(null); setDenyReason(""); }}
+                className="px-3 py-2 rounded-[8px] hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={eventBusy === denyTarget || denyReason.trim().length < 3}
+                onClick={() => void decideEvent(denyTarget, "not_honored", denyReason)}
+                className="px-3 py-2 rounded-[8px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {eventBusy === denyTarget ? "Saving…" : "Deny event"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -60,6 +60,11 @@ import * as api_survey_requests_id_decisionRoute from "@/pages/api/survey-reques
 import * as api_survey_requests_id_linkRoute from "@/pages/api/survey-requests/[id]/link/route";
 import * as api_unitsRoute from "@/pages/api/units/route";
 import * as api_uploadsRoute from "@/pages/api/uploads/route";
+import * as api_eventsRoute from "@/pages/api/events/route";
+import * as api_events_idRoute from "@/pages/api/events/[id]/route";
+import * as api_events_id_decisionRoute from "@/pages/api/events/[id]/decision/route";
+import * as api_events_id_cancelRoute from "@/pages/api/events/[id]/cancel/route";
+import * as api_events_id_budgetRoute from "@/pages/api/events/[id]/budget/route";
 
 export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/activate", module: activateRoute },
@@ -72,6 +77,11 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/auth/reset-password", module: api_auth_reset_passwordRoute },
   { path: "/api/cron/tick", module: api_cron_tickRoute },
   { path: "/api/dev/outbox", module: api_dev_outboxRoute },
+  { path: "/api/events", module: api_eventsRoute },
+  { path: "/api/events/:id", module: api_events_idRoute },
+  { path: "/api/events/:id/decision", module: api_events_id_decisionRoute },
+  { path: "/api/events/:id/cancel", module: api_events_id_cancelRoute },
+  { path: "/api/events/:id/budget", module: api_events_id_budgetRoute },
   { path: "/api/invites/accept", module: api_invites_acceptRoute },
   { path: "/api/invites/cancel", module: api_invites_cancelRoute },
   { path: "/api/invites/probe", module: api_invites_probeRoute },

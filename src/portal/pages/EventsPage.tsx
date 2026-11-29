@@ -1,365 +1,1117 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, Download, FileAudio, FileText, MapPin, Plus, Wallet, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Ban,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  MapPin,
+  Plus,
+  Users,
+  Wallet,
+  X,
+  XCircle,
+} from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
-import type { GovEvent } from "../types";
-import { AiBadge } from "../components/ui/AiBadge";
+import { SummaryStrip } from "../components/ui/SummaryStrip";
 
-function formatPhp(n: number): string {
-  return `₱${n.toLocaleString("en-PH")}`;
+type EventScope = "university" | "unit_type" | "units" | "unit" | "org";
+
+type EventItem = {
+  id: string;
+  title: string;
+  description?: string | null;
+  eventDate: string;
+  eventTime?: string | null;
+  timezone?: string | null;
+  venue?: string | null;
+  scope?: EventScope | string;
+  unitId?: string | null;
+  status?: string;
+  honorStatus?: string;
+  honorReason?: string | null;
+  source?: "usg" | "lsg" | string;
+  files?: Array<{ id: string; name: string; url?: string; mimeType?: string; sizeBytes?: number }>;
+  scopes?: Array<{ unitType?: string | null; unitId?: string | null }>;
+  assignees?: Array<{ accountId: string; displayName: string }>;
+  claimNote?: string | null;
+  decisionNote?: string | null;
+  cancelledAt?: string | null;
+  createdAt?: string;
+  createdBy?: string;
+  canDecide?: boolean;
+  canEdit?: boolean;
+};
+
+type Tab = "calendar" | "approvals" | "cancelled";
+
+type BudgetLine = { label: string; quantity: string; unitCost: string };
+
+function php(value: number): string {
+  return `₱${value.toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
 }
 
-function formatShortDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
-  } catch {
-    return iso;
+function dateOnly(value?: string | null): Date | null {
+  if (!value) return null;
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d);
+}
+
+function formatDate(value?: string | null): string {
+  const date = dateOnly(value);
+  if (!date) return "No date";
+  return date.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return "";
+  const [h, m] = value.split(":").map(Number);
+  if (Number.isNaN(h)) return value;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${String(m || 0).padStart(2, "0")} ${suffix}`;
+}
+
+function monthLabel(year: number, month: number): string {
+  return new Date(year, month, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" });
+}
+
+function eventTone(event: EventItem): { label: string; className: string } {
+  if (event.cancelledAt || event.status === "cancelled") {
+    return { label: "Cancelled", className: "bg-[#FBEAEA] text-[#A64545]" };
   }
+  if (event.honorStatus === "not_honored" || event.status === "rejected") {
+    return { label: "Denied", className: "bg-[#FBEAEA] text-[#A64545]" };
+  }
+  if (event.honorStatus === "pending" || event.status === "claimed") {
+    return { label: "Awaiting USG", className: "bg-[#F7EFD8] text-[#A8822F]" };
+  }
+  return { label: "On calendar", className: "bg-[#EAF2EC] text-[#4F7A5A]" };
+}
+
+function scopeLabel(event: EventItem, councils: Array<{ id: string; shortName: string }>): string {
+  const scope = (event.scope || "").toLowerCase();
+  if (scope === "university" || scope === "org") return "University-wide";
+  if (scope === "unit_type") {
+    const types = (event.scopes || []).map((s) => s.unitType).filter(Boolean);
+    return types.length ? `${types.join(", ")} councils` : "Council type";
+  }
+  if (scope === "units") {
+    const names = (event.scopes || [])
+      .map((s) => councils.find((c) => c.id === s.unitId)?.shortName)
+      .filter(Boolean);
+    return names.length ? names.join(", ") : "Selected councils";
+  }
+  if (scope === "unit") {
+    return councils.find((c) => c.id === event.unitId)?.shortName || "Council event";
+  }
+  return "Event";
 }
 
 export const EventsPage: React.FC = () => {
   const { pushToast } = useAuth();
   const portal = usePortal();
-  const { isUsg, isReadOnlyView, can } = useScope();
+  const { isUsg, councils, effectiveCouncilId } = useScope();
 
-  const [activeTab, setActiveTab] = useState<"events" | "minutes">("events");
-  const [events, setEvents] = useState<GovEvent[]>(portal.events);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [budgetEditEvent, setBudgetEditEvent] = useState<GovEvent | null>(null);
-  const [budgetEditAmount, setBudgetEditAmount] = useState("0");
-  const [budgetEditSaving, setBudgetEditSaving] = useState(false);
-  const [minOpen, setMinOpen] = useState(false);
-  const [minGenerating, setMinGenerating] = useState(false);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>("calendar");
+  const [cursor, setCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selected, setSelected] = useState<EventItem | null>(null);
 
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [venue, setVenue] = useState("");
-  const [description, setDescription] = useState("");
-  const [scope, setScope] = useState<"university-wide" | "council">(isUsg ? "university-wide" : "council");
-  const [targetCouncilId, setTargetCouncilId] = useState("");
-  const [allocatedBudget, setAllocatedBudget] = useState("0");
-  const [isDeadline, setIsDeadline] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    title: "",
+    description: "",
+    eventDate: new Date().toISOString().slice(0, 10),
+    eventTime: "09:00",
+    venue: "",
+    scope: "university" as EventScope,
+    unitIds: [] as string[],
+    unitTypes: [] as string[],
+  });
+
+  const [decision, setDecision] = useState<{ event: EventItem; kind: "approve" | "deny" } | null>(null);
+  const [decisionNote, setDecisionNote] = useState("");
+
+  const [cancelTarget, setCancelTarget] = useState<EventItem | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+
+  const [budgetTarget, setBudgetTarget] = useState<EventItem | null>(null);
+  const [budgetTitle, setBudgetTitle] = useState("");
+  const [budgetJustification, setBudgetJustification] = useState("");
+  const [budgetLines, setBudgetLines] = useState<BudgetLine[]>([{ label: "", quantity: "1", unitCost: "" }]);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await fetch("/api/portal/session", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load session");
+      const res = await fetch("/api/events", { cache: "no-store" });
       const data = await res.json();
-      setEvents((data.dashboard?.tasks || []).map((t: any) => ({
-        id: t.id,
-        title: t.title || t.details || "Untitled",
-        description: t.details || "",
-        date: t.dueDate || new Date().toISOString().slice(0, 10),
-        venue: "",
-        scope: "council",
-        isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
-        allocatedBudget: 0,
-      })));
-    } catch {
-      // handled gracefully
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not load events.");
+      setEvents(Array.isArray(data.events) ? data.events : []);
+    } catch (error) {
+      pushToast("Events unavailable", error instanceof Error ? error.message : "Try again.", "error");
+      setEvents([]);
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [pushToast]);
 
-  const createEvent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !date || !venue.trim()) {
-      pushToast("Missing fields", "Title, date, and venue are required.", "error");
+  useEffect(() => {
+    void load();
+  }, [load, portal.pollTick]);
+
+  const active = useMemo(
+    () => events.filter((event) => !event.cancelledAt && event.status !== "cancelled"),
+    [events],
+  );
+  const pending = useMemo(
+    () => active.filter((event) => event.honorStatus === "pending" || event.status === "claimed"),
+    [active],
+  );
+  const cancelled = useMemo(
+    () => events.filter((event) => event.cancelledAt || event.status === "cancelled"),
+    [events],
+  );
+  const onCalendar = useMemo(
+    () => active.filter((event) => event.honorStatus !== "not_honored" && event.status !== "rejected"),
+    [active],
+  );
+
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const upcoming = useMemo(
+    () =>
+      onCalendar
+        .filter((event) => (event.eventDate || "") >= todayKey)
+        .sort((a, b) => (a.eventDate || "").localeCompare(b.eventDate || ""))
+        .slice(0, 6),
+    [onCalendar, todayKey],
+  );
+  const thisMonth = useMemo(
+    () =>
+      onCalendar.filter((event) => {
+        const date = dateOnly(event.eventDate);
+        return date && date.getFullYear() === cursor.year && date.getMonth() === cursor.month;
+      }),
+    [onCalendar, cursor],
+  );
+
+  const cells = useMemo(() => {
+    const first = new Date(cursor.year, cursor.month, 1);
+    const start = first.getDay();
+    const days = new Date(cursor.year, cursor.month + 1, 0).getDate();
+    const list: Array<{ day: number | null; key: string }> = [];
+    for (let i = 0; i < start; i += 1) list.push({ day: null, key: `pad-${i}` });
+    for (let day = 1; day <= days; day += 1) {
+      list.push({
+        day,
+        key: `${cursor.year}-${String(cursor.month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+      });
+    }
+    return list;
+  }, [cursor]);
+
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, EventItem[]>();
+    for (const event of onCalendar) {
+      const key = (event.eventDate || "").slice(0, 10);
+      if (!key) continue;
+      map.set(key, [...(map.get(key) || []), event]);
+    }
+    return map;
+  }, [onCalendar]);
+
+  const shiftMonth = (delta: number) => {
+    setCursor((current) => {
+      const date = new Date(current.year, current.month + delta, 1);
+      return { year: date.getFullYear(), month: date.getMonth() };
+    });
+  };
+
+  const submitCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (form.title.trim().length < 3) {
+      pushToast("Missing title", "Give the event a name of at least 3 characters.", "error");
+      return;
+    }
+    if (!form.eventDate) {
+      pushToast("Missing date", "Pick the event date.", "error");
       return;
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/tasks", {
+      const res = await fetch("/api/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: title.trim(),
-          details: description.trim(),
-          unitIds: [targetCouncilId || portal.ownCouncilId || ""],
-          requirements: [],
+          title: form.title.trim(),
+          description: form.description.trim(),
+          eventDate: form.eventDate,
+          eventTime: form.eventTime || null,
+          venue: form.venue.trim(),
+          scope: isUsg ? form.scope : "unit",
+          unitIds: isUsg ? form.unitIds : [effectiveCouncilId],
+          unitTypes: isUsg ? form.unitTypes : [],
         }),
       });
-      if (!res.ok) throw new Error("Failed to create event");
-      setModalOpen(false);
-      setTitle("");
-      setDescription("");
-      setAllocatedBudget("0");
-      pushToast("Event created", `${title.trim()} added to council calendar.`, "success");
-      load();
-    } catch (err) {
-      pushToast("Create failed", err instanceof Error ? err.message : "Unable to create event.", "error");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not create the event.");
+      setCreateOpen(false);
+      setForm((current) => ({ ...current, title: "", description: "", venue: "" }));
+      pushToast(
+        isUsg ? "Event added to calendar" : "Event submitted for approval",
+        isUsg ? form.title.trim() : "The USG office will review your event.",
+        "success",
+      );
+      await load();
+    } catch (error) {
+      pushToast("Create failed", error instanceof Error ? error.message : "Try again.", "error");
     } finally {
       setSaving(false);
     }
   };
 
-  const updateEventBudget = async (id: string, amount: number) => {
-    setBudgetEditSaving(true);
+  const submitDecision = async () => {
+    if (!decision) return;
+    if (decision.kind === "deny" && decisionNote.trim().length < 3) {
+      pushToast("Reason required", "Write why the event is denied.", "error");
+      return;
+    }
+    setSaving(true);
     try {
-      const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
-        method: "PATCH",
+      const res = await fetch(`/api/events/${encodeURIComponent(decision.event.id)}/decision`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "", details: "", dueDate: "" }),
+        body: JSON.stringify({
+          decision: decision.kind === "approve" ? "honored" : "not_honored",
+          note: decisionNote.trim(),
+        }),
       });
-      if (!res.ok) throw new Error("Failed to update budget");
-      pushToast("Budget updated", `Allocated ${formatPhp(amount)} to event.`, "success");
-      setBudgetEditEvent(null);
-      load();
-    } catch (err) {
-      pushToast("Update failed", err instanceof Error ? err.message : "Unable to update budget.", "error");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not save the decision.");
+      pushToast(
+        decision.kind === "approve" ? "Event approved" : "Event denied",
+        decision.kind === "approve" ? "It is now on the calendar." : "The council was notified with your reason.",
+        "success",
+      );
+      setDecision(null);
+      setDecisionNote("");
+      setSelected(null);
+      await load();
+    } catch (error) {
+      pushToast("Decision failed", error instanceof Error ? error.message : "Try again.", "error");
     } finally {
-      setBudgetEditSaving(false);
+      setSaving(false);
     }
   };
 
-  const filteredEvents = useMemo(() => {
-    return events;
-  }, [events]);
+  const submitCancel = async () => {
+    if (!cancelTarget) return;
+    if (cancelReason.trim().length < 3) {
+      pushToast("Reason required", "Write a short reason for cancelling.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(cancelTarget.id)}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: cancelReason.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not cancel the event.");
+      pushToast("Event cancelled", "Everyone who could see it was notified.", "success");
+      setCancelTarget(null);
+      setCancelReason("");
+      setSelected(null);
+      await load();
+    } catch (error) {
+      pushToast("Cancel failed", error instanceof Error ? error.message : "Try again.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitBudget = async () => {
+    if (!budgetTarget) return;
+    const items = budgetLines
+      .map((line) => ({
+        label: line.label.trim(),
+        quantity: Number(line.quantity),
+        unitCost: Number(line.unitCost),
+      }))
+      .filter((line) => line.label && line.quantity > 0);
+    if (items.length === 0) {
+      pushToast("No budget lines", "Add at least one line with a name and quantity.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(budgetTarget.id)}/budget`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: budgetTitle.trim() || `Budget for ${budgetTarget.title}`,
+          justification: budgetJustification.trim(),
+          items,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not file the budget.");
+      pushToast("Budget filed", `${php(Number(data.requestedTotal || 0))} is waiting for USG review.`, "success");
+      setBudgetTarget(null);
+      setBudgetLines([{ label: "", quantity: "1", unitCost: "" }]);
+      setBudgetTitle("");
+      setBudgetJustification("");
+      await load();
+    } catch (error) {
+      pushToast("Budget failed", error instanceof Error ? error.message : "Try again.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const budgetTotal = budgetLines.reduce(
+    (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unitCost) || 0),
+    0,
+  );
+
+  const lsgCouncils = councils.filter((council) => council.type === "lsg");
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Events Calendar</h1>
-          <p className="text-[13px] text-[#4A6580] mt-1">University-wide & council calendar with per-event budget rollups.</p>
+          <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Events</h1>
+          <p className="text-[13px] text-[#4A6580] mt-1">
+            {isUsg
+              ? "University-wide and council activities. USG posts go straight to the calendar."
+              : "Your council calendar. Every new event goes to USG for approval."}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab("events")}
-            className={`px-3 py-1.5 rounded-[8px] transition-colors ${activeTab === "events" ? "bg-[#E7D3A1] text-[#0D2135]" : "text-[#4A6580] hover:bg-[#16324F]/5"}`}
-          >
-            Events
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("minutes")}
-            className={`px-3 py-1.5 rounded-[8px] transition-colors ${activeTab === "minutes" ? "bg-[#E7D3A1] text-[#0D2135]" : "text-[#4A6580] hover:bg-[#16324F]/5"}`}
-          >
-            Meeting Minutes
-          </button>
-          {can.requestBudgetRelease && (
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="px-4 py-2 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] text-white text-[12px] font-semibold cursor-pointer"
-            >
-              <Plus className="w-4 h-4 mr-2" />
-              New Event
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] text-white text-[13px] font-semibold cursor-pointer self-start sm:self-auto"
+        >
+          <Plus className="w-4 h-4" />
+          New event
+        </button>
       </div>
 
-      {activeTab === "events" ? (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-4">
-            <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-              {filteredEvents.length === 0 ? (
-                <div className="p-8 text-center text-[#7D8EA1] text-[12px]">No events scheduled.</div>
-              ) : (
-                filteredEvents.map((ev) => (
-                  <div key={ev.id} className="px-5 py-4 flex items-start justify-between gap-4 hover:bg-[#FAFAF7] cursor-pointer">
-                    <div className="flex items-start gap-3">
-                      <div className="w-12 h-12 rounded-[8px] bg-[#F4F2EA] hairline-border flex flex-col items-center justify-center shrink-0">
-                        <span className="text-[10px] font-semibold uppercase text-[#A8822F] leading-none">
-                          {new Date(ev.date).toLocaleDateString("en-US", { month: "short" })}
-                        </span>
-                        <span className="text-[14px] font-bold text-[#0D2135] leading-none mt-1 tabular-nums">
-                          {String(new Date(ev.date).getDate()).padStart(2, "0")}
-                        </span>
-                      </div>
-                      <div>
-                        <p className="text-[13px] font-medium text-[#0D2135]">{ev.title}</p>
-                        <p className="text-[12px] text-[#4A6580]">{ev.venue || "Venue TBA"}</p>
-                      </div>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${ev.scope === "university-wide" ? "bg-[#E7D3A1]/35 text-[#A8822F]" : "bg-[#F4F2EA] text-[#4A6580]"}`}>
-                      {ev.scope === "university-wide" ? "University-wide" : "Council"}
-                    </span>
-                    {ev.isDeadline && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FBEAEA] text-[#A64545]">
-                        Deadline
-                      </span>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-      ) : (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-4">
-            <h2 className="text-[15px] font-semibold text-[#0D2135]">Meeting Minutes</h2>
-            <p className="text-[12px] text-[#4A6580] mt-1">Council meeting records and decisions.</p>
-            <div className="mt-4 flex items-center justify-between py-8 text-center text-[#7D8EA1] text-[12px]">
-              <span>No meeting minutes recorded yet.</span>
-              {can.requestBudgetRelease && (
+      <SummaryStrip
+        items={[
+          { label: "On calendar", value: onCalendar.length, sublabel: "Approved activities", accent: "success" },
+          { label: "Awaiting USG", value: pending.length, sublabel: "Council claims", accent: pending.length ? "brass" : "default" },
+          { label: "This month", value: thisMonth.length, sublabel: monthLabel(cursor.year, cursor.month), accent: "default" },
+          { label: "Cancelled", value: cancelled.length, sublabel: "Archived with reason", accent: "danger" },
+        ]}
+      />
+
+      <div className="flex items-center gap-1 border-b border-[rgba(22,50,79,0.1)]">
+        {[
+          { key: "calendar" as Tab, label: "Calendar" },
+          { key: "approvals" as Tab, label: `Approvals${pending.length ? ` (${pending.length})` : ""}` },
+          { key: "cancelled" as Tab, label: "Cancelled" },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setTab(item.key)}
+            className={`px-3.5 py-2 text-[12px] font-semibold border-b-2 -mb-px cursor-pointer ${
+              tab === item.key
+                ? "border-[#16324F] text-[#0D2135]"
+                : "border-transparent text-[#7D8EA1] hover:text-[#16324F]"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "calendar" && (
+        <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4">
+          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+            <div className="px-4 py-3 hairline-b flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CalendarIcon className="w-4 h-4 text-[#A8822F]" />
+                <h2 className="text-[14px] font-semibold text-[#0D2135]">{monthLabel(cursor.year, cursor.month)}</h2>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month" className="p-1.5 rounded-[6px] hover:bg-[#F4F2EA] cursor-pointer">
+                  <ChevronLeft className="w-4 h-4 text-[#4A6580]" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setMinOpen(true);
-                    pushToast("Minutes", "Meeting minutes feature coming in next release.", "info");
+                    const now = new Date();
+                    setCursor({ year: now.getFullYear(), month: now.getMonth() });
                   }}
-                  className="px-3 py-1.5 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] text-white text-[12px] font-semibold cursor-pointer"
+                  className="px-2 py-1 rounded-[6px] text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
                 >
-                  Add Minutes
+                  Today
                 </button>
-              )}
+                <button type="button" onClick={() => shiftMonth(1)} aria-label="Next month" className="p-1.5 rounded-[6px] hover:bg-[#F4F2EA] cursor-pointer">
+                  <ChevronRight className="w-4 h-4 text-[#4A6580]" />
+                </button>
+              </div>
             </div>
+            <div className="grid grid-cols-7 px-3 pt-2">
+              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
+                <div key={day} className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#7D8EA1] text-center">
+                  {day}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1 p-3 pt-1">
+              {cells.map((cell) => {
+                const dayEvents = cell.day ? eventsByDay.get(cell.key) || [] : [];
+                const isToday = cell.key === todayKey;
+                return (
+                  <div
+                    key={cell.key}
+                    className={`min-h-[76px] rounded-[8px] border p-1.5 ${
+                      cell.day
+                        ? isToday
+                          ? "border-[#C9A24B] bg-[#FBF7EC]"
+                          : "border-[rgba(22,50,79,0.08)] bg-[#FCFCFA]"
+                        : "border-transparent"
+                    }`}
+                  >
+                    {cell.day && (
+                      <>
+                        <span className={`text-[11px] font-semibold ${isToday ? "text-[#A8822F]" : "text-[#4A6580]"}`}>
+                          {cell.day}
+                        </span>
+                        <div className="mt-1 space-y-1">
+                          {dayEvents.slice(0, 2).map((event) => (
+                            <button
+                              key={event.id}
+                              type="button"
+                              onClick={() => setSelected(event)}
+                              title={event.title}
+                              className="w-full text-left px-1.5 py-1 rounded-[5px] bg-[#16324F]/8 hover:bg-[#16324F]/15 text-[10px] font-medium text-[#16324F] truncate cursor-pointer"
+                            >
+                              {event.title}
+                            </button>
+                          ))}
+                          {dayEvents.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelected(dayEvents[2])}
+                              className="text-[10px] text-[#7D8EA1] hover:underline cursor-pointer"
+                            >
+                              +{dayEvents.length - 2} more
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <div className="flex flex-col gap-4">
+            <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+              <div className="px-4 py-3 hairline-b flex items-center justify-between">
+                <h2 className="text-[13px] font-semibold text-[#0D2135]">Upcoming</h2>
+                <span className="text-[11px] text-[#7D8EA1]">{upcoming.length}</span>
+              </div>
+              <div className="divide-y divide-[rgba(22,50,79,0.08)]">
+                {upcoming.length === 0 && (
+                  <p className="px-4 py-6 text-[12px] text-[#7D8EA1] text-center">No upcoming events yet.</p>
+                )}
+                {upcoming.map((event) => (
+                  <button
+                    key={event.id}
+                    type="button"
+                    onClick={() => setSelected(event)}
+                    className="w-full text-left px-4 py-3 hover:bg-[#FAFAF7] cursor-pointer"
+                  >
+                    <p className="text-[12px] font-semibold text-[#0D2135] truncate">{event.title}</p>
+                    <p className="text-[11px] text-[#4A6580] mt-0.5">
+                      {formatDate(event.eventDate)}
+                      {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
+                    </p>
+                    <p className="text-[10px] text-[#7D8EA1] mt-0.5 truncate">
+                      {event.venue || scopeLabel(event, councils)}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {isUsg && pending.length > 0 && (
+              <section className="bg-[#F7EFD8] rounded-[16px] hairline-border p-4">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#A8822F]" />
+                  <h2 className="text-[13px] font-semibold text-[#0D2135]">Waiting for your decision</h2>
+                </div>
+                <p className="text-[11px] text-[#4A6580] mt-1">
+                  {pending.length} council event{pending.length === 1 ? "" : "s"} not yet on the calendar.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab("approvals")}
+                  className="mt-2 text-[11px] font-semibold text-[#A8822F] hover:underline cursor-pointer"
+                >
+                  Review approvals
+                </button>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "approvals" && (
+        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+          <div className="px-5 py-3.5 hairline-b">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Event proposals</h2>
+            <p className="text-[12px] text-[#4A6580] mt-0.5">
+              {isUsg
+                ? "Approve to place the event on the calendar, or deny with a reason."
+                : "Your events stay here until the USG office decides."}
+            </p>
+          </div>
+          <div className="divide-y divide-[rgba(22,50,79,0.08)]">
+            {pending.length === 0 && (
+              <p className="px-5 py-10 text-[12px] text-[#7D8EA1] text-center">No events are waiting for approval.</p>
+            )}
+            {pending.map((event) => {
+              const tone = eventTone(event);
+              return (
+                <div key={event.id} className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-[13px] font-semibold text-[#0D2135]">{event.title}</h3>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${tone.className}`}>{tone.label}</span>
+                      <span className="text-[10px] text-[#7D8EA1]">{scopeLabel(event, councils)}</span>
+                    </div>
+                    <p className="text-[11px] text-[#4A6580] mt-1">
+                      {formatDate(event.eventDate)}
+                      {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
+                      {event.venue ? ` · ${event.venue}` : ""}
+                    </p>
+                    {event.claimNote && <p className="text-[11px] text-[#4A6580] mt-1 italic">“{event.claimNote}”</p>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected(event);
+                      }}
+                      className="px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
+                    >
+                      Details
+                    </button>
+                    {event.canDecide && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => { setDecision({ event, kind: "approve" }); setDecisionNote(""); }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setDecision({ event, kind: "deny" }); setDecisionNote(""); }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#A64545] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Deny
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="fixed inset-0 bg-[#0D2135]/40"
-            onClick={() => setModalOpen(false)}
-          />
-          <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
-            <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">Create New Event</h3>
-            <form onSubmit={createEvent} className="mt-4 space-y-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Event Title *</label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g., Agri-Week 2026 Opening Ceremony"
-                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
-                  required
-                />
+      {tab === "cancelled" && (
+        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+          <div className="px-5 py-3.5 hairline-b">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Cancelled events</h2>
+            <p className="text-[12px] text-[#4A6580] mt-0.5">Archived with the reason it was called off.</p>
+          </div>
+          <div className="divide-y divide-[rgba(22,50,79,0.08)]">
+            {cancelled.length === 0 && (
+              <p className="px-5 py-10 text-[12px] text-[#7D8EA1] text-center">No cancelled events.</p>
+            )}
+            {cancelled.map((event) => (
+              <div key={event.id} className="px-5 py-3.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-[13px] font-semibold text-[#0D2135] line-through">{event.title}</h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FBEAEA] text-[#A64545]">Cancelled</span>
+                </div>
+                <p className="text-[11px] text-[#4A6580] mt-1">{formatDate(event.eventDate)} · {scopeLabel(event, councils)}</p>
+                {(event.decisionNote || event.honorReason) && (
+                  <p className="text-[11px] text-[#A64545] mt-1">Reason: {event.decisionNote || event.honorReason}</p>
+                )}
               </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Event detail */}
+      {selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[520px] bg-white rounded-[16px] hairline-border max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 hairline-b flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-[16px] font-semibold text-[#0D2135]">{selected.title}</h2>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${eventTone(selected).className}`}>
+                    {eventTone(selected).label}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#7D8EA1] mt-1">{scopeLabel(selected, councils)}</p>
+              </div>
+              <button type="button" onClick={() => setSelected(null)} aria-label="Close" className="p-1 rounded hover:bg-[#F4F2EA] cursor-pointer">
+                <X className="w-4 h-4 text-[#4A6580]" />
+              </button>
+            </div>
+            <div className="px-5 py-4 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-start gap-2">
+                  <CalendarIcon className="w-4 h-4 text-[#A8822F] mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Date</p>
+                    <p className="text-[12px] text-[#0D2135]">{formatDate(selected.eventDate)}</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Clock className="w-4 h-4 text-[#A8822F] mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Time</p>
+                    <p className="text-[12px] text-[#0D2135]">{formatTime(selected.eventTime) || "All day"}</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-4 h-4 text-[#A8822F] mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Venue</p>
+                    <p className="text-[12px] text-[#0D2135]">{selected.venue || "To be announced"}</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Users className="w-4 h-4 text-[#A8822F] mt-0.5" />
+                  <div>
+                    <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Audience</p>
+                    <p className="text-[12px] text-[#0D2135]">{scopeLabel(selected, councils)}</p>
+                  </div>
+                </div>
+              </div>
+
+              {selected.description && (
+                <p className="text-[12px] text-[#4A6580] leading-relaxed">{selected.description}</p>
+              )}
+
+              {selected.honorReason && (
+                <div className="bg-[#FBEAEA] rounded-[10px] p-3">
+                  <p className="text-[11px] font-semibold text-[#A64545]">Denial reason</p>
+                  <p className="text-[12px] text-[#A64545] mt-0.5">{selected.honorReason}</p>
+                </div>
+              )}
+
+              {selected.decisionNote && selected.cancelledAt && (
+                <div className="bg-[#FBEAEA] rounded-[10px] p-3">
+                  <p className="text-[11px] font-semibold text-[#A64545]">Cancellation reason</p>
+                  <p className="text-[12px] text-[#A64545] mt-0.5">{selected.decisionNote}</p>
+                </div>
+              )}
+
+              {(selected.files || []).length > 0 && (
                 <div>
-                  <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Date *</label>
+                  <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold mb-1.5">Attachments</p>
+                  <div className="space-y-1.5">
+                    {(selected.files || []).map((file) => (
+                      <a
+                        key={file.id}
+                        href={file.url || "#"}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[#FAFAF7] hairline-border text-[11px] text-[#16324F] hover:bg-[#F4F2EA]"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#A8822F]" />
+                        <span className="truncate">{file.name}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3 hairline-t flex items-center justify-end gap-2 flex-wrap">
+              {selected.canDecide && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { setDecision({ event: selected, kind: "deny" }); setDecisionNote(""); }}
+                    className="px-3 py-2 rounded-[8px] bg-[#A64545] text-white text-[12px] font-semibold cursor-pointer"
+                  >
+                    Deny
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setDecision({ event: selected, kind: "approve" }); setDecisionNote(""); }}
+                    className="px-3 py-2 rounded-[8px] bg-[#4F7A5A] text-white text-[12px] font-semibold cursor-pointer"
+                  >
+                    Approve
+                  </button>
+                </>
+              )}
+              {!selected.cancelledAt && selected.status !== "cancelled" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetTarget(selected);
+                      setBudgetTitle(`Budget for ${selected.title}`);
+                      setBudgetLines([{ label: "", quantity: "1", unitCost: "" }]);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
+                  >
+                    <Wallet className="w-3.5 h-3.5" /> Request budget
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setCancelTarget(selected); setCancelReason(""); }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer"
+                  >
+                    <Ban className="w-3.5 h-3.5" /> Cancel event
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <form onSubmit={submitCreate} className="w-full max-w-[520px] bg-white rounded-[16px] hairline-border max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 hairline-b flex items-center justify-between">
+              <h2 className="text-[15px] font-semibold text-[#0D2135]">New event</h2>
+              <button type="button" onClick={() => setCreateOpen(false)} aria-label="Close" className="p-1 rounded hover:bg-[#F4F2EA] cursor-pointer">
+                <X className="w-4 h-4 text-[#4A6580]" />
+              </button>
+            </div>
+            <div className="px-5 py-4 space-y-3">
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Title</span>
+                <input
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="General assembly"
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Date</span>
                   <input
                     type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
-                    required
+                    value={form.eventDate}
+                    onChange={(e) => setForm({ ...form, eventDate: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
                   />
-                </div>
-                <div>
-                  <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Scope</label>
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Time</span>
+                  <input
+                    type="time"
+                    value={form.eventTime}
+                    onChange={(e) => setForm({ ...form, eventTime: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Venue</span>
+                <input
+                  value={form.venue}
+                  onChange={(e) => setForm({ ...form, venue: e.target.value })}
+                  placeholder="NEUST Gymnasium"
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                />
+              </label>
+              {isUsg && (
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Audience</span>
                   <select
-                    value={scope}
-                    onChange={(e) => setScope(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
+                    value={form.scope}
+                    onChange={(e) => setForm({ ...form, scope: e.target.value as EventScope })}
+                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
                   >
-                    <option value="university-wide">University-wide</option>
-                    <option value="council">Council</option>
+                    <option value="university">University-wide</option>
+                    <option value="units">Selected councils</option>
+                    <option value="unit_type">By council type</option>
+                    <option value="unit">One council</option>
                   </select>
+                </label>
+              )}
+              {isUsg && form.scope === "units" && (
+                <div className="max-h-36 overflow-y-auto rounded-[8px] hairline-border p-2 space-y-1">
+                  {lsgCouncils.map((council) => (
+                    <label key={council.id} className="flex items-center gap-2 text-[12px] text-[#0D2135]">
+                      <input
+                        type="checkbox"
+                        checked={form.unitIds.includes(council.id)}
+                        onChange={(e) =>
+                          setForm((current) => ({
+                            ...current,
+                            unitIds: e.target.checked
+                              ? [...current.unitIds, council.id]
+                              : current.unitIds.filter((id) => id !== council.id),
+                          }))
+                        }
+                      />
+                      <span>{council.shortName}</span>
+                    </label>
+                  ))}
+                  {lsgCouncils.length === 0 && <p className="text-[11px] text-[#7D8EA1]">No councils available.</p>}
                 </div>
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Venue *</label>
-                <input
-                  type="text"
-                  value={venue}
-                  onChange={(e) => setVenue(e.target.value)}
-                  placeholder="e.g., Main Gymnasium"
-                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Description</label>
+              )}
+              {isUsg && form.scope === "unit_type" && (
+                <div className="flex flex-wrap gap-2">
+                  {["campus", "department", "college"].map((type) => (
+                    <label key={type} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] hairline-border text-[11px] text-[#0D2135] capitalize">
+                      <input
+                        type="checkbox"
+                        checked={form.unitTypes.includes(type)}
+                        onChange={(e) =>
+                          setForm((current) => ({
+                            ...current,
+                            unitTypes: e.target.checked
+                              ? [...current.unitTypes, type]
+                              : current.unitTypes.filter((item) => item !== type),
+                          }))
+                        }
+                      />
+                      {type}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {isUsg && form.scope === "unit" && (
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Council</span>
+                  <select
+                    value={form.unitIds[0] || ""}
+                    onChange={(e) => setForm({ ...form, unitIds: e.target.value ? [e.target.value] : [] })}
+                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA]"
+                  >
+                    <option value="">Choose a council</option>
+                    {lsgCouncils.map((council) => (
+                      <option key={council.id} value={council.id}>{council.shortName}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Description</span>
                 <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={2}
-                  placeholder="Event details…"
-                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  rows={3}
+                  placeholder="What happens at this event?"
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
                 />
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[12px] font-medium text-[#16324F] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
-                >
-                  {saving ? "Creating…" : "Create Event"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {budgetEditEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="fixed inset-0 bg-[#0D2135]/40"
-            onClick={() => setBudgetEditEvent(null)}
-          />
-          <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
-            <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">Allocate Event Budget</h3>
-            <p className="text-[13px] text-[#4A6580] mt-1">{budgetEditEvent.title}</p>
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              updateEventBudget(budgetEditEvent!.id, Number(budgetEditAmount));
-            }} className="mt-4 space-y-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Allocated Amount (PHP)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={budgetEditAmount}
-                  onChange={(e) => setBudgetEditAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] tabular-nums"
-                  required
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setBudgetEditEvent(null)}
-                  className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[12px] font-medium text-[#16324F] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={budgetEditSaving}
-                  className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
-                >
-                  {budgetEditSaving ? "Updating…" : "Update Budget"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {minOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="fixed inset-0 bg-[#0D2135]/40"
-            onClick={() => setMinOpen(false)}
-          />
-          <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
-            <h3 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">Meeting Minutes</h3>
-            <p className="text-[12px] text-[#7D8EA1]">Generate meeting minutes from transcript or audio.</p>
-            <div className="mt-4 py-8 text-center text-[#7D8EA1] text-[12px]">
-              Meeting minutes generation coming in next release.
+              </label>
+              {!isUsg && (
+                <p className="text-[11px] text-[#A8822F] bg-[#F7EFD8] rounded-[8px] px-3 py-2">
+                  This goes to the USG office for approval before it appears on the calendar.
+                </p>
+              )}
             </div>
-            <div className="flex justify-end pt-3">
+            <div className="px-5 py-3 hairline-t flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+                {saving ? "Saving…" : isUsg ? "Add to calendar" : "Submit for approval"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Decision */}
+      {decision && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">
+              {decision.kind === "approve" ? "Approve this event?" : "Deny this event?"}
+            </h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{decision.event.title}</strong>{" "}
+              {decision.kind === "approve"
+                ? "will be placed on the calendar and the council will be notified."
+                : "will not appear on the calendar. The council sees your reason."}
+            </p>
+            {decision.kind === "deny" && (
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Reason</span>
+                <textarea
+                  value={decisionNote}
+                  onChange={(e) => setDecisionNote(e.target.value)}
+                  rows={3}
+                  placeholder="Explain what needs to change"
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[12px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                />
+              </label>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setDecision(null)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
               <button
                 type="button"
-                onClick={() => setMinOpen(false)}
-                className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer"
+                disabled={saving}
+                onClick={submitDecision}
+                className={`px-4 py-2 rounded-[10px] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer ${
+                  decision.kind === "approve" ? "bg-[#4F7A5A]" : "bg-[#A64545]"
+                }`}
               >
-                Close
+                {saving ? "Saving…" : decision.kind === "approve" ? "Approve event" : "Deny event"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cancel */}
+      {cancelTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Cancel this event?</h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{cancelTarget.title}</strong> will be removed from the calendar. Everyone who could see it will be told why.
+            </p>
+            <label className="block">
+              <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Reason</span>
+              <textarea
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                rows={3}
+                placeholder="Why is this event cancelled?"
+                className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[12px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setCancelTarget(null)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Keep event
+              </button>
+              <button type="button" disabled={saving} onClick={submitCancel} className="px-4 py-2 rounded-[10px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+                {saving ? "Cancelling…" : "Cancel event"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Budget */}
+      {budgetTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[560px] bg-white rounded-[16px] hairline-border max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 hairline-b flex items-center justify-between">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#0D2135]">Request budget</h2>
+                <p className="text-[11px] text-[#7D8EA1] mt-0.5">{budgetTarget.title}</p>
+              </div>
+              <button type="button" onClick={() => setBudgetTarget(null)} aria-label="Close" className="p-1 rounded hover:bg-[#F4F2EA] cursor-pointer">
+                <X className="w-4 h-4 text-[#4A6580]" />
+              </button>
+            </div>
+            <div className="px-5 py-4 space-y-3">
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Request title</span>
+                <input
+                  value={budgetTitle}
+                  onChange={(e) => setBudgetTitle(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Justification</span>
+                <textarea
+                  value={budgetJustification}
+                  onChange={(e) => setBudgetJustification(e.target.value)}
+                  rows={2}
+                  className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[12px] text-[#0D2135] bg-[#FCFCFA]"
+                />
+              </label>
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Line items</span>
+                  <button
+                    type="button"
+                    onClick={() => setBudgetLines((lines) => [...lines, { label: "", quantity: "1", unitCost: "" }])}
+                    className="text-[11px] font-semibold text-[#16324F] hover:underline cursor-pointer"
+                  >
+                    + Add line
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {budgetLines.map((line, index) => (
+                    <div key={index} className="grid grid-cols-[1fr_60px_90px_24px] gap-2 items-center">
+                      <input
+                        value={line.label}
+                        onChange={(e) => setBudgetLines((lines) => lines.map((item, i) => i === index ? { ...item, label: e.target.value } : item))}
+                        placeholder="Item"
+                        className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        value={line.quantity}
+                        onChange={(e) => setBudgetLines((lines) => lines.map((item, i) => i === index ? { ...item, quantity: e.target.value } : item))}
+                        className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={line.unitCost}
+                        onChange={(e) => setBudgetLines((lines) => lines.map((item, i) => i === index ? { ...item, unitCost: e.target.value } : item))}
+                        placeholder="Unit cost"
+                        className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBudgetLines((lines) => lines.length > 1 ? lines.filter((_, i) => i !== index) : lines)}
+                        aria-label="Remove line"
+                        className="p-1 rounded hover:bg-[#FBEAEA] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 text-[#A64545]" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-right text-[12px] font-semibold text-[#0D2135] mt-2">Total: {php(budgetTotal)}</p>
+              </div>
+            </div>
+            <div className="px-5 py-3 hairline-t flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setBudgetTarget(null)} className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
+              <button type="button" disabled={saving} onClick={submitBudget} className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+                {saving ? "Filing…" : "File budget request"}
               </button>
             </div>
           </div>
