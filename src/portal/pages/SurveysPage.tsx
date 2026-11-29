@@ -14,6 +14,7 @@ type Survey = {
   responseCount?: number;
   deadline?: string | null;
   createdAt?: string;
+  createdBy?: string;
   canViewResults?: boolean;
 };
 
@@ -47,6 +48,7 @@ export const SurveysPage: React.FC = () => {
   const [requestsLoading, setRequestsLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; responses: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -233,8 +235,8 @@ export const SurveysPage: React.FC = () => {
                       Close
                     </button>
                   )}
-                  {isUsg && (
-                    <button type="button" disabled={busy === s.id + "delete"} onClick={() => act(s.id, "delete")} className="text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer disabled:opacity-50">
+                  {(isUsg || s.createdBy === user?.id) && (
+                    <button type="button" onClick={() => setPendingDelete({ id: s.id, title: s.title, responses: Number(s.responseCount ?? 0) })} className="text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer">
                       Delete
                     </button>
                   )}
@@ -244,6 +246,30 @@ export const SurveysPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {pendingDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Delete this survey?</h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{pendingDelete.title}</strong> and its {pendingDelete.responses} response{pendingDelete.responses === 1 ? "" : "s"} will be permanently deleted. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setPendingDelete(null)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy === pendingDelete.id + "delete"}
+                onClick={async () => { await act(pendingDelete.id, "delete"); setPendingDelete(null); }}
+                className="px-4 py-2 rounded-[10px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {busy === pendingDelete.id + "delete" ? "Deleting…" : "Delete survey"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-[10px] bg-[#16324F] text-white text-[12px] font-semibold shadow-lg">
