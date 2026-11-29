@@ -177,11 +177,11 @@ export const SurveysPage: React.FC = () => {
           <div className="p-6 text-center text-[12px] text-[#7D8EA1]">{isUsg ? "No survey requests from councils yet." : "No requests yet. Use Request a survey to ask USG."}</div>
         ) : (
           <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-            {requests.slice(0, 8).map((r) => (
+            {requests.map((r) => (
               <Link key={r.id} to={`/app/surveys/requests/${r.id}`} className="px-5 py-3 flex flex-wrap items-center gap-2 hover:bg-[#FAFAF7]">
                 <span className="text-[13px] font-semibold text-[#0D2135]">{r.title}</span>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${r.status === "denied" ? "bg-[#F7E4E4] text-[#A64545]" : r.status === "approved" ? "bg-[#EAF2EC] text-[#4F7A5A]" : "bg-[#FBF3DE] text-[#A8822F]"}`}>{String(r.status).replace("_", " ")}</span>
-                <span className="text-[11px] text-[#7D8EA1]">{r.unitName || "Council"} · {r.fileCount ?? 0} file{Number(r.fileCount) === 1 ? "" : "s"}</span>
+                <span className="text-[11px] text-[#7D8EA1]">{r.unitName || "Council"} · {r.createdByName || r.createdByEmail || "Council"} · {r.fileCount ?? 0} file{Number(r.fileCount) === 1 ? "" : "s"}{r.decidedAt ? ` · decided ${when(r.decidedAt)}` : r.decisionStartedAt ? ` · deciding ${when(r.decisionStartedAt)}` : r.reviewStartedAt ? ` · reviewing ${when(r.reviewStartedAt)}` : " · waiting for USG"}</span>
                 <span className="ml-auto text-[11px] font-semibold text-[#4A6580]">Open →</span>
               </Link>
             ))}
