@@ -65,6 +65,13 @@ import * as api_events_idRoute from "@/pages/api/events/[id]/route";
 import * as api_events_id_decisionRoute from "@/pages/api/events/[id]/decision/route";
 import * as api_events_id_cancelRoute from "@/pages/api/events/[id]/cancel/route";
 import * as api_events_id_budgetRoute from "@/pages/api/events/[id]/budget/route";
+import * as api_budget_allocationsRoute from "@/pages/api/budget/allocations/route";
+import * as api_budget_expensesRoute from "@/pages/api/budget/expenses/route";
+import * as api_budget_overviewRoute from "@/pages/api/budget/overview/route";
+import * as api_budget_periodsRoute from "@/pages/api/budget/periods/route";
+import * as api_budget_periods_idRoute from "@/pages/api/budget/periods/[id]/route";
+import * as api_budget_requestsRoute from "@/pages/api/budget/requests/route";
+import * as api_budget_requests_id_decideRoute from "@/pages/api/budget/requests/[id]/decide/route";
 
 export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/activate", module: activateRoute },
@@ -82,6 +89,13 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/events/:id/decision", module: api_events_id_decisionRoute },
   { path: "/api/events/:id/cancel", module: api_events_id_cancelRoute },
   { path: "/api/events/:id/budget", module: api_events_id_budgetRoute },
+  { path: "/api/budget/allocations", module: api_budget_allocationsRoute },
+  { path: "/api/budget/expenses", module: api_budget_expensesRoute },
+  { path: "/api/budget/overview", module: api_budget_overviewRoute },
+  { path: "/api/budget/periods", module: api_budget_periodsRoute },
+  { path: "/api/budget/periods/:id", module: api_budget_periods_idRoute },
+  { path: "/api/budget/requests", module: api_budget_requestsRoute },
+  { path: "/api/budget/requests/:id/decide", module: api_budget_requests_id_decideRoute },
   { path: "/api/invites/accept", module: api_invites_acceptRoute },
   { path: "/api/invites/cancel", module: api_invites_cancelRoute },
   { path: "/api/invites/probe", module: api_invites_probeRoute },

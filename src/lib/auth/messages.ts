@@ -93,6 +93,12 @@ const RPC_MESSAGES: Record<string, string> = {
   invalid_file: "That file has not finished uploading for this budget. Upload it again.",
   remark_required:
     "Write a short note so the officer knows what to change.",
+  invalid_dates:
+    "Set a start and end date. The end date cannot come before the start date.",
+  pool_exceeded:
+    "That allocation would push the total above the pool. Raise the pool or lower another council.",
+  pool_below_allocations:
+    "The pool cannot be smaller than what is already allocated to councils.",
   past_deadline:
     "Pick a deadline from today onwards. A date already past cannot be worked to.",
   not_your_decision:
