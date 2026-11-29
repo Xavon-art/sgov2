@@ -49,6 +49,7 @@ export const SurveysPage: React.FC = () => {
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; responses: number } | null>(null);
+  const [pendingStatus, setPendingStatus] = useState<{ id: string; title: string; action: "publish" | "close" } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -226,12 +227,12 @@ export const SurveysPage: React.FC = () => {
                     Copy link
                   </button>
                   {isUsg && s.status === "draft" && (
-                    <button type="button" disabled={busy === s.id + "publish"} onClick={() => act(s.id, "publish")} className="text-[11px] font-semibold text-[#4F7A5A] hover:underline cursor-pointer disabled:opacity-50">
+                    <button type="button" onClick={() => setPendingStatus({ id: s.id, title: s.title, action: "publish" })} className="text-[11px] font-semibold text-[#4F7A5A] hover:underline cursor-pointer">
                       Publish
                     </button>
                   )}
                   {isUsg && s.status === "open" && (
-                    <button type="button" disabled={busy === s.id + "close"} onClick={() => act(s.id, "close")} className="text-[11px] font-semibold text-[#4A6580] hover:underline cursor-pointer disabled:opacity-50">
+                    <button type="button" onClick={() => setPendingStatus({ id: s.id, title: s.title, action: "close" })} className="text-[11px] font-semibold text-[#4A6580] hover:underline cursor-pointer">
                       Close
                     </button>
                   )}
@@ -246,6 +247,39 @@ export const SurveysPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {pendingStatus && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">
+              {pendingStatus.action === "publish" ? "Publish this survey?" : "Close this survey?"}
+            </h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{pendingStatus.title}</strong>{" "}
+              {pendingStatus.action === "publish"
+                ? "will start accepting responses right away."
+                : "will stop accepting new responses. Existing answers stay saved."}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setPendingStatus(null)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy === pendingStatus.id + pendingStatus.action}
+                onClick={async () => { await act(pendingStatus.id, pendingStatus.action); setPendingStatus(null); }}
+                className="px-4 py-2 rounded-[10px] bg-[#16324F] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {busy === pendingStatus.id + pendingStatus.action
+                  ? "Saving…"
+                  : pendingStatus.action === "publish"
+                    ? "Publish"
+                    : "Close"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
