@@ -14,7 +14,7 @@ export async function GET(request: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const url = new URL(request.url);
   const email = url.searchParams.get("email") ?? "";
-  const proof = url.searchParams.get("proof") ?? "";
+  const proof = url.searchParams.get("proof") ?? url.searchParams.get("invite") ?? "";
   const token = await readSessionToken();
   try {
     const res = await callRpc<RpcResult & Record<string, unknown>>("get_survey", {
