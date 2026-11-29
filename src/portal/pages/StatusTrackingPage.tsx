@@ -1,11 +1,10 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { AlertTriangle, ArrowRight, ChevronRight, Clock, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AppOutletContext } from "../AppLayout";
 import type { Submission, SubmissionStatus } from "../types";
 import { StatusPill } from "../components/ui/StatusPill";
-import { Timeline } from "../components/ui/Timeline";
 
 const PIPELINE_STAGES: SubmissionStatus[] = ["Received", "In Verification", "Revision Requested", "Approved"];
 
@@ -32,7 +31,6 @@ export const StatusTrackingPage: React.FC = () => {
   const submissions = portal.submissions as any[];
   const nowMs = Date.now();
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
@@ -61,8 +59,6 @@ export const StatusTrackingPage: React.FC = () => {
     stage,
     items: filteredSubmissions.filter((s: any) => s.status === stage),
   }));
-
-  const selectedSub = filteredSubmissions.find((s) => s.id === selectedId) || null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -108,8 +104,8 @@ export const StatusTrackingPage: React.FC = () => {
                       <button
                         key={s.id}
                         type="button"
-                        onClick={() => setSelectedId(s.id)}
-                        className={`w-full flex items-start gap-3 p-3 transition-colors ${selectedId === s.id ? "bg-[#E7D3A1]/20" : "hover:bg-[#FAFAF7]"}`}
+                        onClick={() => navigate(`/app/submissions/${s.id}`)}
+                        className="w-full flex items-start gap-3 p-3 transition-colors hover:bg-[#FAFAF7]"
                       >
                         <div className="min-w-0">
                           <p className="text-[12px] font-medium text-[#0D2135] truncate">{s.title}</p>
@@ -131,60 +127,6 @@ export const StatusTrackingPage: React.FC = () => {
         })}
       </div>
 
-      {selectedSub && (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-4 hairline-b flex items-start justify-between gap-4">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-[15px] font-serif-title font-semibold text-[#0D2135]">{selectedSub.title}</h2>
-              <StatusPill status={selectedSub.status} />
-              <span className="px-2 py-0.5 rounded-[8px] bg-[#F4F2EA] text-[12px] font-mono text-[#0D2135]">
-                {selectedSub.refCode}
-              </span>
-            </div>
-            <nav className="flex items-center gap-1.5 text-[12px] text-[#4A6580]">
-              <span>{councils.find((c: any) => c.id === selectedSub.councilId)?.shortName || selectedSub.councilId}</span>
-              <ChevronRight className="w-3 h-3" />
-              <span className="text-[#0D2135] font-medium">Status Tracking</span>
-            </nav>
-          </div>
-
-          <div className="px-5 py-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-[#FAFAF7] rounded-[12px] hairline-border p-4">
-              <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold mb-1">Filed</p>
-              <p className="text-[13px] text-[#0D2135]">{formatElapsed(selectedSub.submittedAt || selectedSub.createdAt, nowMs)} ago</p>
-            </div>
-            <div className="bg-[#FAFAF7] rounded-[12px] hairline-border p-4">
-              <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold mb-1">Current Step</p>
-              <p className="text-[13px] font-semibold text-[#A8822F]">Step {selectedSub.reviewStep || 1}/4</p>
-            </div>
-            <div className="bg-[#FAFAF7] rounded-[12px] hairline-border p-4">
-              <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold mb-1">Stage Duration</p>
-              <p className="text-[13px] text-[#0D2135]">
-                {formatElapsed(selectedSub.stepEnteredAt || selectedSub.updatedAt || selectedSub.createdAt, nowMs)}
-              </p>
-            </div>
-          </div>
-
-          <section className="px-5 py-4 border-t border-[rgba(22,50,79,0.08)]">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-[14px] font-serif-title font-semibold text-[#0D2135]">Timeline</h2>
-            </div>
-            <Timeline
-              entries={(selectedSub.timeline || []).map((t: any) => ({
-                id: t.id,
-                status: t.status,
-                step: t.step,
-                stepLabel: t.stepLabel,
-                action: t.action,
-                actorId: t.actorId,
-                actorName: t.actorName,
-                note: t.note,
-                timestamp: t.timestamp,
-              }))}
-            />
-          </section>
-        </section>
-      )}
     </div>
   );
 };
