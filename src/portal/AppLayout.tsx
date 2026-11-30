@@ -76,7 +76,7 @@ export const AppLayout: React.FC = () => {
         </div>
       </main>
       <ToastContainer />
-      <AiAssistant />
+      <AiAssistant key={location.pathname} />
     </div>
   );
 };
