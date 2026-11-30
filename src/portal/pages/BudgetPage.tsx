@@ -767,6 +767,7 @@ export const BudgetPage: React.FC = () => {
         </div>
       ) : (
         <>
+          <div data-tour="budget-pool">
           <SummaryStrip
             items={
               isUsg
@@ -829,6 +830,7 @@ export const BudgetPage: React.FC = () => {
                 : `This period is ${period.status} or outside its window. New requests are paused.`
             }
           />
+          </div>
 
           {isUsg ? (
             <>
@@ -984,7 +986,7 @@ export const BudgetPage: React.FC = () => {
                 </div>
               </section>
 
-              <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+              <section data-tour="budget-requests" className="bg-white rounded-[16px] hairline-border overflow-hidden">
                 <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
                   <div>
                     <h2 className="text-[15px] font-semibold text-[#0D2135]">Budget requests</h2>

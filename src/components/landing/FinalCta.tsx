@@ -62,7 +62,10 @@ export function FinalCta() {
     <section className="bg-canvas py-24 sm:py-28 lg:py-32">
       <div className="mx-auto max-w-[82rem] px-5 sm:px-8">
         <Reveal variant="scale">
-          <div className="grain relative isolate overflow-hidden rounded-[1.75rem] border border-line-strong/70 px-6 py-20 text-center sm:px-12 sm:py-24">
+          <div
+            data-tour="landing-setup"
+            className="grain relative isolate overflow-hidden rounded-[1.75rem] border border-line-strong/70 px-6 py-20 text-center sm:px-12 sm:py-24"
+          >
             <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
               <ShaderField strength={0.95} scale={1.9} speed={0.026} />
               <div className="absolute inset-0 bg-[radial-gradient(70%_60%_at_50%_50%,transparent_20%,rgba(250,250,247,0.55)_85%)]" />

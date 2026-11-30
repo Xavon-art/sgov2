@@ -97,6 +97,7 @@ export function GovernanceSection() {
   return (
     <Section
       id="governance"
+      data-tour="landing-governance"
       tone="sunk"
       eyebrow="Governance models"
       title="Two structures. One system that fits either."

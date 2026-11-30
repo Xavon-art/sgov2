@@ -70,7 +70,7 @@ export const AppLayout: React.FC = () => {
       />
       <main className={`lg:pl-60 ${isReadOnlyView ? "pt-28" : "pt-16"} min-h-screen`}>
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div key={location.pathname} className="fade-in">
+          <div key={location.pathname} data-tour="page-content" className="fade-in">
             <Outlet context={{ globalSearch } satisfies AppOutletContext} />
           </div>
         </div>

@@ -264,6 +264,7 @@ export const OverviewPage: React.FC = () => {
       )}
 
       {totals && (
+        <div data-tour="overview-budget">
         <SummaryStrip
           items={[
             {
@@ -294,6 +295,7 @@ export const OverviewPage: React.FC = () => {
           ]}
           caption={`Proposal and event counts are all time · budget is ${budgetLabel}`}
         />
+        </div>
       )}
 
       {isUsg && !isReadOnlyView && councilsData.length > 0 && (
@@ -315,7 +317,7 @@ export const OverviewPage: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+        <section data-tour="overview-events" className="bg-white rounded-[16px] hairline-border overflow-hidden">
           <div className="px-5 py-3.5 flex items-center gap-2 border-b border-[rgba(22,50,79,0.08)]">
             <Calendar className="w-4 h-4 text-[#16324F]" />
             <h2 className="text-[14px] font-semibold text-[#0D2135]">Upcoming events</h2>
@@ -340,7 +342,7 @@ export const OverviewPage: React.FC = () => {
           )}
         </section>
 
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+        <section data-tour="overview-submissions" className="bg-white rounded-[16px] hairline-border overflow-hidden">
           <div className="px-5 py-3.5 flex items-center gap-2 border-b border-[rgba(22,50,79,0.08)]">
             <ClipboardList className="w-4 h-4 text-[#16324F]" />
             <h2 className="text-[14px] font-semibold text-[#0D2135]">Recent proposals</h2>

@@ -5,6 +5,7 @@ import { FloatingField, type FloatingChip } from "@/components/fx/FloatingField"
 import { ButtonLink, buttonClasses } from "@/components/ui/Button";
 import { HeroConsole } from "@/components/landing/HeroConsole";
 import { AiAssistant } from "@/portal/ui/AiAssistant";
+import { TourLauncher } from "@/portal/ui/TourOverlay";
 import {
   IconArrowRight,
   IconBudget,
@@ -111,6 +112,7 @@ export function Hero() {
       </div>
 
       <FloatingField chips={CHIPS} range={30} hideBelow="lg" />
+      <TourLauncher role="usg" variant="landing" />
 
       <div className="relative z-10 mx-auto max-w-[82rem] px-5 pt-16 pb-24 sm:px-8 lg:pt-24">
         <div className="mx-auto max-w-3xl text-center">

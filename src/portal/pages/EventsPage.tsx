@@ -520,7 +520,7 @@ export const EventsPage: React.FC = () => {
 
       {tab === "calendar" && (
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4">
-          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+          <section data-tour="events-calendar" className="bg-white rounded-[16px] hairline-border overflow-hidden">
             <div className="px-4 py-3 hairline-b flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="w-4 h-4 text-[#A8822F]" />
@@ -655,7 +655,7 @@ export const EventsPage: React.FC = () => {
       )}
 
       {tab === "approvals" && (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+        <section data-tour="events-proposals" className="bg-white rounded-[16px] hairline-border overflow-hidden">
           <div className="px-5 py-3.5 hairline-b">
             <h2 className="text-[15px] font-semibold text-[#0D2135]">Event proposals</h2>
             <p className="text-[12px] text-[#4A6580] mt-0.5">
