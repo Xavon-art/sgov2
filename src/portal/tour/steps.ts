@@ -90,6 +90,22 @@ function budgetSteps(role: TourRole): TourStep[] {
 }
 
 function eventsSteps(role: TourRole): TourStep[] {
+  if (role === "central") {
+    return [
+      {
+        id: "events-calendar",
+        anchor: "events-calendar",
+        title: "Council calendar",
+        body: "Council-created events appear here immediately. There is no local proposal or university approval queue.",
+      },
+      {
+        id: "unitary-events-form",
+        anchor: "unitary-events-form",
+        title: "Add an event",
+        body: "Open this form to add an event for the single council. Central-created events are honoured as soon as they are saved.",
+      },
+    ];
+  }
   const proposalsBody =
     role === "lsg"
       ? "Your submitted events stay here until the university office decides. Open Details to read a decision note or claim remark."

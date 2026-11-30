@@ -50,7 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     pushToast,
     signOut,
   } = useAuth();
-  const { isUsg, isReadOnlyView, viewedCouncil, setViewingCouncilId } = useScope();
+  const { isUsg, isUnitary, isReadOnlyView, viewedCouncil, setViewingCouncilId } = useScope();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -189,7 +189,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
-          <TourLauncher role={isUsg ? "usg" : "lsg"} />
+          <TourLauncher role={isUnitary ? "central" : isUsg ? "usg" : "lsg"} />
 
           <div className="h-5 w-px bg-[rgba(22,50,79,0.12)]" />
 

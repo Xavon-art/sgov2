@@ -6,6 +6,7 @@ import type {
   BudgetSummaryMetrics,
   Council,
   GovEvent,
+  GovernanceModel,
   NotificationItem,
   PortalPermissions,
   PublicUser,
@@ -14,6 +15,7 @@ import type {
   SubmissionStatus,
   SubmissionSummary,
 } from "./types";
+import { isUnitarySession } from "./unitary";
 
 type Json = Record<string, unknown>;
 
@@ -27,6 +29,8 @@ type SessionPayload = {
   unreadCount?: number;
   budget?: Json | null;
   serverNow?: string;
+  governanceModel?: string;
+  accountKind?: string;
 };
 
 export type PortalSnapshot = {
@@ -45,6 +49,9 @@ export type PortalSnapshot = {
   featuredSummary: SubmissionSummary | null;
   permissions: PortalPermissions;
   isUsg: boolean;
+  isUnitary: boolean;
+  governanceModel: GovernanceModel;
+  accountKind: string;
   isAdmin: boolean;
   ownCouncilId: string;
   scopeLabel: string;
@@ -123,6 +130,12 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
   const budget = payload.budget ? record(payload.budget) : null;
 
   const isUsg = text(role.side) === "usg";
+  const governanceRaw = text(account.governanceModel) || text(payload.governanceModel);
+  const governanceModel: GovernanceModel =
+    governanceRaw === "federated" || governanceRaw === "unitary" ? governanceRaw : "";
+  const accountKind = text(account.accountKind) || text(payload.accountKind) || text(role.accountKind);
+  const isUnitary =
+    isUnitarySession({ governanceModel, accountKind }) || Boolean(role.isCentral);
   const isAdmin = Boolean(role.isAdmin);
   const unitId = typeof role.unitId === "string" ? role.unitId : null;
   const unitName = text(role.unitName);
@@ -186,7 +199,13 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     name: text(account.displayName, "SmartGov Officer"),
     email: text(account.email),
     role: isUsg ? "usg_president" : "lsg_president",
-    title: isUsg ? "University Student Government" : "Local Student Government",
+    title: isUnitary
+      ? "Central Student Government"
+      : isUsg
+        ? "University Student Government"
+        : "Local Student Government",
+    governanceModel,
+    accountKind,
     active: true,
     verificationStatus: "verified",
     createdBy: text(account.id, "local-account"),
@@ -392,10 +411,13 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     featuredSummary,
     permissions,
     isUsg,
+    isUnitary,
+    governanceModel,
+    accountKind,
     isAdmin,
     ownCouncilId,
     scopeLabel: isUsg ? `${university} · ${campus}` : (unitName || campus),
-    roleBadge: isUsg ? "USG Admin" : "LSG Officer",
+    roleBadge: isUnitary ? "Central Officer" : isUsg ? "USG Admin" : "LSG Officer",
     serverNow: now,
   };
 }

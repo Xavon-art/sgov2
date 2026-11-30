@@ -17,6 +17,7 @@ import NotificationsPage from "@/pages/notifications/page";
 import LandingPage from "@/pages/page";
 import ActivateCompletePage from "@/pages/activate/complete/page";
 import { AppLayout } from "@/portal/AppLayout";
+import { UnitaryRouteSwitch } from "@/portal/UnitaryRouteSwitch";
 import { PortalProvider } from "@/portal/PortalContext";
 import { OverviewPage } from "@/portal/pages/OverviewPage";
 import { GovernmentStructurePage } from "@/portal/pages/GovernmentStructurePage";
@@ -91,7 +92,7 @@ export default function App() {
       </Route>
       <Route element={<PortalProvider><AppLayout /></PortalProvider>}>
         <Route path="/app" element={<Navigate to="/app/overview" replace />} />
-        <Route path="/app/overview" element={<OverviewPage />} />
+        <Route path="/app/overview" element={<UnitaryRouteSwitch><OverviewPage /></UnitaryRouteSwitch>} />
         <Route path="/app/inbox" element={<InboxPage />} />
         <Route path="/app/profile" element={<ProfilePage />} />
         <Route path="/app/government-structure" element={<GovernmentStructurePage />} />
@@ -115,9 +116,9 @@ export default function App() {
         <Route path="/app/surveys/:id" element={<SurveyResultsPage />} />
         <Route path="/app/status-tracking" element={<StatusTrackingPage />} />
         <Route path="/app/reports" element={<ReportsPage />} />
-        <Route path="/app/budget" element={<BudgetPage />} />
-        <Route path="/app/budget/requests/:id" element={<BudgetPage />} />
-        <Route path="/app/events" element={<EventsPage />} />
+        <Route path="/app/budget" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
+        <Route path="/app/budget/requests/:id" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
+        <Route path="/app/events" element={<UnitaryRouteSwitch><EventsPage /></UnitaryRouteSwitch>} />
         <Route path="/app/admin/compliance" element={<CompliancePage />} />
         <Route path="/app/admin/alerts" element={<AlertsPage />} />
         <Route path="/app/admin/councils" element={<CouncilManagementPage />} />

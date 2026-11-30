@@ -3332,6 +3332,8 @@ async function GET14() {
   return NextResponse.json({
     ok: true,
     serverNow: (/* @__PURE__ */ new Date()).toISOString(),
+    governanceModel: account.governanceModel ?? "",
+    accountKind: account.accountKind ?? "",
     account,
     role,
     dashboard,

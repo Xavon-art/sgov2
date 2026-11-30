@@ -1,6 +1,7 @@
 /** Minimal source-portal contracts used by the adapted USG/LSG dashboard. */
 
 export type UserRole = "usg_president" | "lsg_president";
+export type GovernanceModel = "federated" | "unitary" | "";
 export type CouncilType = "usg" | "lsg";
 export type SubmissionStatus =
   | "Draft"
@@ -35,6 +36,8 @@ export interface PublicUser {
   email: string;
   role: UserRole;
   title: string;
+  governanceModel: GovernanceModel;
+  accountKind: string;
   active: boolean;
   verificationStatus?: "pending" | "verified" | "rejected";
   createdBy: string;

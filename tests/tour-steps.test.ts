@@ -38,6 +38,14 @@ test("USG profile tour includes credential step; LSG profile tour does not", () 
   assert.ok(!lsg.includes("profile-credentials"));
 });
 
+test("central event tour uses the unitary creation form, not an approval queue", () => {
+  const steps = buildTourSteps("central", "/app/events");
+  const anchors = steps.map((step) => step.anchor);
+  assert.ok(anchors.includes("unitary-events-form"));
+  assert.ok(!anchors.includes("events-proposals"));
+  assert.ok(!steps.some((step) => /LSG/i.test(step.body)));
+});
+
 test("LSG budget and event tours do not claim approval powers", () => {
   const bodies = [
     ...buildTourSteps("lsg", "/app/budget"),

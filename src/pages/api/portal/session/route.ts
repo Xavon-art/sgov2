@@ -78,6 +78,8 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     serverNow: new Date().toISOString(),
+    governanceModel: account.governanceModel ?? "",
+    accountKind: account.accountKind ?? "",
     account,
     role,
     dashboard,

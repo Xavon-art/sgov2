@@ -78,8 +78,11 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
 );
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
-  const { isUsg, scopeLabel, roleBadge } = useScope();
+  const { isUsg, isUnitary, scopeLabel, roleBadge } = useScope();
   const { unreadCount } = useAuth();
+  const adminLinks = ADMIN_LINKS.filter(
+    (item) => !(isUnitary && item.to === "/app/admin/councils"),
+  );
 
   const navContent = (
     <aside className="w-60 h-full bg-[var(--color-canvas-sunk)] hairline-r flex flex-col justify-between overflow-y-auto">
@@ -113,7 +116,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               </span>
               <span className="text-[11px] font-medium text-[var(--color-ink-muted)]">A.Y. 2026</span>
             </div>
-            <p className="text-[12px] font-medium text-[var(--color-ink-soft)] mt-2">{scopeLabel}</p>
+            <p className="text-[12px] font-medium text-[var(--color-ink-soft)] mt-2">
+              {isUnitary ? "Student Council" : scopeLabel}
+            </p>
           </div>
         </div>
 
@@ -152,7 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                   Administration
                 </span>
               </div>
-              {ADMIN_LINKS.map((item) => {
+              {adminLinks.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
@@ -180,7 +185,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       <div className="p-3.5 hairline-t bg-[#EAE7DC]/60">
         <div className="flex items-center justify-between text-[11px] text-[var(--color-ink-soft)]">
           <span className="font-medium">SmartGov Portal</span>
-          <span className="text-[var(--color-ink-muted)]">NEUST USG-LSG</span>
+          <span className="text-[var(--color-ink-muted)]">
+            {isUnitary ? "Central Governance" : "NEUST USG-LSG"}
+          </span>
         </div>
       </div>
     </aside>
