@@ -41,8 +41,8 @@ export const AppLayout: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FAFAF7] flex items-center justify-center">
-        <p className="text-[13px] text-[#4A6580]">Opening your workspace…</p>
+      <div className="min-h-screen bg-[var(--color-canvas)] flex items-center justify-center">
+        <p className="text-[13px] text-[var(--color-ink-soft)]">Opening your workspace…</p>
       </div>
     );
   }
@@ -59,7 +59,7 @@ export const AppLayout: React.FC = () => {
     TITLE_MAP.find(([prefix]) => location.pathname.startsWith(prefix))?.[1] ?? "SmartGov";
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] text-[#16324F]">
+    <div className="min-h-screen bg-[var(--color-canvas)] text-[var(--color-ink)]">
       <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
       <TopBar
         title={matchedTitle}
@@ -69,7 +69,9 @@ export const AppLayout: React.FC = () => {
       />
       <main className={`lg:pl-60 ${isReadOnlyView ? "pt-28" : "pt-16"} min-h-screen`}>
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <Outlet context={{ globalSearch } satisfies AppOutletContext} />
+          <div key={location.pathname} className="fade-in">
+            <Outlet context={{ globalSearch } satisfies AppOutletContext} />
+          </div>
         </div>
       </main>
       <ToastContainer />

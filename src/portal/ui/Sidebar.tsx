@@ -60,7 +60,7 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
   >
     <path
       d="M18 3L5 8.5V17.5C5 25.3 10.5 31.8 18 33.5C25.5 31.8 31 25.3 31 17.5V8.5L18 3Z"
-      fill="#16324F"
+      fill="var(--color-ink)"
     />
     <path
       d="M18 5.4L7.5 9.9V17.4C7.5 23.9 12 29.4 18 31C24 29.4 28.5 23.9 28.5 17.4V9.9L18 5.4Z"
@@ -69,7 +69,7 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
     />
     <path
       d="M13 18.2L16.3 21.4L23.2 14.3"
-      stroke="#E7D3A1"
+      stroke="var(--color-brass-soft)"
       strokeWidth="2.1"
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -82,17 +82,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
   const { unreadCount } = useAuth();
 
   const navContent = (
-    <aside className="w-60 h-full bg-[#F4F2EA] hairline-r flex flex-col justify-between overflow-y-auto">
+    <aside className="w-60 h-full bg-[var(--color-canvas-sunk)] hairline-r flex flex-col justify-between overflow-y-auto">
       <div className="flex flex-col">
         <div className="p-4 hairline-b">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <SmartGovCrest className="w-8 h-8 shrink-0" />
               <div className="flex flex-col">
-                <span className="font-serif-title text-[19px] font-semibold text-[#0D2135] leading-none">
+                <span className="font-serif-title text-[19px] font-semibold text-[var(--color-ink-deep)] leading-none">
                   SmartGov
                 </span>
-                <span className="text-[10px] font-semibold text-[#4A6580] uppercase tracking-wider mt-1">
+                <span className="text-[10px] font-semibold text-[var(--color-ink-soft)] uppercase tracking-wider mt-1">
                 </span>
               </div>
             </div>
@@ -100,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               type="button"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="lg:hidden p-1 rounded text-[#4A6580] hover:text-[#0D2135]"
+              className="lg:hidden p-1 rounded text-[var(--color-ink-soft)] hover:text-[var(--color-ink-deep)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -108,12 +108,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
 
           <div className="mt-3.5 pt-3 hairline-t">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E7D3A1]/45 text-[#0D2135]">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--color-brass-soft)]/45 text-[var(--color-ink-deep)]">
                 {roleBadge}
               </span>
-              <span className="text-[11px] font-medium text-[#7D8EA1]">A.Y. 2026</span>
+              <span className="text-[11px] font-medium text-[var(--color-ink-muted)]">A.Y. 2026</span>
             </div>
-            <p className="text-[12px] font-medium text-[#4A6580] mt-2">{scopeLabel}</p>
+            <p className="text-[12px] font-medium text-[var(--color-ink-soft)] mt-2">{scopeLabel}</p>
           </div>
         </div>
 
@@ -128,15 +128,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                 className={({ isActive }) =>
                   `flex items-center gap-2.5 px-2.5 py-2 rounded-[8px] text-[13px] transition-colors ${
                     isActive
-                      ? "bg-[#E7D3A1]/45 text-[#0D2135] font-semibold"
-                      : "text-[#4A6580] hover:bg-[#16324F]/5 hover:text-[#0D2135] font-medium"
+                      ? "bg-[var(--color-brass-soft)]/45 text-[var(--color-ink-deep)] font-semibold"
+                      : "text-[var(--color-ink-soft)] hover:bg-[var(--color-ink)]/5 hover:text-[var(--color-ink-deep)] font-medium"
                   }`
                 }
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
                 {item.to === "/app/inbox" && unreadCount > 0 && (
-                  <span className="px-1.5 py-0.5 min-w-[18px] text-center rounded-full bg-[#16324F] text-white text-[10px] font-semibold tabular-nums">
+                  <span className="px-1.5 py-0.5 min-w-[18px] text-center rounded-full bg-[var(--color-ink)] text-white text-[10px] font-semibold tabular-nums">
                     {unreadCount}
                   </span>
                 )}
@@ -148,7 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
             <>
               <div className="my-2.5 hairline-t" />
               <div className="px-2.5 pb-1">
-                <span className="text-[10px] font-semibold text-[#7D8EA1] uppercase tracking-wider">
+                <span className="text-[10px] font-semibold text-[var(--color-ink-muted)] uppercase tracking-wider">
                   Administration
                 </span>
               </div>
@@ -162,8 +162,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                     className={({ isActive }) =>
                       `flex items-center gap-2.5 px-2.5 py-2 rounded-[8px] text-[13px] transition-colors ${
                         isActive
-                          ? "bg-[#E7D3A1]/45 text-[#0D2135] font-semibold"
-                          : "text-[#4A6580] hover:bg-[#16324F]/5 hover:text-[#0D2135] font-medium"
+                          ? "bg-[var(--color-brass-soft)]/45 text-[var(--color-ink-deep)] font-semibold"
+                          : "text-[var(--color-ink-soft)] hover:bg-[var(--color-ink)]/5 hover:text-[var(--color-ink-deep)] font-medium"
                       }`
                     }
                   >
@@ -178,9 +178,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       </div>
 
       <div className="p-3.5 hairline-t bg-[#EAE7DC]/60">
-        <div className="flex items-center justify-between text-[11px] text-[#4A6580]">
+        <div className="flex items-center justify-between text-[11px] text-[var(--color-ink-soft)]">
           <span className="font-medium">SmartGov Portal</span>
-          <span className="text-[#7D8EA1]">NEUST USG-LSG</span>
+          <span className="text-[var(--color-ink-muted)]">NEUST USG-LSG</span>
         </div>
       </div>
     </aside>
@@ -193,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       </div>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden no-print">
-          <div className="fixed inset-0 bg-[#0D2135]/40" onClick={onCloseMobile} />
+          <div className="fixed inset-0 bg-[var(--color-ink-deep)]/40" onClick={onCloseMobile} />
           <div className="relative z-10 h-full w-60">{navContent}</div>
         </div>
       )}

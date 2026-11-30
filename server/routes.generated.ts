@@ -29,6 +29,7 @@ import * as api_profileRoute from "@/pages/api/profile/route";
 import * as api_profile_avatarRoute from "@/pages/api/profile/avatar/route";
 import * as api_profile_password_requestRoute from "@/pages/api/profile/password/request/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
+import * as api_portal_paletteRoute from "@/pages/api/portal/palette/route";
 import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
 import * as api_reports_executiveRoute from "@/pages/api/reports/executive/route";
 import * as api_tasks_id_closeRoute from "@/pages/api/tasks/[id]/close/route";
@@ -130,6 +131,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/profile/avatar", module: api_profile_avatarRoute },
   { path: "/api/profile/password/request", module: api_profile_password_requestRoute },
   { path: "/api/organization", module: api_organizationRoute },
+  { path: "/api/portal/palette", module: api_portal_paletteRoute },
   { path: "/api/portal/session", module: api_portal_sessionRoute },
   { path: "/api/reports/executive", module: api_reports_executiveRoute },
   { path: "/api/tasks/:id/close", module: api_tasks_id_closeRoute },

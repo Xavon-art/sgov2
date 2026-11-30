@@ -148,6 +148,63 @@
     0 20px 60px -24px rgba(13, 33, 53, 0.35);
 }
 
+/* User-selectable dashboard palettes. Only named values reach these rules. */
+html[data-palette="slate"] {
+  --color-canvas: #f7faf9;
+  --color-canvas-sunk: #edf4f2;
+  --color-ink: #123047;
+  --color-ink-deep: #0b1f2e;
+  --color-ink-soft: #45647a;
+  --color-ink-muted: #7c93a3;
+  --color-brass: #1f7a75;
+  --color-brass-deep: #15645f;
+  --color-brass-soft: #d5ece8;
+  --color-line: #d9e4e1;
+  --color-line-strong: #bdcfcb;
+}
+
+html[data-palette="forest"] {
+  --color-canvas: #f8faf5;
+  --color-canvas-sunk: #eef3e9;
+  --color-ink: #183b2e;
+  --color-ink-deep: #0f2b20;
+  --color-ink-soft: #4a6f5e;
+  --color-ink-muted: #7a9486;
+  --color-brass: #b8862f;
+  --color-brass-deep: #8f6a22;
+  --color-brass-soft: #ecdcb7;
+  --color-line: #dde5d7;
+  --color-line-strong: #c6d3bd;
+}
+
+html[data-palette="plum"] {
+  --color-canvas: #fbf9f7;
+  --color-canvas-sunk: #f4efe9;
+  --color-ink: #3b2a4d;
+  --color-ink-deep: #28193a;
+  --color-ink-soft: #6d5b82;
+  --color-ink-muted: #9387a3;
+  --color-brass: #c08a55;
+  --color-brass-deep: #9a6b3d;
+  --color-brass-soft: #efdcc9;
+  --color-line: #e6ddd5;
+  --color-line-strong: #d2c3b5;
+}
+
+html[data-palette="navy"] {
+  --color-canvas: #fafaf7;
+  --color-canvas-sunk: #f4f2ea;
+  --color-ink: #16324f;
+  --color-ink-deep: #0d2135;
+  --color-ink-soft: #4a6580;
+  --color-ink-muted: #7d8ea1;
+  --color-brass: #c9a24b;
+  --color-brass-deep: #a8822f;
+  --color-brass-soft: #e7d3a1;
+  --color-line: #e5e1d6;
+  --color-line-strong: #d5d0c0;
+}
+
 @layer base {
   * {
     border-color: var(--color-line);
@@ -781,19 +838,19 @@ html.dark {
 }
 
 .hairline-border {
-  border: 1px solid rgba(22, 50, 79, 0.11);
+  border: 1px solid color-mix(in srgb, var(--color-ink) 11%, transparent);
 }
 
 .hairline-b {
-  border-bottom: 1px solid rgba(22, 50, 79, 0.11);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-ink) 11%, transparent);
 }
 
 .hairline-t {
-  border-top: 1px solid rgba(22, 50, 79, 0.11);
+  border-top: 1px solid color-mix(in srgb, var(--color-ink) 11%, transparent);
 }
 
 .hairline-r {
-  border-right: 1px solid rgba(22, 50, 79, 0.11);
+  border-right: 1px solid color-mix(in srgb, var(--color-ink) 11%, transparent);
 }
 
 /* Printed report/overview surfaces: keep the data, drop the app chrome.

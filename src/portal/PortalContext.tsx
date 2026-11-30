@@ -11,6 +11,7 @@ import {
 import { buildPortalSnapshot, type PortalSnapshot } from "./adapter";
 import type { Council, NotificationItem, PortalPermissions } from "./types";
 import { useRealtimeSignals } from "@/lib/realtime";
+import { normalizePalette, type Palette } from "./theme";
 
 type ToastTone = "success" | "error" | "warning" | "info";
 type Toast = { id: string; title: string; detail?: string; tone: ToastTone };
@@ -33,6 +34,8 @@ type PortalContextValue = PortalSnapshot & {
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   clearAllNotifications: () => Promise<void>;
+  palette: Palette;
+  setPalette: (palette: Palette) => Promise<void>;
 };
 
 const EMPTY_NOW = "1970-01-01T00:00:00.000Z";
@@ -113,6 +116,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [pollTick, setPollTick] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [viewingCouncilId, setViewingCouncilId] = useState<string | null>(null);
+  const [palette, setPaletteState] = useState<Palette>("navy");
 
   const load = useEffectEvent(async () => {
     try {
@@ -138,6 +142,22 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       void load();
     }, 0);
     return () => clearTimeout(timer);
+  }, [pollTick]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/portal/palette", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) return;
+        const next = normalizePalette(data.palette);
+        setPaletteState(next);
+        document.documentElement.dataset.palette = next;
+        localStorage.setItem("sgov-palette", next);
+      } catch {
+        // Keep the bootstrap palette; the next poll retries.
+      }
+    })();
   }, [pollTick]);
 
   useEffect(() => {
@@ -261,6 +281,26 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     triggerRefresh();
   }, [pushToast, triggerRefresh]);
 
+  const setPalette = useCallback(
+    async (next: Palette) => {
+      setPaletteState(next);
+      document.documentElement.dataset.palette = next;
+      localStorage.setItem("sgov-palette", next);
+      localStorage.setItem("sgov-theme", "light");
+      try {
+        const res = await fetch("/api/portal/palette", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ palette: next }),
+        });
+        if (!res.ok) throw new Error("save failed");
+      } catch {
+        pushToast("Could not save appearance", "It will apply until you refresh.", "error");
+      }
+    },
+    [pushToast],
+  );
+
   const value = useMemo<PortalContextValue>(
     () => ({
       ...snapshot,
@@ -281,6 +321,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       clearAllNotifications,
+      palette,
+      setPalette,
     }),
     [
       snapshot,
@@ -300,6 +342,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       clearAllNotifications,
+      palette,
+      setPalette,
     ],
   );
 
@@ -329,6 +373,8 @@ export function useAuth() {
     markNotificationRead: portal.markNotificationRead,
     markAllNotificationsRead: portal.markAllNotificationsRead,
     clearAllNotifications: portal.clearAllNotifications,
+    palette: portal.palette,
+    setPalette: portal.setPalette,
   };
 }
 

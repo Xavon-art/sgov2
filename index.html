@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
-      document.documentElement.classList.add("has-js");try{if(localStorage.getItem("sgov-theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}
+      document.documentElement.classList.add("has-js");try{if(localStorage.getItem("sgov-theme")==="dark")document.documentElement.classList.add("dark");var p=localStorage.getItem("sgov-palette");if(["navy","slate","forest","plum"].indexOf(p)>-1)document.documentElement.dataset.palette=p}catch(e){}
     </script>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preload" href="/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin />

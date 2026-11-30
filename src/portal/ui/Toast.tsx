@@ -22,10 +22,10 @@ export const ToastContainer: React.FC = () => {
         return (
           <div
             key={toast.id}
-            className="pointer-events-auto bg-[#0D2135] text-white px-4 py-3 rounded-[10px] border border-[#C9A24B]/40 flex items-start justify-between gap-3"
+            className="pointer-events-auto bg-[var(--color-ink-deep)] text-white px-4 py-3 rounded-[10px] border border-[var(--color-brass)]/40 flex items-start justify-between gap-3"
           >
             <div className="flex items-start gap-2.5">
-              <Icon className="w-4 h-4 text-[#E7D3A1] mt-0.5 shrink-0" />
+              <Icon className="w-4 h-4 text-[var(--color-brass-soft)] mt-0.5 shrink-0" />
               <div className="flex flex-col">
                 <span className="text-[13px] font-semibold">{toast.title}</span>
                 {toast.detail && (
