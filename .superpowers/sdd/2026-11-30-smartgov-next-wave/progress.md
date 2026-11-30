@@ -33,3 +33,7 @@ Task 5: complete (commits 97371ed..cd9fe90, tests: npm test → ℹ duration_ms 
 Task 5: Ruling: landing help works for guests by returning empty local progress instead of 401; cost: guest progress is not persisted across devices.
 Task 5: Ruling: the highlight uses outline/box-shadow on existing `data-tour` anchors and no full-page backdrop; cost: no dimming layer, but no layout shift — anchors were audited in source and verified by typecheck, build:vercel, navigation, and reveal checks.
 Task 5: Ruling: the forgot/change-password UI files were completed in commit 6191b49 because they were omitted from Task 2's original commit; cost: the login fix ships with this wave rather than retroactively rewriting history.
+Task 6: complete (commits 3eb4ff8..c5aa1a0, tests: npm test → ℹ duration_ms 665.9447)
+Task 6: Ruling: `isUnitarySession` lives in a pure `unitary.ts` module and is re-exported from `UnitaryRouteSwitch.tsx`; cost: the test imports the pure module instead of the component, so browser-only `import.meta.env` is never evaluated under tsx.
+Task 6: Ruling: unitary pages reuse the existing overview/budget/events RPC-backed APIs and add no migration; cost: the one-tier model is a presentation/workflow variant, not a separate schema.
+Task 6: Ruling: the route switch wraps only `/app/overview`, `/app/budget`, and `/app/events`; cost: every other dashboard page remains the shared federated component.
