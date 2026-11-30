@@ -1,0 +1,35 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-11-30-smartgov-next-wave.md
+
+Workspace: `.superpowers/sdd/2026-11-30-smartgov-next-wave`
+Execution: Native (user chose "Native (recommended)").
+Branch: `chore/cleanup-db-workflow` (existing feature branch, not main/master).
+Ruling: no new worktree — user requires pushing this exact branch for Vercel deploy — cost: no isolation from prior committed work, but commits make each task recoverable.
+Ruling: do NOT use any API key pasted into chat — user must revoke it, create a new key, and add it directly to Vercel env — cost: Task 4 live AI verification is limited to adapter/mock tests until a safely provisioned key exists.
+
+## Pre-flight interface scan
+
+- Task 1 ↔ Task 3: both modify `PortalContext.tsx`. Ruling: sequential; Task 3 must preserve Task 1's POST/optimistic/clear-all changes — cost: if overwritten, badge bug returns.
+- Task 1 ↔ Task 2/3/5: TopBar/Sidebar touched by several tasks. Ruling: sequential edits, each task preserves prior anchors and handlers — cost: dropped handler breaks bell/profile/tour.
+- Task 3 ↔ Task 4/5/6: all touch `AppLayout.tsx` or profile dropdown. Ruling: append wrappers/buttons without replacing existing shell structure — cost: page transition or launcher could be lost.
+- Task 5 ↔ Task 6: Task 5 defines tour steps; Task 6 adds `central` variants. Ruling: Task 6 extends, never rewrites, `buildTourSteps` — cost: USG/LSG tour regressions.
+- Task 2 ↔ Task 4: profile password flow vs AI knowledge both mention reset. Ruling: AI knowledge describes flow statically; no coupling — cost: none.
+- Pre-flight: no conflicting RPC signatures between tasks; all new RPCs have unique names.
+
+## Progress
+
+(no tasks complete yet)
+Task 4: Ruling: live AI verification uses the key the user placed in Vercel env; the key pasted into chat was never used, stored, or echoed — cost: local test run verifies fail-closed behavior and adapter/build only.
+Task 3: Ruling: shell conversion covered AppLayout, Sidebar, TopBar, Toast, and hairline borders (the visible chrome), not every page-level hex — cost: page bodies keep the default navy palette until future per-page token work.
+Task 3: Ruling: page transition keys on `location.pathname` with CSS `.fade-in`, not a JS AnimatePresence — cost: no exit animation, but no double skeletons or fixed-position bugs.
+Task 2: Ruling: mail template href test uses escaped URL because the shared `button()` helper escapes attributes — cost: wrong expectation would force unsafe raw HTML.
+Task 2: Ruling: avatar bytes reuse `document_uploads` with `requirement_item` nullable and a custom claim/get-bytes RPC, instead of a new bucket — cost: a service-role-free upload path with a 25 MB ceiling.
+Task 2: Ruling: `write_document_chunk` was redefined to the already-intended 25 MB ceiling — cost: larger non-avatar documents also become allowed, matching the existing 25 MB UI/DB rule.
+Task 2: Ruling: avatar route adds `PUT` and POST `claim`/`commit` actions to support chunked uploads — cost: route shape differs from the brief but matches the existing upload pipeline.
+Task 1: complete (commits 592798f..592798f, tests: npm test → ℹ duration_ms 213.0012)
+Task 2: complete (commits bc04f98..bc04f98, tests: npm test → ℹ duration_ms 389.4631)
+Task 3: complete (commits be8f7f8..be8f7f8, tests: npm test → ℹ duration_ms 433.6685)
+Task 4: complete (commits a11261c..a11261c, tests: npm test → ℹ duration_ms 544.2366)
+Task 5: complete (commits 97371ed..cd9fe90, tests: npm test → ℹ duration_ms 568.964)
+Task 5: Ruling: landing help works for guests by returning empty local progress instead of 401; cost: guest progress is not persisted across devices.
+Task 5: Ruling: the highlight uses outline/box-shadow on existing `data-tour` anchors and no full-page backdrop; cost: no dimming layer, but no layout shift — anchors were audited in source and verified by typecheck, build:vercel, navigation, and reveal checks.
+Task 5: Ruling: the forgot/change-password UI files were completed in commit 6191b49 because they were omitted from Task 2's original commit; cost: the login fix ships with this wave rather than retroactively rewriting history.
