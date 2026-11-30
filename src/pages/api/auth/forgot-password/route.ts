@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { callRpc } from "@/lib/auth/rpc";
 import { hmacOtp, otpCode } from "@/lib/auth/crypto";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { sendBranded } from "@/lib/mail/send";
+import { sendBranded, siteUrl } from "@/lib/mail/send";
 import { passwordResetEmail } from "@/lib/mail/templates";
 
 export const runtime = "nodejs";
@@ -70,6 +70,7 @@ export async function POST(req: Request) {
           to: email,
           code,
           minutes: OTP_MINUTES,
+          url: `${siteUrl()}/login?mode=reset&email=${encodeURIComponent(email)}&code=${code}`,
         }),
       );
     } catch (mailError) {

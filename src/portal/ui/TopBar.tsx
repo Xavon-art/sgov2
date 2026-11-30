@@ -216,6 +216,17 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="p-1.5 flex flex-col gap-0.5">
                   <button
                     type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate("/app/profile");
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[12px] font-medium text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer text-left"
+                  >
+                    <UserIcon className="w-3.5 h-3.5" />
+                    <span>Your profile</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleSignOut()}
                     className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[12px] font-medium text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer text-left"
                   >

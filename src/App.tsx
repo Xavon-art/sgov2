@@ -38,6 +38,7 @@ import { StatusTrackingPage } from "@/portal/pages/StatusTrackingPage";
 import { ReportsPage } from "@/portal/pages/ReportsPage";
 import { EventsPage } from "@/portal/pages/EventsPage";
 import { InboxPage } from "@/portal/pages/InboxPage";
+import { ProfilePage } from "@/portal/pages/ProfilePage";
 import {
   CompliancePage,
   AlertsPage,
@@ -92,6 +93,7 @@ export default function App() {
         <Route path="/app" element={<Navigate to="/app/overview" replace />} />
         <Route path="/app/overview" element={<OverviewPage />} />
         <Route path="/app/inbox" element={<InboxPage />} />
+        <Route path="/app/profile" element={<ProfilePage />} />
         <Route path="/app/government-structure" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/new" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/:id" element={<GovernmentStructurePage />} />

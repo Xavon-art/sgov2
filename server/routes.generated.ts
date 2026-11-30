@@ -25,6 +25,9 @@ import * as api_notifications_id_readRoute from "@/pages/api/notifications/[id]/
 import * as api_notifications_read_allRoute from "@/pages/api/notifications/read-all/route";
 import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
+import * as api_profileRoute from "@/pages/api/profile/route";
+import * as api_profile_avatarRoute from "@/pages/api/profile/avatar/route";
+import * as api_profile_password_requestRoute from "@/pages/api/profile/password/request/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
 import * as api_portal_sessionRoute from "@/pages/api/portal/session/route";
 import * as api_reports_executiveRoute from "@/pages/api/reports/executive/route";
@@ -123,6 +126,9 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/read-all", module: api_notifications_read_allRoute },
   { path: "/api/notifications", module: api_notificationsRoute },
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
+  { path: "/api/profile", module: api_profileRoute },
+  { path: "/api/profile/avatar", module: api_profile_avatarRoute },
+  { path: "/api/profile/password/request", module: api_profile_password_requestRoute },
   { path: "/api/organization", module: api_organizationRoute },
   { path: "/api/portal/session", module: api_portal_sessionRoute },
   { path: "/api/reports/executive", module: api_reports_executiveRoute },

@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Network,
   Scale,
+  UserRound,
   Wallet,
   X,
 } from "lucide-react";
@@ -37,6 +38,7 @@ const PRIMARY_LINKS = [
   { to: "/app/reports", label: "Reports", icon: FileBarChart2 },
   { to: "/app/budget", label: "Budget", icon: Wallet },
   { to: "/app/events", label: "Events", icon: Calendar },
+  { to: "/app/profile", label: "Profile", icon: UserRound },
 ];
 
 const ADMIN_LINKS = [

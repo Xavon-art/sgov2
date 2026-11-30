@@ -407,6 +407,7 @@ export function passwordResetEmail(opts: {
   to: string;
   code: string;
   minutes: number;
+  url: string;
 }): BrandedMail {
   const html = shell({
     preheader: "Reset your SmartGov password with the code we just emailed you.",
@@ -416,6 +417,8 @@ export function passwordResetEmail(opts: {
       paragraph(
         "We received a request to reset the password for your SmartGov account. Enter this code to confirm it is really you.",
       ),
+      button(opts.url, "Reset password"),
+      fallbackLink(opts.url),
       codePanel(opts.code, `Expires in ${opts.minutes} minutes`),
       paragraph(
         "If you did not ask to change your password, ignore this email. Only the person reading this inbox can use the code, and your password stays exactly as it is.",
@@ -427,6 +430,8 @@ export function passwordResetEmail(opts: {
   const text = [
     "PASSWORD RESET",
     "",
+    `Open this link to choose a new password: ${opts.url}`,
+    "",
     `Your SmartGov reset code is: ${opts.code}`,
     "",
     `It expires in ${opts.minutes} minutes.`,
@@ -435,6 +440,46 @@ export function passwordResetEmail(opts: {
   ].join("\n");
 
   return { to: opts.to, subject: `Reset your SmartGov password`, html, text };
+}
+
+// ------------------------------------------------------------ password change
+
+/** Sent when an authenticated USG asks to change their own password. */
+export function passwordChangeEmail(opts: {
+  to: string;
+  code: string;
+  minutes: number;
+  url: string;
+}): BrandedMail {
+  const html = shell({
+    preheader: "Confirm your SmartGov password change with the button below.",
+    body: [
+      eyebrow("Password change"),
+      heading("Confirm your new password"),
+      paragraph(
+        "We received a request to change the password on your SmartGov account. Use the button below to open the password form and choose a new one.",
+      ),
+      button(opts.url, "Change password"),
+      fallbackLink(opts.url),
+      codePanel(opts.code, `Expires in ${opts.minutes} minutes`),
+      paragraph(
+        "If you did not ask for this, ignore this email. Your password stays exactly as it is until someone completes the form.",
+      ),
+    ].join(""),
+    footnote: "This link is personal to you. Never forward it.",
+  });
+
+  const text = [
+    "PASSWORD CHANGE",
+    "",
+    `Open this link to choose a new password: ${opts.url}`,
+    "",
+    `Your confirmation code is: ${opts.code}`,
+    `It expires in ${opts.minutes} minutes.`,
+    "If this was not you, ignore this email.",
+  ].join("\n");
+
+  return { to: opts.to, subject: "Confirm your SmartGov password change", html, text };
 }
 
 // ---------------------------------------------------------------- deactivation
