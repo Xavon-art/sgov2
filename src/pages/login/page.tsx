@@ -27,6 +27,7 @@ export default function LoginPage() {
   const router = useRouter();
 
   const [phase, setPhase] = useState<Phase>("login");
+  const [mode, setMode] = useState<"reset" | "change-password" | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -42,6 +43,23 @@ export default function LoginPage() {
     const id = setTimeout(() => setCooldown((c) => c - 1), 1000);
     return () => clearTimeout(id);
   }, [cooldown]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("notice") === "password-changed") {
+      setNotice("Password changed. Sign in with your new password.");
+    }
+    const requestedMode = params.get("mode");
+    if (requestedMode === "reset" || requestedMode === "change-password") {
+      const linkedEmail = params.get("email") ?? "";
+      const linkedCode = (params.get("code") ?? "").replace(/\D/g, "").slice(0, 6);
+      if (linkedEmail) setEmail(linkedEmail);
+      if (linkedCode) setCode(linkedCode);
+      setSentTo(linkedEmail);
+      setMode(requestedMode);
+      setPhase("reset");
+    }
+  }, []);
 
   function openReset() {
     setError(null);
@@ -128,7 +146,7 @@ export default function LoginPage() {
       setNotice(
         data.code === "email_failed"
           ? "The code could not be sent. Try sending it again in a moment."
-          : "If an account exists for this email, a code is on its way — and it stays valid for 15 minutes.",
+          : "If an account exists for this email, an email with a Change password button is on its way — and it stays valid for 15 minutes.",
       );
       setSentTo(email.trim());
       setCooldown(RESEND_COOLDOWN);
@@ -246,18 +264,22 @@ export default function LoginPage() {
 
   return (
     <AuthShell
-      eyebrow={phase === "login" ? "Sign in" : "Reset password"}
+      eyebrow={phase === "login" ? "Sign in" : mode === "change-password" ? "Password change" : "Reset password"}
       title={
         phase === "login"
           ? "Welcome back"
           : phase === "done"
             ? "Password updated"
-            : "Recover your password"
+            : mode === "change-password"
+              ? "Choose a new password"
+              : "Recover your password"
       }
       lede={
         phase === "login"
           ? "Use the email your student government registered for you."
-          : "We will email a code to prove it is really you, then you can set a new password."
+          : mode === "change-password"
+            ? "Your email confirmed the change. Enter a new password below."
+            : "We will email a code to prove it is really you, then you can set a new password."
       }
       footer={footer}
     >
@@ -332,7 +354,7 @@ export default function LoginPage() {
           ) : null}
 
           <Button type="submit" size="lg" disabled={busy} className="w-full">
-            {busy ? "Sending…" : "Send me a code"}
+            {busy ? "Sending…" : "Email me a reset button"}
           </Button>
         </form>
       ) : phase === "reset" ? (
