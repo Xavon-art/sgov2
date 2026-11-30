@@ -1,18 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useOutletContext } from "react-router-dom";
+import React, { useEffect, useEffectEvent, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   ArrowRight,
   Calendar,
   ClipboardList,
   FilePlus2,
-  Megaphone,
-  MessageSquareWarning,
-  Wallet,
   RefreshCw,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
-import type { AppOutletContext } from "../AppLayout";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 
@@ -56,11 +52,6 @@ type Period = {
   endsOn: string;
   status: string;
   isDefault?: boolean;
-  totalAmount?: number;
-  allocatedTotal?: number;
-  committedTotal?: number;
-  spentTotal?: number;
-  daysLeft?: number;
 };
 
 type CouncilCard = {
@@ -94,6 +85,7 @@ type ProposalItem = {
 type OverviewData = {
   ok: boolean;
   scope: "organization" | "unit";
+  periods: Period[];
   period: Period | null;
   totals: {
     proposals: number;
@@ -116,30 +108,21 @@ type OverviewData = {
 
 export const OverviewPage: React.FC = () => {
   const navigate = useNavigate();
-  const { globalSearch } = (useOutletContext<AppOutletContext>() as AppOutletContext) ?? {
-    globalSearch: "",
-  };
-  const { announcements, pushToast, triggerRefresh } = useAuth();
+  const { pushToast, triggerRefresh } = useAuth();
   const portal = usePortal();
-  const {
-    councils,
-    isUsg,
-    isReadOnlyView,
-    effectiveCouncilId,
-    ownCouncil,
-    viewedCouncil,
-    can,
-  } = useScope();
+  const { isUsg, isReadOnlyView, ownCouncil, viewedCouncil, can } = useScope();
 
   const [data, setData] = useState<OverviewData | null>(null);
+  const [periodId, setPeriodId] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useEffectEvent(async (nextPeriodId?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/overview", { cache: "no-store" });
+      const query = nextPeriodId ? `?periodId=${encodeURIComponent(nextPeriodId)}` : "";
+      const res = await fetch(`/api/overview${query}`, { cache: "no-store" });
       const payload = (await res.json().catch(() => ({}))) as OverviewData & { message?: string };
       if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to load the overview.");
       setData(payload);
@@ -148,30 +131,41 @@ export const OverviewPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  });
 
   useEffect(() => {
-    void load();
-  }, [load, portal.pollTick]);
+    const timer = setTimeout(() => {
+      void load(periodId || undefined);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [periodId, portal.pollTick]);
 
   const totals = data?.totals;
   const period = data?.period ?? null;
+  const periods = data?.periods ?? [];
   const councilsData = data?.councils ?? [];
   const upcomingEvents = data?.upcomingEvents ?? [];
   const recentProposals = data?.recentProposals ?? [];
-  const periods: Period[] = [];
 
-  const activeCouncil = isReadOnlyView ? viewedCouncil : ownCouncil;
-  const showLsgView = !isUsg || isReadOnlyView;
+  // A USG account previewing a council gets an organization-scoped payload:
+  // there is no councilId API parameter in this slice, so never present those
+  // university totals as if they belonged to the council.
+  const readOnlyCouncilView = Boolean(
+    portal.viewingCouncilId && isReadOnlyView && data?.scope !== "unit",
+  );
+  const showLsgView = !isUsg || (isReadOnlyView && !readOnlyCouncilView);
+  const activeCouncil = showLsgView ? (isReadOnlyView ? viewedCouncil : ownCouncil) : null;
+  const budgetLabel = period?.label ?? "Current budget period";
 
   const handleRefresh = () => {
-    void load();
+    // Session-derived announcements and permissions live outside this fetch.
+    triggerRefresh();
     pushToast("Overview refreshed", "Showing the latest data.", "info");
   };
 
   if (loading && !data) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" aria-busy="true">
         <div className="h-16 bg-white rounded-[16px] hairline-border animate-pulse" />
         <div className="h-32 bg-white rounded-[16px] hairline-border animate-pulse" />
         <div className="h-64 bg-white rounded-[16px] hairline-border animate-pulse" />
@@ -186,15 +180,13 @@ export const OverviewPage: React.FC = () => {
         <button
           type="button"
           onClick={handleRefresh}
-          className="mt-3 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F]"
+          className="mt-3 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
         >
           Try again
         </button>
       </div>
     );
   }
-
-  const announcement = announcements[0] ?? null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -212,11 +204,11 @@ export const OverviewPage: React.FC = () => {
           </div>
           <p className="text-[13px] text-[#4A6580] mt-1">
             {showLsgView
-              ? `${activeCouncil?.name ?? "Local Student Government"} · A.Y. 2026–2027`
+              ? `${activeCouncil?.name ?? "Local Student Government"} · ${budgetLabel}`
               : "University-wide dashboard for the USG office."}
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap no-print">
           <button
             type="button"
             onClick={handleRefresh}
@@ -225,7 +217,7 @@ export const OverviewPage: React.FC = () => {
             <RefreshCw className="w-4 h-4" />
             <span>Refresh</span>
           </button>
-          {can.createDraft && !showLsgView ? null : can.createDraft && (
+          {showLsgView && can.createDraft && (
             <button
               type="button"
               onClick={() => navigate("/app/submissions/new")}
@@ -238,18 +230,36 @@ export const OverviewPage: React.FC = () => {
         </div>
       </div>
 
-      {announcement && (
-        <div className="bg-white rounded-[16px] hairline-border px-4 py-3 flex items-start justify-between gap-3 border-l-4 border-l-[#16324F]">
-          <div className="flex items-start gap-2.5">
-            <Megaphone className="w-4 h-4 text-[#A8822F] mt-0.5 shrink-0" />
-            <div>
-              <p className="text-[13px] font-semibold text-[#0D2135]">USG Advisory: {announcement.title}</p>
-              <p className="text-[12px] text-[#4A6580] mt-0.5">{announcement.message}</p>
-            </div>
-          </div>
-          <span className="text-[11px] text-[#7D8EA1] shrink-0">
-            {formatShortDate(announcement.createdAt)}
+      {readOnlyCouncilView && (
+        <div className="bg-white rounded-[16px] hairline-border px-4 py-3 flex items-start gap-2.5 border-l-4 border-l-[#C9A24B]">
+          <AlertCircle className="w-4 h-4 text-[#A8822F] mt-0.5 shrink-0" />
+          <p className="text-[12px] text-[#4A6580]">
+            Read-only council view · the figures below are university-wide. Open the report scorecard for
+            council-level detail.
+          </p>
+        </div>
+      )}
+
+      {periods.length > 1 && (
+        <div className="flex items-center gap-2 flex-wrap no-print" aria-label="Budget period">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7D8EA1]">
+            Budget period
           </span>
+          {periods.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setPeriodId(item.id)}
+              aria-pressed={period?.id === item.id}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                period?.id === item.id
+                  ? "bg-[#16324F] text-white"
+                  : "bg-white hairline-border text-[#4A6580] hover:bg-[#F4F2EA]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -259,20 +269,20 @@ export const OverviewPage: React.FC = () => {
             {
               label: "Proposals",
               value: totals.proposals,
-              sublabel: `${totals.approved} approved · ${totals.pending} pending`,
+              sublabel: `All time · ${totals.approved} approved · ${totals.pending} pending`,
               accent: "default",
             },
             {
               label: "Budget",
               value: formatPhp(totals.spent),
-              sublabel: `${formatPhp(totals.allocated)} allocated · ${totals.utilization}% used`,
+              sublabel: `${budgetLabel} · ${formatPhp(totals.allocated)} allocated · ${totals.utilization}% used`,
               accent: "brass",
               progressPct: totals.utilization,
             },
             {
               label: "Events",
               value: totals.events,
-              sublabel: `${totals.upcomingEvents} upcoming`,
+              sublabel: `All time · ${totals.upcomingEvents} upcoming`,
               accent: "default",
             },
             {
@@ -282,107 +292,48 @@ export const OverviewPage: React.FC = () => {
               accent: totals.unreadNotifications > 0 ? "danger" : "success",
             },
           ]}
-          caption={
-            period ? `${period.label}` : ""
-          }
+          caption={`Proposal and event counts are all time · budget is ${budgetLabel}`}
         />
       )}
 
-      {isUsg && !isReadOnlyView && totals ? (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-3.5 hairline-b flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-[15px] font-semibold text-[#0D2135]">Council status</h2>
-              <p className="text-[11px] text-[#7D8EA1]">All LSG councils under your umbrella.</p>
-            </div>
+      {isUsg && !isReadOnlyView && councilsData.length > 0 && (
+        <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Council scorecard</h2>
+            <p className="text-[11px] text-[#7D8EA1] mt-1">
+              {councilsData.length} councils · proposal and event counts all time · budget for {budgetLabel}.
+            </p>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-[12px]">
-              <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
-                <tr>
-                  <th className="text-left font-semibold px-5 py-2.5">Council</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Proposals</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Pending</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Allocated</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Spent</th>
-                  <th className="text-right font-semibold px-3 py-2.5">Remaining</th>
-                  <th className="text-right font-semibold px-5 py-2.5">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[rgba(22,50,79,0.06)]">
-                {councilsData.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-5 py-8 text-center text-[#7D8EA1]">
-                      No council data available for this period.
-                    </td>
-                  </tr>
-                ) : (
-                  councilsData.map((council) => (
-                    <tr key={council.unitId} className="hover:bg-[#FAFAF7] transition-colors">
-                      <td className="px-5 py-3">
-                        <p className="font-semibold text-[#0D2135]">{council.unitName}</p>
-                        <p className="text-[11px] text-[#7D8EA1]">
-                          {[council.campusName, council.unitType].filter(Boolean).join(" · ") || "—"}
-                        </p>
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{council.proposals}</td>
-                      <td className="px-3 py-3 text-right tabular-nums text-[#4F7A5A]">{council.approved}</td>
-                      <td className="px-3 py-3 text-right tabular-nums text-[#A8822F]">{council.pending}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{formatPhp(council.allocated)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{formatPhp(council.spent)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{formatPhp(council.remaining)}</td>
-                      <td className="px-5 py-3 text-right">
-                        <Link
-                          to="/app/budget"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
-                        >
-                          <Wallet className="w-3 h-3" />
-                          View
-                        </Link>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <Link
+            to="/app/reports"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[8px] hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer no-print"
+          >
+            View full report
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
         </section>
-      ) : showLsgView && totals ? (
-        <section className="bg-white rounded-[16px] hairline-border p-5">
-          <h2 className="text-[15px] font-semibold text-[#0D2135]">Your council this period</h2>
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: "Proposals", value: String(totals.proposals) },
-              { label: "Approved", value: String(totals.approved) },
-              { label: "Pending", value: String(totals.pending) },
-              { label: "Alerts", value: String(totals.unreadNotifications) },
-            ].map((item) => (
-              <div key={item.label} className="rounded-[10px] bg-[#FAFAF7] hairline-border px-3 py-2.5">
-                <p className="text-[10px] uppercase tracking-wider text-[#7D8EA1] font-semibold">
-                  {item.label}
-                </p>
-                <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums mt-0.5">{item.value}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
           <div className="px-5 py-3.5 flex items-center gap-2 border-b border-[rgba(22,50,79,0.08)]">
             <Calendar className="w-4 h-4 text-[#16324F]" />
             <h2 className="text-[14px] font-semibold text-[#0D2135]">Upcoming events</h2>
+            <span className="ml-auto text-[11px] text-[#7D8EA1]">All time</span>
           </div>
           {upcomingEvents.length === 0 ? (
             <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">No upcoming events.</p>
           ) : (
             <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
               {upcomingEvents.map((event) => (
-                <li key={event.id} className="px-5 py-3">
-                  <p className="text-[12px] font-semibold text-[#0D2135]">{event.title}</p>
-                  <p className="text-[11px] text-[#7D8EA1]">{formatShortDate(event.eventDate)}</p>
+                <li key={event.id}>
+                  <Link
+                    to="/app/events"
+                    className="block px-5 py-3 hover:bg-[#FAFAF7] transition-colors cursor-pointer"
+                  >
+                    <p className="text-[12px] font-semibold text-[#0D2135]">{event.title}</p>
+                    <p className="text-[11px] text-[#7D8EA1]">{formatShortDate(event.eventDate)}</p>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -393,18 +344,24 @@ export const OverviewPage: React.FC = () => {
           <div className="px-5 py-3.5 flex items-center gap-2 border-b border-[rgba(22,50,79,0.08)]">
             <ClipboardList className="w-4 h-4 text-[#16324F]" />
             <h2 className="text-[14px] font-semibold text-[#0D2135]">Recent proposals</h2>
+            <span className="ml-auto text-[11px] text-[#7D8EA1]">All time</span>
           </div>
           {recentProposals.length === 0 ? (
             <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">No proposals yet.</p>
           ) : (
             <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
               {recentProposals.map((proposal) => (
-                <li key={proposal.id} className="px-5 py-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-semibold text-[#0D2135] truncate">{proposal.title}</p>
-                    <p className="text-[11px] text-[#7D8EA1]">{formatShortDate(proposal.createdAt ?? "")}</p>
-                  </div>
-                  <StatusPill status={proposalPill(proposal.status)} />
+                <li key={proposal.id}>
+                  <Link
+                    to={`/app/submissions/${proposal.id}`}
+                    className="px-5 py-3 flex items-start justify-between gap-3 hover:bg-[#FAFAF7] transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-semibold text-[#0D2135] truncate">{proposal.title}</p>
+                      <p className="text-[11px] text-[#7D8EA1]">{formatShortDate(proposal.createdAt ?? "")}</p>
+                    </div>
+                    <StatusPill status={proposalPill(proposal.status)} />
+                  </Link>
                 </li>
               ))}
             </ul>

@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { useRealtimeSignals } from '@/lib/realtime';
 import { useAuth, usePortal, useScope } from '../PortalContext';
 
 import {
@@ -146,6 +147,10 @@ export const GovernmentStructurePage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
+  // A structure change from another account must refresh this page as well as
+  // the portal snapshot. The Inbox-style signal carries only a kind.
+  useRealtimeSignals(user?.id ?? null, ['structure'], () => setTick((t) => t + 1));
+
   const loadList = useCallback(async () => {
     setLoadingList(true);
     try {
@@ -187,47 +192,54 @@ export const GovernmentStructurePage: React.FC = () => {
     [navigate, pushToast]
   );
 
+  // Editor initialization is deliberately separate from background refresh:
+  // reloading a draft on a tick/signal would discard unsaved edits.
   useEffect(() => {
+    if (!isEditorView) return;
     const timer = setTimeout(() => {
-      if (isEditorView) {
-        if (isEditMode && id) {
-          api.structures
-            .get(id)
-            .then((res) => {
-              setStructId(res.structure.id);
-              setTitle(res.structure.title);
-              setAcademicYear(res.structure.academicYear);
-              setSummary(res.structure.summary);
-              setRootNode(res.structure.rootNode);
-              setSupportingDocs(res.documents);
-              setEditingStatus(res.structure.status);
-            })
-            .catch((err) => {
-              pushToast(
-                err instanceof ApiError ? err.message : 'Unable to load draft.',
-                undefined,
-                'error'
-              );
-              navigate('/app/government-structure');
-            });
-        } else {
-          setStructId(`str-${Date.now()}`);
-          setTitle('');
-          setAcademicYear('2026-2027');
-          setSummary('');
-          setUpdateNote('');
-          setRootNode(createEmptyNode(isUsg ? 'USG President' : 'LSG President'));
-          setSupportingDocs([]);
-          setEditingStatus('Draft');
-        }
-      } else if (isDetailView && id) {
-        loadDetail(id);
+      if (isEditMode && id) {
+        api.structures
+          .get(id)
+          .then((res) => {
+            setStructId(res.structure.id);
+            setTitle(res.structure.title);
+            setAcademicYear(res.structure.academicYear);
+            setSummary(res.structure.summary);
+            setRootNode(res.structure.rootNode);
+            setSupportingDocs(res.documents);
+            setEditingStatus(res.structure.status);
+          })
+          .catch((err) => {
+            pushToast(
+              err instanceof ApiError ? err.message : 'Unable to load draft.',
+              undefined,
+              'error'
+            );
+            navigate('/app/government-structure');
+          });
       } else {
-        loadList();
+        setStructId(`str-${Date.now()}`);
+        setTitle('');
+        setAcademicYear('2026-2027');
+        setSummary('');
+        setUpdateNote('');
+        setRootNode(createEmptyNode(isUsg ? 'USG President' : 'LSG President'));
+        setSupportingDocs([]);
+        setEditingStatus('Draft');
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [isEditorView, isEditMode, isDetailView, id, isUsg, loadDetail, loadList, navigate, pushToast]);
+  }, [isEditorView, isEditMode, id, isUsg, navigate, pushToast]);
+
+  // List and detail views reload on the 30s tick and on a structure signal.
+  useEffect(() => {
+    if (isEditorView) return;
+    const timer = setTimeout(() => {
+      if (isDetailView && id) loadDetail(id);
+      else loadList();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isEditorView, isDetailView, id, loadDetail, loadList, tick]);
 
   const councilNameMap = useMemo(() => {
     const map = new Map<string, string>();

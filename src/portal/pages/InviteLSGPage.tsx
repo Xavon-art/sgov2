@@ -64,7 +64,7 @@ type UnitRow = {
 };
 
 export const InviteLSGPage: React.FC = () => {
-  const { pushToast, triggerRefresh } = useAuth();
+  const { pushToast, pollTick } = useAuth();
   const navigate = useNavigate();
 
   const [invites, setInvites] = useState<InviteRow[]>([]);
@@ -101,9 +101,11 @@ export const InviteLSGPage: React.FC = () => {
     }
   }, [pushToast]);
 
+  // `triggerRefresh` is stable, so depending on it never refetches. pollTick
+  // changes on the 60s fallback and on invite/unit signals from PortalContext.
   useEffect(() => {
-    load();
-  }, [load, triggerRefresh]);
+    void load();
+  }, [load, pollTick]);
 
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();

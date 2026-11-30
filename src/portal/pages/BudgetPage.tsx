@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CalendarClock,
   Check,
+  ListChecks,
   Pencil,
   Plus,
   Receipt,
@@ -52,6 +54,9 @@ type BudgetRow = {
   unitType?: string;
   campusName?: string;
   periodLabel?: string;
+  eventId?: string | null;
+  eventTitle?: string | null;
+  eventDate?: string | null;
   title: string;
   status: string;
   requestedTotal: number;
@@ -59,6 +64,16 @@ type BudgetRow = {
   spent?: number;
   decisionRemark?: string | null;
   createdAt: string;
+};
+
+type UpcomingEvent = {
+  id: string;
+  title: string;
+  date?: string;
+  eventDate?: string;
+  venue?: string | null;
+  honorStatus?: string;
+  status?: string;
 };
 
 type ExpenseRow = {
@@ -107,8 +122,16 @@ type LineItem = { label: string; quantity: string; unitCost: string };
 type RequestForm = {
   title: string;
   justification: string;
+  unitId: string;
   items: LineItem[];
 };
+
+type BulkForm = {
+  note: string;
+  amounts: Record<string, string>;
+};
+
+type FilingState = "none" | "pending" | "approved";
 
 type DecisionKind = "approved" | "returned" | "rejected";
 
@@ -132,6 +155,11 @@ function formatDate(iso: string | null | undefined): string {
 
 function toDateInput(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+function todayInput(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 function statusLabel(status: string): string {
@@ -177,15 +205,31 @@ function pillFor(status: string): PillVariant {
   return known.includes(label as PillVariant) ? (label as PillVariant) : "Received";
 }
 
+/** Mirrors the event page: only honored, non-cancelled events are upcoming. */
+function isOnCalendar(event: UpcomingEvent): boolean {
+  if (event.status === "cancelled" || event.status === "rejected" || event.honorStatus === "not_honored") {
+    return false;
+  }
+  if (event.honorStatus === "pending") return false;
+  return event.honorStatus === "honored" || event.status === "honored";
+}
+
+function filingLabel(state: FilingState): string {
+  if (state === "approved") return "Request approved";
+  if (state === "pending") return "Request pending";
+  return "No request yet";
+}
+
 const inputClass =
   "mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40";
 
 export const BudgetPage: React.FC = () => {
   const { pushToast } = useAuth();
   const portal = usePortal();
-  const { isUsg } = useScope();
+  const { isUsg, councils } = useScope();
 
   const [data, setData] = useState<Overview | null>(null);
+  const [events, setEvents] = useState<UpcomingEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string>("");
@@ -195,7 +239,9 @@ export const BudgetPage: React.FC = () => {
   const [poolForm, setPoolForm] = useState<PoolForm | null>(null);
   const [allocTarget, setAllocTarget] = useState<{ unitId: string; unitName: string; amount: string; allocated: number } | null>(null);
   const [allocNote, setAllocNote] = useState("");
+  const [bulkForm, setBulkForm] = useState<BulkForm | null>(null);
   const [requestForm, setRequestForm] = useState<RequestForm | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [decisionTarget, setDecisionTarget] = useState<{ budget: BudgetRow; kind: DecisionKind } | null>(null);
   const [decisionAmount, setDecisionAmount] = useState("");
   const [decisionRemark, setDecisionRemark] = useState("");
@@ -226,6 +272,21 @@ export const BudgetPage: React.FC = () => {
     void load(periodId || undefined);
   }, [load, periodId, portal.pollTick]);
 
+  const loadEvents = useCallback(async () => {
+    try {
+      const res = await fetch("/api/events", { cache: "no-store" });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; events?: UpcomingEvent[]; message?: string };
+      if (!res.ok || !payload.ok) return;
+      setEvents(Array.isArray(payload.events) ? payload.events : []);
+    } catch {
+      setEvents([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEvents();
+  }, [loadEvents, portal.pollTick]);
+
   const period = data?.period ?? null;
   const periods = data?.periods ?? [];
   const budgets = data?.budgets ?? [];
@@ -233,10 +294,30 @@ export const BudgetPage: React.FC = () => {
   const expenses = data?.expenses ?? [];
   const summary = data?.summary;
 
-  const allocatableUnits = useMemo(
-    () => (isUsg ? units.filter((unit) => unit.unitType !== "usg") : units),
-    [isUsg, units],
+  // USG is a valid allocation target too: the RPC already accepts its root unit.
+  const allocatableUnits = units;
+
+  const todayKey = todayInput();
+  const periodOpen = Boolean(
+    period &&
+      period.status === "open" &&
+      todayKey >= period.startsOn.slice(0, 10) &&
+      todayKey <= period.endsOn.slice(0, 10),
   );
+
+  const requestableUnits = useMemo(() => {
+    const fromCouncils = councils
+      .filter((council) => council.type === "lsg")
+      .map((council) => ({ unitId: council.id, unitName: council.name }));
+    const known = new Set(fromCouncils.map((unit) => unit.unitId));
+    for (const unit of units) {
+      if (unit.unitId && !known.has(unit.unitId)) {
+        known.add(unit.unitId);
+        fromCouncils.push({ unitId: unit.unitId, unitName: unit.unitName ?? unit.campusName ?? "Council" });
+      }
+    }
+    return fromCouncils;
+  }, [councils, units]);
 
   const pending = useMemo(
     () => budgets.filter((item) => item.status === "under_review" || item.status === "submitted" || item.status === "returned"),
@@ -250,14 +331,26 @@ export const BudgetPage: React.FC = () => {
     return budgets.filter((item) => item.status === "rejected" || item.status === "declined");
   }, [budgets, filter, pending]);
 
-  const upcomingEvents = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return [...portal.events]
-      .filter((event) => new Date(event.date) >= today)
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-      .slice(0, 5);
-  }, [portal.events]);
+  const filingByEvent = useMemo(() => {
+    const map = new Map<string, FilingState>();
+    for (const budget of budgets) {
+      if (!budget.eventId) continue;
+      if (budget.status === "approved") {
+        map.set(budget.eventId, "approved");
+      } else if (map.get(budget.eventId) !== "approved") {
+        map.set(budget.eventId, "pending");
+      }
+    }
+    return map;
+  }, [budgets]);
+
+  const upcomingEvents = useMemo(() =>
+    events
+      .filter((event) => isOnCalendar(event))
+      .map((event) => ({ ...event, day: String(event.date ?? event.eventDate ?? "").slice(0, 10) }))
+      .filter((event) => event.day >= todayKey)
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .slice(0, 5), [events, todayKey]);
 
   const allocatedPct = summary && summary.totalAmount > 0
     ? Math.round((summary.allocatedTotal / summary.totalAmount) * 100)
@@ -365,10 +458,57 @@ export const BudgetPage: React.FC = () => {
     }
   };
 
+  const openBulk = () => {
+    if (!period) return;
+    setBulkForm({
+      note: "",
+      amounts: Object.fromEntries(
+        allocatableUnits.map((unit) => [unit.unitId, String(unit.allocated ?? 0)]),
+      ),
+    });
+  };
+
+  const saveBulk = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!bulkForm || !period) return;
+    if (bulkForm.note.trim().length < 2) {
+      pushToast("Add a note", "Write a short note explaining the allocations.", "error");
+      return;
+    }
+    const items = allocatableUnits.map((unit) => ({
+      unitId: unit.unitId,
+      amount: Number(bulkForm.amounts[unit.unitId] ?? unit.allocated ?? 0),
+    }));
+    if (items.some((item) => !Number.isFinite(item.amount) || item.amount < 0)) {
+      pushToast("Check the amounts", "Every allocation must be zero or more.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/budget/allocations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ periodId: period.id, note: bulkForm.note.trim(), items }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; updated?: number };
+      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to save the allocations.");
+      pushToast("Allocations saved", `${payload.updated ?? items.length} units updated for ${period.label}.`, "success");
+      setBulkForm(null);
+      void load(period.id);
+      portal.triggerRefresh();
+    } catch (err) {
+      pushToast("Could not save allocations", err instanceof Error ? err.message : "Try again.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const openRequest = () => {
+    setFormError(null);
     setRequestForm({
       title: "",
       justification: "",
+      unitId: units[0]?.unitId || requestableUnits[0]?.unitId || "",
       items: [{ label: "", quantity: "1", unitCost: "0" }],
     });
   };
@@ -400,7 +540,7 @@ export const BudgetPage: React.FC = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          unitId: units[0]?.unitId,
+          unitId: requestForm.unitId || undefined,
           periodId: period.id,
           title: requestForm.title,
           justification: requestForm.justification,
@@ -411,10 +551,13 @@ export const BudgetPage: React.FC = () => {
       if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to file the request.");
       pushToast("Request filed", `${formatPhp(requestTotal)} is now waiting for USG review.`, "success");
       setRequestForm(null);
+      setFormError(null);
       void load(period.id);
       portal.triggerRefresh();
     } catch (err) {
-      pushToast("Could not file request", err instanceof Error ? err.message : "Try again.", "error");
+      const message = err instanceof Error ? err.message : "Try again.";
+      setFormError(message);
+      pushToast("Could not file request", message, "error");
     } finally {
       setSaving(false);
     }
@@ -536,6 +679,15 @@ export const BudgetPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={openBulk}
+                disabled={!period}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] disabled:opacity-50 cursor-pointer"
+              >
+                <ListChecks className="w-4 h-4" />
+                <span>Bulk allocate</span>
+              </button>
+              <button
+                type="button"
                 onClick={openUsgExpense}
                 disabled={!period}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
@@ -548,7 +700,8 @@ export const BudgetPage: React.FC = () => {
             <button
               type="button"
               onClick={openRequest}
-              disabled={!period || period.status !== "open"}
+              disabled={!periodOpen}
+              title={period && !periodOpen ? "The budget period is closed or outside its window." : undefined}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -671,9 +824,9 @@ export const BudgetPage: React.FC = () => {
                   ]
             }
             caption={
-              period.status === "open"
+              periodOpen
                 ? `Requests close on ${formatDate(period.endsOn)}.`
-                : `This period is ${period.status}. New requests are paused.`
+                : `This period is ${period.status} or outside its window. New requests are paused.`
             }
           />
 
@@ -739,19 +892,35 @@ export const BudgetPage: React.FC = () => {
                     <p className="mt-3 text-[12px] text-[#7D8EA1]">No events scheduled yet.</p>
                   ) : (
                     <ul className="mt-3 space-y-2.5">
-                      {upcomingEvents.map((event) => (
-                        <li key={event.id} className="rounded-[10px] bg-white/70 px-3 py-2">
-                          <p className="text-[12px] font-semibold text-[#0D2135] leading-snug">{event.title}</p>
-                          <p className="text-[11px] text-[#7D8EA1] mt-0.5">
-                            {formatDate(event.date)}
-                            {event.venue ? ` · ${event.venue}` : ""}
-                          </p>
-                        </li>
-                      ))}
+                      {upcomingEvents.map((event) => {
+                        const state = filingByEvent.get(event.id) ?? "none";
+                        return (
+                          <li key={event.id} className="rounded-[10px] bg-white/70 px-3 py-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-[12px] font-semibold text-[#0D2135] leading-snug">{event.title}</p>
+                              <span
+                                className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${
+                                  state === "approved"
+                                    ? "bg-[#EAF2EC] text-[#4F7A5A]"
+                                    : state === "pending"
+                                      ? "bg-[#F7EFD8] text-[#A8822F]"
+                                      : "bg-[#F4F2EA] text-[#7D8EA1]"
+                                }`}
+                              >
+                                {filingLabel(state)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#7D8EA1] mt-0.5">
+                              {formatDate(event.day)}
+                              {event.venue ? ` · ${event.venue}` : ""}
+                            </p>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   <p className="mt-3 text-[10px] text-[#A8822F]">
-                    Consider reserving budget for these before the period closes.
+                    Only approved events are listed. File before {formatDate(period.endsOn)}.
                   </p>
                 </section>
               </div>
@@ -853,6 +1022,7 @@ export const BudgetPage: React.FC = () => {
                       <tr>
                         <th className="text-left font-semibold px-5 py-2.5">Request</th>
                         <th className="text-left font-semibold px-3 py-2.5">Council</th>
+                        <th className="text-left font-semibold px-3 py-2.5">Event</th>
                         <th className="text-right font-semibold px-3 py-2.5">Requested</th>
                         <th className="text-right font-semibold px-3 py-2.5">Approved</th>
                         <th className="text-left font-semibold px-3 py-2.5">Status</th>
@@ -862,7 +1032,7 @@ export const BudgetPage: React.FC = () => {
                     <tbody>
                       {visibleRequests.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-5 py-8 text-center text-[#7D8EA1]">
+                          <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
                             Nothing here yet.
                           </td>
                         </tr>
@@ -877,6 +1047,15 @@ export const BudgetPage: React.FC = () => {
                               </p>
                             </td>
                             <td className="px-3 py-3 text-[#4A6580]">{budget.unitName ?? "—"}</td>
+                            <td className="px-3 py-3 text-[#4A6580]">
+                              {budget.eventId ? (
+                                <span title={`Event ${budget.eventId}`}>
+                                  {budget.eventTitle ?? "Linked event"}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
                             <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
                             <td className="px-3 py-3 text-right tabular-nums">
                               {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
@@ -995,8 +1174,9 @@ export const BudgetPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={openRequest}
-                    disabled={period.status !== "open"}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#E7D3A1] disabled:opacity-50 text-[#0D2135] text-[11px] font-semibold"
+                    disabled={!periodOpen}
+                    title={!periodOpen ? "The budget period is closed or outside its window." : undefined}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#E7D3A1] disabled:opacity-50 text-[#0D2135] text-[11px] font-semibold cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     New request
@@ -1007,6 +1187,7 @@ export const BudgetPage: React.FC = () => {
                     <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
                       <tr>
                         <th className="text-left font-semibold px-5 py-2.5">Request</th>
+                        <th className="text-left font-semibold px-3 py-2.5">Event</th>
                         <th className="text-right font-semibold px-3 py-2.5">Requested</th>
                         <th className="text-right font-semibold px-3 py-2.5">Approved</th>
                         <th className="text-right font-semibold px-3 py-2.5">Spent</th>
@@ -1017,7 +1198,7 @@ export const BudgetPage: React.FC = () => {
                     <tbody>
                       {budgets.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-5 py-8 text-center text-[#7D8EA1]">
+                          <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
                             No requests yet. File one to get started.
                           </td>
                         </tr>
@@ -1030,6 +1211,15 @@ export const BudgetPage: React.FC = () => {
                                 Filed {formatDate(budget.createdAt)}
                                 {budget.decisionRemark ? ` · ${budget.decisionRemark}` : ""}
                               </p>
+                            </td>
+                            <td className="px-3 py-3 text-[#4A6580]">
+                              {budget.eventId ? (
+                                <span title={`Event ${budget.eventId}`}>
+                                  {budget.eventTitle ?? "Linked event"}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
                             </td>
                             <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
                             <td className="px-3 py-3 text-right tabular-nums">
@@ -1245,6 +1435,75 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
+      {bulkForm && period && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <form onSubmit={saveBulk} className="w-full max-w-[480px] bg-white rounded-[16px] hairline-border max-h-[90vh] overflow-y-auto p-5 space-y-3">
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#0D2135]">Bulk allocations</h2>
+                <p className="text-[11px] text-[#7D8EA1]">
+                  Set every allocation for {period.label} in one pass. Pool: {formatPhp(summary?.totalAmount)}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setBulkForm(null)} className="p-1 text-[#7D8EA1] hover:text-[#0D2135]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-64 overflow-y-auto rounded-[8px] hairline-border divide-y divide-[rgba(22,50,79,0.06)]">
+              {allocatableUnits.map((unit) => (
+                <label key={unit.unitId} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-[12px] font-semibold text-[#0D2135]">
+                    {unit.unitName ?? unit.campusName ?? "Council"}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={bulkForm.amounts[unit.unitId] ?? ""}
+                    onChange={(event) =>
+                      setBulkForm({
+                        ...bulkForm,
+                        amounts: { ...bulkForm.amounts, [unit.unitId]: event.target.value },
+                      })
+                    }
+                    className="w-32 px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA] text-right tabular-nums"
+                  />
+                </label>
+              ))}
+              {allocatableUnits.length === 0 && (
+                <p className="px-3 py-4 text-center text-[12px] text-[#7D8EA1]">No units are available yet.</p>
+              )}
+            </div>
+            <label className="block text-[11px] font-semibold text-[#4A6580]">
+              Note
+              <input
+                required
+                value={bulkForm.note}
+                onChange={(event) => setBulkForm({ ...bulkForm, note: event.target.value })}
+                className={inputClass}
+                placeholder="Why these amounts?"
+              />
+            </label>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBulkForm(null)}
+                className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
+              >
+                {saving ? "Saving…" : "Save allocations"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {requestForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
           <form
@@ -1262,6 +1521,26 @@ export const BudgetPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {formError && (
+              <div className="flex items-start gap-2 rounded-[8px] bg-[#FBEAEA] px-3 py-2 text-[11px] text-[#A64545]">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
+            {requestableUnits.length > 0 && (
+              <label className="block text-[11px] font-semibold text-[#4A6580]">
+                Request for
+                <select
+                  value={requestForm.unitId}
+                  onChange={(event) => setRequestForm({ ...requestForm, unitId: event.target.value })}
+                  className={inputClass}
+                >
+                  {requestableUnits.map((unit) => (
+                    <option key={unit.unitId} value={unit.unitId}>{unit.unitName}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block text-[11px] font-semibold text-[#4A6580]">
               Title
               <input

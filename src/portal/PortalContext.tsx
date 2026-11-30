@@ -151,9 +151,21 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   // Realtime: whenever Supabase signals a change for this account, refresh the portal snapshot.
   // Messages are deliberately excluded -- the Inbox subscribes to those itself, and
   // reloading the whole session on every chat message made the app look like it refreshed.
+  // Admin kinds (audit/compliance/alert_settings) are produced for USG-side accounts only.
   useRealtimeSignals(
     snapshot.user.id || null,
-    ["notification", "structure", "task", "budget", "event", "invite", "unit"],
+    [
+      "notification",
+      "structure",
+      "task",
+      "budget",
+      "event",
+      "invite",
+      "unit",
+      "audit",
+      "compliance",
+      "alert_settings",
+    ],
     triggerRefresh,
   );
 

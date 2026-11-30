@@ -251,119 +251,10 @@ export function registerSubmissionsRoute(app: Express): void {
   });
 }
 
-// ==================== BUDGET ====================
-export function registerBudgetRoute(app: Express): void {
-  app.get("/api/budget", async (req, res) => {
-    await authedHandler(req, res, async (token, account, role) => {
-      const url = new URL(`http://localhost${req.originalUrl}`);
-      const councilId = url.searchParams.get("councilId") || undefined;
-
-      // Try LSG budget dashboard first
-      let budgetResult: any = null;
-      if (account.accountKind === "lsg") {
-        budgetResult = await callRpc<RpcResult>("lsg_budget_dashboard", {
-          p_session_token: token,
-        });
-      }
-
-      return {
-        ok: true,
-        data: {
-          pool: {
-            id: "pool-1",
-            academicYear: "2026–2027",
-            periodType: "annual",
-            periodLabel: "A.Y. 2026–2027",
-            totalPool: budgetResult?.ok && budgetResult.periods
-              ? budgetResult.periods.reduce((sum: number, p: any) => sum + (p.total_amount || 0), 0)
-              : 0,
-            updatedBy: "System",
-            updatedAt: new Date().toISOString(),
-          },
-          budgets: [],
-          events: [],
-          eventRollups: [],
-          requests: [],
-          liquidations: [],
-          summary: {
-            totalPool: 0,
-            totalCouncilAllocated: 0,
-            totalEventAllocated: 0,
-            unallocatedPool: 0,
-            totalReleased: 0,
-            totalSpent: 0,
-            totalRemaining: 0,
-            overAllocated: false,
-          },
-        },
-      };
-    });
-  });
-
-  app.get("/api/budget/anomalies", async (_req, res) => {
-    res.json({ ok: true, data: { baselineAverage: 0, anomalies: [] } });
-  });
-
-  app.post("/api/budget/allocate", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget allocation not yet implemented on this server." });
-  });
-
-  app.post("/api/budget/requests", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget request creation not yet implemented on this server." });
-  });
-
-  app.post("/api/budget/requests/:id/decide", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget decision not yet implemented on this server." });
-  });
-
-  app.post("/api/budget/liquidations", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Liquidation logging not yet implemented on this server." });
-  });
-}
-
-// ==================== EVENTS ====================
-export function registerEventsRoute(app: Express): void {
-  app.get("/api/events", async (req, res) => {
-    await authedHandler(req, res, async (token, account, role) => {
-      // Try to get events from the portal dashboard tasks
-      const res2 = await callRpc<RpcResult & { tasks?: unknown }>("list_tasks", {
-        p_session_token: token,
-      });
-      if (!res2.ok) {
-        // Try unit tasks
-        const res3 = await callRpc<unknown>("list_unit_tasks", {
-          p_session_token: token,
-        });
-        const tasks = Array.isArray(res3) ? res3 : [];
-        const events = tasks.map((t: any) => ({
-          id: t.id,
-          councilId: t.unitId || account.unitId || "",
-          title: t.title || t.details || "Untitled Event",
-          description: t.details || "",
-          date: t.dueDate || new Date().toISOString().slice(0, 10),
-          venue: "",
-          scope: "council",
-          isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
-          allocatedBudget: 0,
-        }));
-        return { ok: true, data: { events } };
-      }
-      const tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
-      const events = tasks.map((t: any) => ({
-        id: t.id,
-        councilId: t.unitId || account.unitId || "",
-        title: t.title || t.details || "Untitled Event",
-        description: t.details || "",
-        date: t.dueDate || new Date().toISOString().slice(0, 10),
-        venue: "",
-        scope: "council",
-        isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
-        allocatedBudget: 0,
-      }));
-      return { ok: true, data: { events } };
-    });
-  });
-}
+// ==================== BUDGET / EVENTS ====================
+// The shadow compat handlers for /api/budget, /api/budget/requests*,
+// /api/budget/liquidations and /api/events were synthesized stubs that
+// overrode the real Next.js API routes. Those routes own these paths now.
 
 // ==================== ALERTS ====================
 export function registerAlertsRoute(app: Express): void {
@@ -1941,8 +1832,6 @@ export function registerInvitesRoute(app: Express): void {
 export function registerCompatRoutes(app: Express): void {
   registerHealthRoute(app);
   registerSubmissionsRoute(app);
-  registerBudgetRoute(app);
-  registerEventsRoute(app);
   registerAlertsRoute(app);
   registerComplianceRoute(app);
   registerAuditRoute(app);

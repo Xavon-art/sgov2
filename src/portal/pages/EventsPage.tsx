@@ -50,6 +50,16 @@ type Tab = "calendar" | "approvals" | "cancelled";
 
 type BudgetLine = { label: string; quantity: string; unitCost: string };
 
+type LinkedBudget = {
+  id: string;
+  title?: string;
+  status?: string;
+  requestedTotal?: number;
+  approvedTotal?: number | null;
+  decisionRemark?: string | null;
+  items?: Array<{ label?: string; subtotal?: number | string }>;
+};
+
 function php(value: number): string {
   return `₱${value.toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
 }
@@ -87,10 +97,31 @@ function eventTone(event: EventItem): { label: string; className: string } {
   if (event.honorStatus === "not_honored" || event.status === "rejected") {
     return { label: "Denied", className: "bg-[#FBEAEA] text-[#A64545]" };
   }
+  // Legacy rows can carry status='honored' with a stale pending honor column.
+  if (event.honorStatus === "honored" || event.status === "honored") {
+    return { label: "On calendar", className: "bg-[#EAF2EC] text-[#4F7A5A]" };
+  }
   if (event.honorStatus === "pending" || event.status === "claimed") {
     return { label: "Awaiting USG", className: "bg-[#F7EFD8] text-[#A8822F]" };
   }
-  return { label: "On calendar", className: "bg-[#EAF2EC] text-[#4F7A5A]" };
+  return { label: "Awaiting USG", className: "bg-[#F7EFD8] text-[#A8822F]" };
+}
+
+/**
+ * Legacy rows used `status='honored'` before `honor_status` existed. Both spellings
+ * count as approved, but a new LSG claim (or anything denied/cancelled) never does.
+ */
+function isOnCalendar(event: EventItem): boolean {
+  if (event.cancelledAt || event.status === "cancelled" || event.status === "rejected") return false;
+  if (event.honorStatus === "not_honored" || event.honorStatus === "pending") return false;
+  return event.honorStatus === "honored" || event.status === "honored";
+}
+
+function isPendingClaim(event: EventItem): boolean {
+  if (event.cancelledAt || event.status === "cancelled") return false;
+  if (event.honorStatus === "honored" || event.status === "honored") return false;
+  if (event.honorStatus === "not_honored" || event.status === "rejected") return false;
+  return event.honorStatus === "pending" || event.status === "claimed";
 }
 
 function scopeLabel(event: EventItem, councils: Array<{ id: string; shortName: string }>): string {
@@ -149,6 +180,9 @@ export const EventsPage: React.FC = () => {
   const [budgetTitle, setBudgetTitle] = useState("");
   const [budgetJustification, setBudgetJustification] = useState("");
   const [budgetLines, setBudgetLines] = useState<BudgetLine[]>([{ label: "", quantity: "1", unitCost: "" }]);
+  const [linkedBudget, setLinkedBudget] = useState<LinkedBudget | null>(null);
+  const [budgetLoading, setBudgetLoading] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -174,17 +208,19 @@ export const EventsPage: React.FC = () => {
     [events],
   );
   const pending = useMemo(
-    () => active.filter((event) => event.honorStatus === "pending" || event.status === "claimed"),
-    [active],
+    () =>
+      active.filter((event) => {
+        if (!isPendingClaim(event)) return false;
+        if (isUsg) return event.source !== "usg";
+        return event.unitId === effectiveCouncilId || event.createdBy === portal.user.id;
+      }),
+    [active, isUsg, effectiveCouncilId, portal.user.id],
   );
   const cancelled = useMemo(
     () => events.filter((event) => event.cancelledAt || event.status === "cancelled"),
     [events],
   );
-  const onCalendar = useMemo(
-    () => active.filter((event) => event.honorStatus !== "not_honored" && event.status !== "rejected"),
-    [active],
-  );
+  const onCalendar = useMemo(() => active.filter(isOnCalendar), [active]);
 
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -341,8 +377,30 @@ export const EventsPage: React.FC = () => {
     }
   };
 
+  /** Show an existing event-linked request before offering a second one. */
+  const openBudget = async (event: EventItem) => {
+    setBudgetTarget(event);
+    setBudgetTitle(`Budget for ${event.title}`);
+    setBudgetJustification("");
+    setBudgetLines([{ label: "", quantity: "1", unitCost: "" }]);
+    setLinkedBudget(null);
+    setBudgetError(null);
+    setBudgetLoading(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(event.id)}/budget`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not load the linked budget.");
+      setLinkedBudget(data.request ?? null);
+    } catch (error) {
+      setBudgetError(error instanceof Error ? error.message : "Try again.");
+    } finally {
+      setBudgetLoading(false);
+    }
+  };
+
   const submitBudget = async () => {
     if (!budgetTarget) return;
+    setBudgetError(null);
     const items = budgetLines
       .map((line) => ({
         label: line.label.trim(),
@@ -369,12 +427,15 @@ export const EventsPage: React.FC = () => {
       if (!res.ok || !data.ok) throw new Error(data.message || "Could not file the budget.");
       pushToast("Budget filed", `${php(Number(data.requestedTotal || 0))} is waiting for USG review.`, "success");
       setBudgetTarget(null);
+      setLinkedBudget(null);
       setBudgetLines([{ label: "", quantity: "1", unitCost: "" }]);
       setBudgetTitle("");
       setBudgetJustification("");
       await load();
     } catch (error) {
-      pushToast("Budget failed", error instanceof Error ? error.message : "Try again.", "error");
+      const message = error instanceof Error ? error.message : "Try again.";
+      setBudgetError(message);
+      pushToast("Budget failed", message, "error");
     } finally {
       setSaving(false);
     }
@@ -386,6 +447,25 @@ export const EventsPage: React.FC = () => {
   );
 
   const lsgCouncils = councils.filter((council) => council.type === "lsg");
+
+  // Match the RPC guards: cancel_event allows USG, the creator, or a member of
+  // the event's unit; submit_event_budget needs an LSG unit that owns the event.
+  const canCancel = (event: EventItem) =>
+    !event.cancelledAt &&
+    event.status !== "cancelled" &&
+    (isUsg || event.canEdit === true || event.createdBy === portal.user.id ||
+      Boolean(event.unitId && event.unitId === effectiveCouncilId));
+
+  const canRequestBudget = (event: EventItem) =>
+    !event.cancelledAt &&
+    event.status !== "cancelled" &&
+    event.status !== "rejected" &&
+    event.honorStatus !== "not_honored" &&
+    (isUsg || Boolean(event.unitId && event.unitId === effectiveCouncilId));
+
+  const budgetLocked = Boolean(
+    linkedBudget && !["rejected", "declined"].includes((linkedBudget.status ?? "").toLowerCase()),
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -420,7 +500,7 @@ export const EventsPage: React.FC = () => {
       <div className="flex items-center gap-1 border-b border-[rgba(22,50,79,0.1)]">
         {[
           { key: "calendar" as Tab, label: "Calendar" },
-          { key: "approvals" as Tab, label: `Approvals${pending.length ? ` (${pending.length})` : ""}` },
+          { key: "approvals" as Tab, label: `Proposals${pending.length ? ` (${pending.length})` : ""}` },
           { key: "cancelled" as Tab, label: "Cancelled" },
         ].map((item) => (
           <button
@@ -774,26 +854,26 @@ export const EventsPage: React.FC = () => {
                   </button>
                 </>
               )}
-              {!selected.cancelledAt && selected.status !== "cancelled" && (
+              {(canRequestBudget(selected) || canCancel(selected)) && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBudgetTarget(selected);
-                      setBudgetTitle(`Budget for ${selected.title}`);
-                      setBudgetLines([{ label: "", quantity: "1", unitCost: "" }]);
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
-                  >
-                    <Wallet className="w-3.5 h-3.5" /> Request budget
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setCancelTarget(selected); setCancelReason(""); }}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer"
-                  >
-                    <Ban className="w-3.5 h-3.5" /> Cancel event
-                  </button>
+                  {canRequestBudget(selected) && (
+                    <button
+                      type="button"
+                      onClick={() => void openBudget(selected)}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
+                    >
+                      <Wallet className="w-3.5 h-3.5" /> Request budget
+                    </button>
+                  )}
+                  {canCancel(selected) && (
+                    <button
+                      type="button"
+                      onClick={() => { setCancelTarget(selected); setCancelReason(""); }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5" /> Cancel event
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -1039,6 +1119,52 @@ export const EventsPage: React.FC = () => {
               </button>
             </div>
             <div className="px-5 py-4 space-y-3">
+              {budgetLoading && (
+                <p className="text-[12px] text-[#7D8EA1]">Checking for a linked budget request…</p>
+              )}
+              {budgetError && (
+                <div className="flex items-start gap-2 rounded-[8px] bg-[#FBEAEA] px-3 py-2 text-[11px] text-[#A64545]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{budgetError}</span>
+                </div>
+              )}
+              {linkedBudget && (
+                <div className="rounded-[10px] bg-[#F4F2EA] hairline-border p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase text-[#7D8EA1]">Linked budget request</p>
+                      <p className="text-[12px] font-semibold text-[#0D2135] mt-0.5">
+                        {linkedBudget.title || "Budget request"}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-semibold text-[#4A6580]">
+                      {linkedBudget.status ?? "In review"}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#4A6580] mt-1.5 tabular-nums">
+                    {php(Number(linkedBudget.requestedTotal ?? 0))} requested
+                    {linkedBudget.approvedTotal != null
+                      ? ` · ${php(Number(linkedBudget.approvedTotal))} approved`
+                      : ""}
+                  </p>
+                  {linkedBudget.decisionRemark && (
+                    <p className="text-[11px] text-[#4A6580] mt-1">{linkedBudget.decisionRemark}</p>
+                  )}
+                  <ul className="mt-1.5 space-y-0.5">
+                    {(linkedBudget.items ?? []).map((item, index) => (
+                      <li key={index} className="text-[11px] text-[#7D8EA1]">
+                        {item.label}
+                        {item.subtotal != null ? ` · ${php(Number(item.subtotal))}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[10px] text-[#A8822F] mt-2">
+                    {budgetLocked
+                      ? "This event already has an active request. Decide it in the budget page before filing another."
+                      : "That request was rejected. You may file a new one below."}
+                  </p>
+                </div>
+              )}
               <label className="block">
                 <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Request title</span>
                 <input
@@ -1110,7 +1236,13 @@ export const EventsPage: React.FC = () => {
               <button type="button" onClick={() => setBudgetTarget(null)} className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
                 Cancel
               </button>
-              <button type="button" disabled={saving} onClick={submitBudget} className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+              <button
+                type="button"
+                disabled={saving || budgetLoading || budgetLocked}
+                onClick={submitBudget}
+                title={budgetLocked ? "This event already has an active budget request." : undefined}
+                className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+              >
                 {saving ? "Filing…" : "File budget request"}
               </button>
             </div>

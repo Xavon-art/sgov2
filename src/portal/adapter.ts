@@ -307,7 +307,7 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     id: item.id,
     title: item.title,
     message: item.body ?? "",
-    priority: "Advisory",
+    priority: "Notice",
     createdAt: item.createdAt,
   }));
 

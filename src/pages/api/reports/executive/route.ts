@@ -30,8 +30,6 @@ type Proposal = {
   createdAt?: string | null;
   unitId?: string | null;
   unitName?: string | null;
-  programName?: string | null;
-  latestRemark?: string | null;
 };
 
 type EventItem = {
@@ -51,8 +49,6 @@ type BudgetUnit = {
   unitType?: string;
   campusName?: string | null;
   allocated: number;
-  requested: number;
-  approved: number;
   committed: number;
   spent: number;
   remainingAllocation: number;
@@ -60,13 +56,7 @@ type BudgetUnit = {
 
 type BudgetRequest = {
   id: string;
-  unitId?: string;
-  unitName?: string;
   status: string;
-  requestedTotal: number;
-  approvedTotal?: number | null;
-  spent?: number;
-  createdAt?: string;
 };
 
 type CouncilRow = {
@@ -93,10 +83,24 @@ function isCancelled(event: EventItem): boolean {
   return Boolean(event.cancelledAt) || event.status === "cancelled";
 }
 
+/** Only honored, non-cancelled events belong on a calendar or "Upcoming" list. */
+function isOnCalendar(event: EventItem): boolean {
+  if (isCancelled(event)) return false;
+  if (event.status === "rejected" || event.status === "not_honored" || event.honorStatus === "not_honored") {
+    return false;
+  }
+  return event.status === "honored" || event.honorStatus === "honored";
+}
+
 function todayStart(): Date {
   const date = new Date();
   date.setHours(0, 0, 0, 0);
   return date;
+}
+
+function asNumber(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function countStatus(proposals: Proposal[], status: string): number {
@@ -124,10 +128,15 @@ function proposalTotals(proposals: Proposal[]) {
 function eventTotals(events: EventItem[]) {
   const today = todayStart();
   const live = events.filter((event) => !isCancelled(event));
+  const calendar = events.filter(isOnCalendar);
   return {
     events: events.length,
-    upcomingEvents: live.filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today).length,
-    completedEvents: live.filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) < today).length,
+    upcomingEvents: calendar.filter(
+      (event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today,
+    ).length,
+    completedEvents: calendar.filter(
+      (event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) < today,
+    ).length,
     cancelledEvents: events.length - live.length,
   };
 }
@@ -141,24 +150,13 @@ export async function GET(request: Request) {
   const requestedPeriod = url.searchParams.get("periodId");
 
   try {
-    const [periodsRes, proposalsRes, eventsRes, unitsRes] = await Promise.all([
-      callRpc<RpcResult & { periods?: Period[] }>("list_budget_periods", { p_session_token: token }),
-      callRpc<RpcResult & { proposals?: Proposal[] }>("list_proposals", { p_session_token: token }),
-      callRpc<RpcResult & { events?: EventItem[] }>("list_events", { p_session_token: token }),
-      callRpc<RpcResult & { units?: BudgetUnit[] }>("list_budget_units", {
-        p_session_token: token,
-        p_period_id: requestedPeriod,
-      }),
-    ]);
-
+    // Resolve first: a stale periodId from the browser must never reach a
+    // period-scoped RPC. The default period is the safe fallback.
+    const periodsRes = await callRpc<RpcResult & { periods?: Period[] }>("list_budget_periods", {
+      p_session_token: token,
+    });
     if (!periodsRes.ok) {
       return NextResponse.json({ ok: false, message: messageFor(periodsRes.reason) }, { status: 400 });
-    }
-    if (!proposalsRes.ok) {
-      return NextResponse.json({ ok: false, message: messageFor(proposalsRes.reason) }, { status: 400 });
-    }
-    if (!eventsRes.ok) {
-      return NextResponse.json({ ok: false, message: messageFor(eventsRes.reason) }, { status: 400 });
     }
 
     const periods = periodsRes.periods ?? [];
@@ -167,28 +165,55 @@ export async function GET(request: Request) {
       periods.find((item) => item.isDefault) ??
       periods[0] ??
       null;
-    const proposals = proposalsRes.proposals ?? [];
-    const events = eventsRes.events ?? [];
 
-    if (unitsRes.ok) {
-      const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>("list_budget_requests_filtered", {
+    const [proposalsRes, eventsRes, unitsRes] = await Promise.all([
+      callRpc<RpcResult & { proposals?: Proposal[] }>("list_proposals", { p_session_token: token }),
+      callRpc<RpcResult & { events?: EventItem[] }>("list_events", { p_session_token: token }),
+      callRpc<RpcResult & { units?: BudgetUnit[] }>("list_budget_units", {
         p_session_token: token,
         p_period_id: period?.id ?? null,
-        p_campus: null,
-        p_unit_type: null,
-        p_unit_id: null,
-        p_status: null,
-      });
+      }),
+    ]);
+
+    if (!proposalsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(proposalsRes.reason) }, { status: 400 });
+    }
+    if (!eventsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(eventsRes.reason) }, { status: 400 });
+    }
+
+    const proposals = proposalsRes.proposals ?? [];
+    const events = eventsRes.events ?? [];
+    const proposalSummary = proposalTotals(proposals);
+    const eventSummary = eventTotals(events);
+    const generatedAt = new Date().toISOString();
+    const upcoming = events
+      .filter(isOnCalendar)
+      .filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= todayStart())
+      .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+
+    if (unitsRes.ok) {
+      const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>(
+        "list_budget_requests_filtered",
+        {
+          p_session_token: token,
+          p_period_id: period?.id ?? null,
+          p_campus: null,
+          p_unit_type: null,
+          p_unit_id: null,
+          p_status: null,
+        },
+      );
       if (!budgetsRes.ok) {
         return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
       }
+
       const budgets = budgetsRes.budgets ?? [];
       const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
-
+      const today = todayStart();
       const councils: CouncilRow[] = units.map((unit) => {
         const unitProposals = proposals.filter((item) => item.unitId === unit.unitId);
-        const unitEvents = events.filter((event) => event.unitId === unit.unitId && !isCancelled(event));
-        const today = todayStart();
+        const unitEvents = events.filter((event) => event.unitId === unit.unitId && isOnCalendar(event));
         return {
           unitId: unit.unitId,
           unitName: unit.unitName ?? unit.campusName ?? "Council",
@@ -199,10 +224,10 @@ export async function GET(request: Request) {
           pending: unitProposals.filter((item) => PENDING.has(item.status)).length,
           returned: countStatus(unitProposals, "returned"),
           rejected: countStatus(unitProposals, "rejected"),
-          allocated: Number(unit.allocated ?? 0),
-          committed: Number(unit.committed ?? 0),
-          spent: Number(unit.spent ?? 0),
-          remaining: Number(unit.remainingAllocation ?? 0),
+          allocated: asNumber(unit.allocated),
+          committed: asNumber(unit.committed),
+          spent: asNumber(unit.spent),
+          remaining: asNumber(unit.remainingAllocation),
           events: unitEvents.length,
           upcomingEvents: unitEvents.filter(
             (event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today,
@@ -210,38 +235,33 @@ export async function GET(request: Request) {
         };
       });
 
-      const proposalSummary = proposalTotals(proposals);
-      const eventSummary = eventTotals(events);
-      const totalAmount = Number(period?.totalAmount ?? 0);
-      const allocated = Number(period?.allocatedTotal ?? 0);
-      const committed = Number(period?.committedTotal ?? 0);
-      const spent = Number(period?.spentTotal ?? 0);
+      const allocated = asNumber(period?.allocatedTotal);
+      const spent = asNumber(period?.spentTotal);
 
       return NextResponse.json({
         ok: true,
         scope: "organization",
-        generatedAt: new Date().toISOString(),
+        generatedAt,
+        countBasis: "All time",
         periods,
         period,
         totals: {
           ...proposalSummary,
           ...eventSummary,
-          budgetTotal: totalAmount,
+          budgetTotal: asNumber(period?.totalAmount),
           allocated,
-          committed,
+          committed: asNumber(period?.committedTotal),
           spent,
           utilization: allocated > 0 ? Math.round((spent / allocated) * 100) : 0,
           requests: budgets.length,
-          pendingRequests: budgets.filter((item) => item.status === "under_review" || item.status === "submitted").length,
+          pendingRequests: budgets.filter(
+            (item) => item.status === "under_review" || item.status === "submitted",
+          ).length,
         },
         councils,
         recentProposals: proposals.slice(0, 10),
         proposalRows: proposals,
-        upcomingEvents: events
-          .filter((event) => !isCancelled(event))
-          .filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= todayStart())
-          .sort((a, b) => a.eventDate.localeCompare(b.eventDate))
-          .slice(0, 8),
+        upcomingEvents: upcoming.slice(0, 8),
       });
     }
 
@@ -250,59 +270,56 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: false, message: messageFor(unitsRes.reason) }, { status: 400 });
     }
 
-    const overview = await callRpc<
-      RpcResult & {
-        allocated?: number;
-        requested?: number;
-        approved?: number;
-        spent?: number;
-        committed?: number;
-        remainingAllocation?: number;
-        remainingApproved?: number;
-        requestCount?: number;
-      }
-    >("get_unit_budget_overview", {
-      p_session_token: token,
-      p_unit_id: null,
-      p_period_id: period?.id ?? null,
-    });
-    const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>("list_unit_budget_requests", {
-      p_session_token: token,
-      p_unit_id: null,
-      p_period_id: period?.id ?? null,
-    });
+    const [overview, budgetsRes] = await Promise.all([
+      callRpc<
+        RpcResult & {
+          allocated?: number;
+          committed?: number;
+          spent?: number;
+          remainingAllocation?: number;
+          requestCount?: number;
+        }
+      >("get_unit_budget_overview", {
+        p_session_token: token,
+        p_unit_id: null,
+        p_period_id: period?.id ?? null,
+      }),
+      callRpc<RpcResult & { budgets?: BudgetRequest[] }>("list_unit_budget_requests", {
+        p_session_token: token,
+        p_unit_id: null,
+        p_period_id: period?.id ?? null,
+      }),
+    ]);
 
-    const proposalSummary = proposalTotals(proposals);
-    const eventSummary = eventTotals(events);
-    const allocated = Number(overview.allocated ?? 0);
-    const spent = Number(overview.spent ?? 0);
+    const allocated = asNumber(overview.ok ? overview.allocated : 0);
+    const spent = asNumber(overview.ok ? overview.spent : 0);
     const budgets = budgetsRes.ok ? budgetsRes.budgets ?? [] : [];
 
     return NextResponse.json({
       ok: true,
       scope: "unit",
-      generatedAt: new Date().toISOString(),
+      generatedAt,
+      countBasis: "All time",
       periods,
       period,
       totals: {
         ...proposalSummary,
         ...eventSummary,
-        budgetTotal: Number(period?.totalAmount ?? 0),
+        // A council sees its own allocation, never the university-wide pool.
+        budgetTotal: allocated,
         allocated,
-        committed: Number(overview.committed ?? 0),
+        committed: asNumber(overview.ok ? overview.committed : 0),
         spent,
         utilization: allocated > 0 ? Math.round((spent / allocated) * 100) : 0,
         requests: budgets.length,
-        pendingRequests: budgets.filter((item) => item.status === "under_review" || item.status === "submitted").length,
+        pendingRequests: budgets.filter(
+          (item) => item.status === "under_review" || item.status === "submitted",
+        ).length,
       },
       councils: [],
       recentProposals: proposals.slice(0, 10),
       proposalRows: proposals,
-      upcomingEvents: events
-        .filter((event) => !isCancelled(event))
-        .filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= todayStart())
-        .sort((a, b) => a.eventDate.localeCompare(b.eventDate))
-        .slice(0, 8),
+      upcomingEvents: upcoming.slice(0, 8),
     });
   } catch (error) {
     console.error("[reports:executive]", error);

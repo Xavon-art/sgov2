@@ -881,6 +881,30 @@ function inviteEmail(opts) {
   ].filter(Boolean).join("\n");
   return { to: opts.to, subject: `You're invited to ${opts.organizationName} \u2014 SmartGov`, html, text };
 }
+function surveyInviteEmail(opts) {
+  const html = shell({
+    preheader: `You are invited to answer ${opts.surveyTitle}.`,
+    body: [
+      eyebrow("Survey invitation"),
+      heading(opts.surveyTitle),
+      opts.surveyDescription ? paragraph(opts.surveyDescription) : "",
+      paragraph("Tap the button below to open the survey. The link works once and stops working after you submit."),
+      button(opts.url, "Answer survey"),
+      fallbackLink(opts.url)
+    ].join(""),
+    footnote: "You are receiving this because you entered this email on a SmartGov survey page."
+  });
+  const text = [
+    "SURVEY INVITATION",
+    "",
+    opts.surveyTitle,
+    opts.surveyDescription,
+    "",
+    "Answer the survey (single use):",
+    opts.url
+  ].filter(Boolean).join("\n");
+  return { to: opts.to, subject: `Survey invitation: ${opts.surveyTitle}`, html, text };
+}
 function activationEmail(opts) {
   const url2 = `${siteUrl()}/activate?token=${opts.token}`;
   const where = opts.campusName || opts.organizationName;
@@ -1164,6 +1188,9 @@ var RPC_MESSAGES = {
   invalid_kind: "Choose a valid budget file category.",
   invalid_file: "That file has not finished uploading for this budget. Upload it again.",
   remark_required: "Write a short note so the officer knows what to change.",
+  invalid_dates: "Set a start and end date. The end date cannot come before the start date.",
+  pool_exceeded: "That allocation would push the total above the pool. Raise the pool or lower another council.",
+  pool_below_allocations: "The pool cannot be smaller than what is already allocated to councils.",
   past_deadline: "Pick a deadline from today onwards. A date already past cannot be worked to.",
   not_your_decision: "Only the USG office marks a task done. You can mark it in progress.",
   // ---- government structure (02960, 02980, 02990)
@@ -2349,28 +2376,55 @@ async function POST14() {
 var route_exports22 = {};
 __export(route_exports22, {
   GET: () => GET8,
+  POST: () => POST15,
+  dynamic: () => dynamic2,
   runtime: () => runtime22
 });
 init_rpc();
 var runtime22 = "nodejs";
-async function GET8(request) {
+var dynamic2 = "force-dynamic";
+async function GET8() {
   const token = await readSessionToken();
-  if (!token) {
-    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-  }
-  const url2 = new URL(request.url);
-  const limit = Number(url2.searchParams.get("limit") ?? 50);
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
     const res = await callRpc(
       "list_notifications",
-      { p_session_token: token, p_limit: limit }
+      { p_session_token: token, p_limit: 100 }
     );
-    if (!res.ok) {
-      return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
-    }
-    return NextResponse.json({ ok: true, notifications: res.notifications ?? [], unreadCount: res.unreadCount ?? 0 });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      notifications: res.notifications ?? [],
+      unreadCount: res.unreadCount ?? 0
+    });
   } catch (error) {
     console.error("[notifications:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST15(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const title = (body.title ?? "").trim();
+  if (!title) return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  try {
+    const res = await callRpc("broadcast_notification", {
+      p_session_token: token,
+      p_kind: body.kind || "announcement",
+      p_title: title,
+      p_body: body.body || "",
+      p_link: body.link || "/app"
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, notified: res.notified ?? 0 });
+  } catch (error) {
+    console.error("[notifications:broadcast]", error);
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
@@ -2426,7 +2480,7 @@ async function GET9() {
 // src/pages/api/organization/route.ts
 var route_exports24 = {};
 __export(route_exports24, {
-  POST: () => POST15,
+  POST: () => POST16,
   runtime: () => runtime24
 });
 init_rpc();
@@ -2436,7 +2490,7 @@ var IP_WINDOW_MS14 = 10 * 6e4;
 var GOVERNANCE_MODELS = ["federated", "unitary"];
 var MEMBER_ROLES = ["usg_officer", "lsg_officer", "council_officer", "advisor"];
 var UNIT_TYPES = ["usg", "lsg", "college", "campus", "department", "council"];
-async function POST15(req) {
+async function POST16(req) {
   let body;
   try {
     body = await req.json();
@@ -2533,7 +2587,7 @@ async function POST15(req) {
 var route_exports25 = {};
 __export(route_exports25, {
   GET: () => GET10,
-  dynamic: () => dynamic2,
+  dynamic: () => dynamic3,
   runtime: () => runtime25
 });
 init_rpc();
@@ -2564,7 +2618,7 @@ async function resolveWorkspaceRole(token) {
 
 // src/pages/api/portal/session/route.ts
 var runtime25 = "nodejs";
-var dynamic2 = "force-dynamic";
+var dynamic3 = "force-dynamic";
 async function GET10() {
   const token = await readSessionToken();
   if (!token) {
@@ -2625,15 +2679,233 @@ async function GET10() {
   });
 }
 
-// src/pages/api/tasks/[id]/close/route.ts
+// src/pages/api/reports/executive/route.ts
 var route_exports26 = {};
 __export(route_exports26, {
-  POST: () => POST16,
+  GET: () => GET11,
+  dynamic: () => dynamic4,
   runtime: () => runtime26
 });
 init_rpc();
 var runtime26 = "nodejs";
-async function POST16(request, ctx) {
+var dynamic4 = "force-dynamic";
+var PENDING = /* @__PURE__ */ new Set(["submitted", "returned"]);
+function isCancelled(event) {
+  return Boolean(event.cancelledAt) || event.status === "cancelled";
+}
+function isOnCalendar(event) {
+  if (isCancelled(event)) return false;
+  if (event.status === "rejected" || event.status === "not_honored" || event.honorStatus === "not_honored") {
+    return false;
+  }
+  return event.status === "honored" || event.honorStatus === "honored";
+}
+function todayStart() {
+  const date = /* @__PURE__ */ new Date();
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+function asNumber(value) {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function countStatus(proposals, status) {
+  return proposals.filter((item) => item.status === status).length;
+}
+function proposalTotals(proposals) {
+  const approved = countStatus(proposals, "approved");
+  const rejected = countStatus(proposals, "rejected");
+  const pending = proposals.filter((item) => PENDING.has(item.status)).length;
+  const returned = countStatus(proposals, "returned");
+  const draft = countStatus(proposals, "draft");
+  const decided = approved + rejected;
+  return {
+    proposals: proposals.length,
+    approved,
+    pending,
+    returned,
+    rejected,
+    draft,
+    approvalRate: decided > 0 ? Math.round(approved / decided * 100) : 0
+  };
+}
+function eventTotals(events) {
+  const today = todayStart();
+  const live = events.filter((event) => !isCancelled(event));
+  const calendar = events.filter(isOnCalendar);
+  return {
+    events: events.length,
+    upcomingEvents: calendar.filter(
+      (event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today
+    ).length,
+    completedEvents: calendar.filter(
+      (event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) < today
+    ).length,
+    cancelledEvents: events.length - live.length
+  };
+}
+async function GET11(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const requestedPeriod = url2.searchParams.get("periodId");
+  try {
+    const periodsRes = await callRpc("list_budget_periods", {
+      p_session_token: token
+    });
+    if (!periodsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(periodsRes.reason) }, { status: 400 });
+    }
+    const periods = periodsRes.periods ?? [];
+    const period = periods.find((item) => item.id === requestedPeriod) ?? periods.find((item) => item.isDefault) ?? periods[0] ?? null;
+    const [proposalsRes, eventsRes, unitsRes] = await Promise.all([
+      callRpc("list_proposals", { p_session_token: token }),
+      callRpc("list_events", { p_session_token: token }),
+      callRpc("list_budget_units", {
+        p_session_token: token,
+        p_period_id: period?.id ?? null
+      })
+    ]);
+    if (!proposalsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(proposalsRes.reason) }, { status: 400 });
+    }
+    if (!eventsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(eventsRes.reason) }, { status: 400 });
+    }
+    const proposals = proposalsRes.proposals ?? [];
+    const events = eventsRes.events ?? [];
+    const proposalSummary = proposalTotals(proposals);
+    const eventSummary = eventTotals(events);
+    const generatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const upcoming = events.filter(isOnCalendar).filter((event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= todayStart()).sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+    if (unitsRes.ok) {
+      const budgetsRes2 = await callRpc(
+        "list_budget_requests_filtered",
+        {
+          p_session_token: token,
+          p_period_id: period?.id ?? null,
+          p_campus: null,
+          p_unit_type: null,
+          p_unit_id: null,
+          p_status: null
+        }
+      );
+      if (!budgetsRes2.ok) {
+        return NextResponse.json({ ok: false, message: messageFor(budgetsRes2.reason) }, { status: 400 });
+      }
+      const budgets2 = budgetsRes2.budgets ?? [];
+      const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
+      const today = todayStart();
+      const councils = units.map((unit) => {
+        const unitProposals = proposals.filter((item) => item.unitId === unit.unitId);
+        const unitEvents = events.filter((event) => event.unitId === unit.unitId && isOnCalendar(event));
+        return {
+          unitId: unit.unitId,
+          unitName: unit.unitName ?? unit.campusName ?? "Council",
+          unitType: unit.unitType ?? "lsg",
+          campusName: unit.campusName ?? null,
+          proposals: unitProposals.length,
+          approved: countStatus(unitProposals, "approved"),
+          pending: unitProposals.filter((item) => PENDING.has(item.status)).length,
+          returned: countStatus(unitProposals, "returned"),
+          rejected: countStatus(unitProposals, "rejected"),
+          allocated: asNumber(unit.allocated),
+          committed: asNumber(unit.committed),
+          spent: asNumber(unit.spent),
+          remaining: asNumber(unit.remainingAllocation),
+          events: unitEvents.length,
+          upcomingEvents: unitEvents.filter(
+            (event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today
+          ).length
+        };
+      });
+      const allocated2 = asNumber(period?.allocatedTotal);
+      const spent2 = asNumber(period?.spentTotal);
+      return NextResponse.json({
+        ok: true,
+        scope: "organization",
+        generatedAt,
+        countBasis: "All time",
+        periods,
+        period,
+        totals: {
+          ...proposalSummary,
+          ...eventSummary,
+          budgetTotal: asNumber(period?.totalAmount),
+          allocated: allocated2,
+          committed: asNumber(period?.committedTotal),
+          spent: spent2,
+          utilization: allocated2 > 0 ? Math.round(spent2 / allocated2 * 100) : 0,
+          requests: budgets2.length,
+          pendingRequests: budgets2.filter(
+            (item) => item.status === "under_review" || item.status === "submitted"
+          ).length
+        },
+        councils,
+        recentProposals: proposals.slice(0, 10),
+        proposalRows: proposals,
+        upcomingEvents: upcoming.slice(0, 8)
+      });
+    }
+    if (unitsRes.reason !== "forbidden") {
+      return NextResponse.json({ ok: false, message: messageFor(unitsRes.reason) }, { status: 400 });
+    }
+    const [overview, budgetsRes] = await Promise.all([
+      callRpc("get_unit_budget_overview", {
+        p_session_token: token,
+        p_unit_id: null,
+        p_period_id: period?.id ?? null
+      }),
+      callRpc("list_unit_budget_requests", {
+        p_session_token: token,
+        p_unit_id: null,
+        p_period_id: period?.id ?? null
+      })
+    ]);
+    const allocated = asNumber(overview.ok ? overview.allocated : 0);
+    const spent = asNumber(overview.ok ? overview.spent : 0);
+    const budgets = budgetsRes.ok ? budgetsRes.budgets ?? [] : [];
+    return NextResponse.json({
+      ok: true,
+      scope: "unit",
+      generatedAt,
+      countBasis: "All time",
+      periods,
+      period,
+      totals: {
+        ...proposalSummary,
+        ...eventSummary,
+        // A council sees its own allocation, never the university-wide pool.
+        budgetTotal: allocated,
+        allocated,
+        committed: asNumber(overview.ok ? overview.committed : 0),
+        spent,
+        utilization: allocated > 0 ? Math.round(spent / allocated * 100) : 0,
+        requests: budgets.length,
+        pendingRequests: budgets.filter(
+          (item) => item.status === "under_review" || item.status === "submitted"
+        ).length
+      },
+      councils: [],
+      recentProposals: proposals.slice(0, 10),
+      proposalRows: proposals,
+      upcomingEvents: upcoming.slice(0, 8)
+    });
+  } catch (error) {
+    console.error("[reports:executive]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/tasks/[id]/close/route.ts
+var route_exports27 = {};
+__export(route_exports27, {
+  POST: () => POST17,
+  runtime: () => runtime27
+});
+init_rpc();
+var runtime27 = "nodejs";
+async function POST17(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2656,19 +2928,19 @@ async function POST16(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/comments/route.ts
-var route_exports27 = {};
-__export(route_exports27, {
+var route_exports28 = {};
+__export(route_exports28, {
   DELETE: () => DELETE2,
-  GET: () => GET11,
+  GET: () => GET12,
   PATCH: () => PATCH,
-  POST: () => POST17,
-  dynamic: () => dynamic3,
-  runtime: () => runtime27
+  POST: () => POST18,
+  dynamic: () => dynamic5,
+  runtime: () => runtime28
 });
 init_rpc();
-var runtime27 = "nodejs";
-var dynamic3 = "force-dynamic";
-async function GET11(_request, ctx) {
+var runtime28 = "nodejs";
+var dynamic5 = "force-dynamic";
+async function GET12(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -2747,7 +3019,7 @@ async function PATCH(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST17(request, ctx) {
+async function POST18(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -2775,14 +3047,14 @@ async function POST17(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/decide/route.ts
-var route_exports28 = {};
-__export(route_exports28, {
-  POST: () => POST18,
-  runtime: () => runtime28
+var route_exports29 = {};
+__export(route_exports29, {
+  POST: () => POST19,
+  runtime: () => runtime29
 });
 init_rpc();
-var runtime28 = "nodejs";
-async function POST18(request, ctx) {
+var runtime29 = "nodejs";
+async function POST19(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2816,14 +3088,14 @@ async function POST18(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/decision/route.ts
-var route_exports29 = {};
-__export(route_exports29, {
-  POST: () => POST19,
-  runtime: () => runtime29
+var route_exports30 = {};
+__export(route_exports30, {
+  POST: () => POST20,
+  runtime: () => runtime30
 });
 init_rpc();
-var runtime29 = "nodejs";
-async function POST19(request, ctx) {
+var runtime30 = "nodejs";
+async function POST20(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2854,14 +3126,14 @@ async function POST19(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/discard/route.ts
-var route_exports30 = {};
-__export(route_exports30, {
-  POST: () => POST20,
-  runtime: () => runtime30
+var route_exports31 = {};
+__export(route_exports31, {
+  POST: () => POST21,
+  runtime: () => runtime31
 });
 init_rpc();
-var runtime30 = "nodejs";
-async function POST20(_request, ctx) {
+var runtime31 = "nodejs";
+async function POST21(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -2880,19 +3152,19 @@ async function POST20(_request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/files/route.ts
-var route_exports31 = {};
-__export(route_exports31, {
+var route_exports32 = {};
+__export(route_exports32, {
   DELETE: () => DELETE3,
-  GET: () => GET12,
+  GET: () => GET13,
   PATCH: () => PATCH2,
-  POST: () => POST21,
-  dynamic: () => dynamic4,
-  runtime: () => runtime31
+  POST: () => POST22,
+  dynamic: () => dynamic6,
+  runtime: () => runtime32
 });
 init_rpc();
-var runtime31 = "nodejs";
-var dynamic4 = "force-dynamic";
-async function GET12(_request, ctx) {
+var runtime32 = "nodejs";
+var dynamic6 = "force-dynamic";
+async function GET13(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -2957,7 +3229,7 @@ async function DELETE3(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST21(request, ctx) {
+async function POST22(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -2989,14 +3261,14 @@ async function POST21(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/open/route.ts
-var route_exports32 = {};
-__export(route_exports32, {
-  POST: () => POST22,
-  runtime: () => runtime32
+var route_exports33 = {};
+__export(route_exports33, {
+  POST: () => POST23,
+  runtime: () => runtime33
 });
 init_rpc();
-var runtime32 = "nodejs";
-async function POST22(request, ctx) {
+var runtime33 = "nodejs";
+async function POST23(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3026,18 +3298,18 @@ async function POST22(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/post-files/route.ts
-var route_exports33 = {};
-__export(route_exports33, {
+var route_exports34 = {};
+__export(route_exports34, {
   DELETE: () => DELETE4,
-  GET: () => GET13,
-  POST: () => POST23,
-  dynamic: () => dynamic5,
-  runtime: () => runtime33
+  GET: () => GET14,
+  POST: () => POST24,
+  dynamic: () => dynamic7,
+  runtime: () => runtime34
 });
 init_rpc();
-var runtime33 = "nodejs";
-var dynamic5 = "force-dynamic";
-async function GET13(_request, ctx) {
+var runtime34 = "nodejs";
+var dynamic7 = "force-dynamic";
+async function GET14(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -3053,7 +3325,7 @@ async function GET13(_request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST23(request, ctx) {
+async function POST24(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3118,14 +3390,14 @@ async function DELETE4(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/publish/route.ts
-var route_exports34 = {};
-__export(route_exports34, {
-  POST: () => POST24,
-  runtime: () => runtime34
+var route_exports35 = {};
+__export(route_exports35, {
+  POST: () => POST25,
+  runtime: () => runtime35
 });
 init_rpc();
-var runtime34 = "nodejs";
-async function POST24(_request, ctx) {
+var runtime35 = "nodejs";
+async function POST25(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3144,14 +3416,14 @@ async function POST24(_request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/answer/route.ts
-var route_exports35 = {};
-__export(route_exports35, {
-  POST: () => POST25,
-  runtime: () => runtime35
+var route_exports36 = {};
+__export(route_exports36, {
+  POST: () => POST26,
+  runtime: () => runtime36
 });
 init_rpc();
-var runtime35 = "nodejs";
-async function POST25(request, ctx) {
+var runtime36 = "nodejs";
+async function POST26(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3187,10 +3459,10 @@ async function POST25(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var route_exports36 = {};
-__export(route_exports36, {
-  GET: () => GET14,
-  runtime: () => runtime36
+var route_exports37 = {};
+__export(route_exports37, {
+  GET: () => GET15,
+  runtime: () => runtime37
 });
 init_rpc();
 
@@ -3250,14 +3522,14 @@ function contentDispositionFor(fileName) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var runtime36 = "nodejs";
+var runtime37 = "nodejs";
 function statusForReason(reason) {
   if (reason === "unauthenticated") return 401;
   if (reason === "rate_limited") return 429;
   if (reason === "forbidden") return 403;
   return 400;
 }
-async function GET14(req, ctx) {
+async function GET15(req, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3306,14 +3578,14 @@ async function GET14(req, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/review/route.ts
-var route_exports37 = {};
-__export(route_exports37, {
-  POST: () => POST26,
-  runtime: () => runtime37
+var route_exports38 = {};
+__export(route_exports38, {
+  POST: () => POST27,
+  runtime: () => runtime38
 });
 init_rpc();
-var runtime37 = "nodejs";
-async function POST26(request, ctx) {
+var runtime38 = "nodejs";
+async function POST27(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3346,21 +3618,21 @@ async function POST26(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/route.ts
-var route_exports38 = {};
-__export(route_exports38, {
+var route_exports39 = {};
+__export(route_exports39, {
   DELETE: () => DELETE5,
-  GET: () => GET15,
+  GET: () => GET16,
   PATCH: () => PATCH3,
-  dynamic: () => dynamic6,
-  runtime: () => runtime38
+  dynamic: () => dynamic8,
+  runtime: () => runtime39
 });
 init_rpc();
-var runtime38 = "nodejs";
-var dynamic6 = "force-dynamic";
+var runtime39 = "nodejs";
+var dynamic8 = "force-dynamic";
 function isUsg(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET15(_request, ctx) {
+async function GET16(_request, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3472,14 +3744,14 @@ async function PATCH3(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/stage/route.ts
-var route_exports39 = {};
-__export(route_exports39, {
-  POST: () => POST27,
-  runtime: () => runtime39
+var route_exports40 = {};
+__export(route_exports40, {
+  POST: () => POST28,
+  runtime: () => runtime40
 });
 init_rpc();
-var runtime39 = "nodejs";
-async function POST27(request, ctx) {
+var runtime40 = "nodejs";
+async function POST28(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3512,14 +3784,14 @@ async function POST27(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/submit/route.ts
-var route_exports40 = {};
-__export(route_exports40, {
-  POST: () => POST28,
-  runtime: () => runtime40
+var route_exports41 = {};
+__export(route_exports41, {
+  POST: () => POST29,
+  runtime: () => runtime41
 });
 init_rpc();
-var runtime40 = "nodejs";
-async function POST28(request, ctx) {
+var runtime41 = "nodejs";
+async function POST29(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3550,14 +3822,14 @@ async function POST28(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/withdraw/route.ts
-var route_exports41 = {};
-__export(route_exports41, {
-  POST: () => POST29,
-  runtime: () => runtime41
+var route_exports42 = {};
+__export(route_exports42, {
+  POST: () => POST30,
+  runtime: () => runtime42
 });
 init_rpc();
-var runtime41 = "nodejs";
-async function POST29(request, ctx) {
+var runtime42 = "nodejs";
+async function POST30(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -3589,20 +3861,20 @@ async function POST29(request, ctx) {
 }
 
 // src/pages/api/tasks/route.ts
-var route_exports42 = {};
-__export(route_exports42, {
-  GET: () => GET16,
-  POST: () => POST30,
-  dynamic: () => dynamic7,
-  runtime: () => runtime42
+var route_exports43 = {};
+__export(route_exports43, {
+  GET: () => GET17,
+  POST: () => POST31,
+  dynamic: () => dynamic9,
+  runtime: () => runtime43
 });
 init_rpc();
-var runtime42 = "nodejs";
-var dynamic7 = "force-dynamic";
+var runtime43 = "nodejs";
+var dynamic9 = "force-dynamic";
 function isUsg2(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET16(request) {
+async function GET17(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3662,7 +3934,7 @@ async function GET16(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST30(request) {
+async function POST31(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3714,12 +3986,12 @@ async function POST30(request) {
 }
 
 // src/pages/api/surveys/route.ts
-var route_exports43 = {};
-__export(route_exports43, {
-  GET: () => GET17,
-  POST: () => POST31,
-  dynamic: () => dynamic8,
-  runtime: () => runtime43
+var route_exports44 = {};
+__export(route_exports44, {
+  GET: () => GET18,
+  POST: () => POST32,
+  dynamic: () => dynamic10,
+  runtime: () => runtime44
 });
 init_rpc();
 
@@ -3732,9 +4004,9 @@ function normalizeAccessMode(mode) {
 }
 
 // src/pages/api/surveys/route.ts
-var runtime43 = "nodejs";
-var dynamic8 = "force-dynamic";
-async function GET17() {
+var runtime44 = "nodejs";
+var dynamic10 = "force-dynamic";
+async function GET18() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -3746,7 +4018,7 @@ async function GET17() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST31(request) {
+async function POST32(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -3777,18 +4049,18 @@ async function POST31(request) {
 }
 
 // src/pages/api/surveys/[id]/route.ts
-var route_exports44 = {};
-__export(route_exports44, {
+var route_exports45 = {};
+__export(route_exports45, {
   DELETE: () => DELETE6,
-  GET: () => GET18,
+  GET: () => GET19,
   PATCH: () => PATCH4,
-  dynamic: () => dynamic9,
-  runtime: () => runtime44
+  dynamic: () => dynamic11,
+  runtime: () => runtime45
 });
 init_rpc();
-var runtime44 = "nodejs";
-var dynamic9 = "force-dynamic";
-async function GET18(_request, ctx) {
+var runtime45 = "nodejs";
+var dynamic11 = "force-dynamic";
+async function GET19(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -3800,7 +4072,8 @@ async function GET18(_request, ctx) {
       p_access_proof: null
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
-    return NextResponse.json(res);
+    const canDelete = await callRpc("can_delete_survey", { p_session_token: token, p_survey_id: id }).catch(() => false);
+    return NextResponse.json({ ...res, canDelete: Boolean(canDelete) });
   } catch (error) {
     console.error("[surveys:get]", error);
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
@@ -3852,16 +4125,16 @@ async function DELETE6(_request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/questions/route.ts
-var route_exports45 = {};
-__export(route_exports45, {
-  POST: () => POST32,
-  dynamic: () => dynamic10,
-  runtime: () => runtime45
+var route_exports46 = {};
+__export(route_exports46, {
+  POST: () => POST33,
+  dynamic: () => dynamic12,
+  runtime: () => runtime46
 });
 init_rpc();
-var runtime45 = "nodejs";
-var dynamic10 = "force-dynamic";
-async function POST32(request, ctx) {
+var runtime46 = "nodejs";
+var dynamic12 = "force-dynamic";
+async function POST33(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -3911,16 +4184,16 @@ async function POST32(request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/questions/[qid]/route.ts
-var route_exports46 = {};
-__export(route_exports46, {
+var route_exports47 = {};
+__export(route_exports47, {
   DELETE: () => DELETE7,
   PATCH: () => PATCH5,
-  dynamic: () => dynamic11,
-  runtime: () => runtime46
+  dynamic: () => dynamic13,
+  runtime: () => runtime47
 });
 init_rpc();
-var runtime46 = "nodejs";
-var dynamic11 = "force-dynamic";
+var runtime47 = "nodejs";
+var dynamic13 = "force-dynamic";
 async function PATCH5(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -3972,16 +4245,16 @@ async function DELETE7(_request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/status/route.ts
-var route_exports47 = {};
-__export(route_exports47, {
-  POST: () => POST33,
-  dynamic: () => dynamic12,
-  runtime: () => runtime47
+var route_exports48 = {};
+__export(route_exports48, {
+  POST: () => POST34,
+  dynamic: () => dynamic14,
+  runtime: () => runtime48
 });
 init_rpc();
-var runtime47 = "nodejs";
-var dynamic12 = "force-dynamic";
-async function POST33(request, ctx) {
+var runtime48 = "nodejs";
+var dynamic14 = "force-dynamic";
+async function POST34(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4006,16 +4279,16 @@ async function POST33(request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/results/route.ts
-var route_exports48 = {};
-__export(route_exports48, {
-  GET: () => GET19,
-  dynamic: () => dynamic13,
-  runtime: () => runtime48
+var route_exports49 = {};
+__export(route_exports49, {
+  GET: () => GET20,
+  dynamic: () => dynamic15,
+  runtime: () => runtime49
 });
 init_rpc();
-var runtime48 = "nodejs";
-var dynamic13 = "force-dynamic";
-async function GET19(_request, ctx) {
+var runtime49 = "nodejs";
+var dynamic15 = "force-dynamic";
+async function GET20(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4038,11 +4311,11 @@ async function GET19(_request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/export/route.ts
-var route_exports49 = {};
-__export(route_exports49, {
-  GET: () => GET20,
-  dynamic: () => dynamic14,
-  runtime: () => runtime49
+var route_exports50 = {};
+__export(route_exports50, {
+  GET: () => GET21,
+  dynamic: () => dynamic16,
+  runtime: () => runtime50
 });
 init_rpc();
 
@@ -4125,15 +4398,15 @@ async function buildXlsx(spec) {
 }
 
 // src/pages/api/surveys/[id]/export/route.ts
-var runtime49 = "nodejs";
-var dynamic14 = "force-dynamic";
+var runtime50 = "nodejs";
+var dynamic16 = "force-dynamic";
 function asText(value) {
   if (value === null || value === void 0) return "";
   if (Array.isArray(value)) return value.map((v) => String(v)).join(", ");
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
-async function GET20(_request, ctx) {
+async function GET21(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return new Response("Sign in to continue.", { status: 401 });
   const { id } = await ctx.params;
@@ -4181,17 +4454,17 @@ async function GET20(_request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/viewers/route.ts
-var route_exports50 = {};
-__export(route_exports50, {
-  GET: () => GET21,
-  POST: () => POST34,
-  dynamic: () => dynamic15,
-  runtime: () => runtime50
+var route_exports51 = {};
+__export(route_exports51, {
+  GET: () => GET22,
+  POST: () => POST35,
+  dynamic: () => dynamic17,
+  runtime: () => runtime51
 });
 init_rpc();
-var runtime50 = "nodejs";
-var dynamic15 = "force-dynamic";
-async function GET21(_request, ctx) {
+var runtime51 = "nodejs";
+var dynamic17 = "force-dynamic";
+async function GET22(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   await ctx.params;
@@ -4205,7 +4478,7 @@ async function GET21(_request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST34(request, ctx) {
+async function POST35(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4230,21 +4503,21 @@ async function POST34(request, ctx) {
 }
 
 // src/pages/api/public/surveys/[id]/route.ts
-var route_exports51 = {};
-__export(route_exports51, {
-  GET: () => GET22,
-  POST: () => POST35,
-  dynamic: () => dynamic16,
-  runtime: () => runtime51
+var route_exports52 = {};
+__export(route_exports52, {
+  GET: () => GET23,
+  POST: () => POST36,
+  dynamic: () => dynamic18,
+  runtime: () => runtime52
 });
 init_rpc();
-var runtime51 = "nodejs";
-var dynamic16 = "force-dynamic";
-async function GET22(request, ctx) {
+var runtime52 = "nodejs";
+var dynamic18 = "force-dynamic";
+async function GET23(request, ctx) {
   const { id } = await ctx.params;
   const url2 = new URL(request.url);
   const email = url2.searchParams.get("email") ?? "";
-  const proof = url2.searchParams.get("proof") ?? "";
+  const proof = url2.searchParams.get("proof") ?? url2.searchParams.get("invite") ?? "";
   const token = await readSessionToken();
   try {
     const res = await callRpc("get_survey", {
@@ -4259,7 +4532,7 @@ async function GET22(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST35(request, ctx) {
+async function POST36(request, ctx) {
   const { id } = await ctx.params;
   let body = {};
   try {
@@ -4269,6 +4542,32 @@ async function POST35(request, ctx) {
   }
   const token = await readSessionToken();
   try {
+    if (body.action === "invite") {
+      const email = (body.email ?? "").trim().toLowerCase();
+      const res2 = await callRpc("create_survey_invite", {
+        p_survey_id: id,
+        p_email: email
+      });
+      if (res2.ok && res2.token) {
+        const survey = res2.survey ?? {};
+        const origin = new URL(request.url).origin;
+        const url2 = `${origin}/survey/${id}?invite=${String(res2.token)}`;
+        try {
+          await sendBranded(
+            surveyInviteEmail({
+              to: email,
+              surveyTitle: survey.title ?? "Survey",
+              surveyDescription: survey.description ?? "",
+              url: url2
+            })
+          );
+        } catch (error) {
+          console.error("[public:survey:invite-mail]", error);
+          return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+        }
+      }
+      return NextResponse.json(res2, { status: res2.ok ? 200 : 400 });
+    }
     if (body.action === "otp") {
       const res2 = await callRpc("create_survey_otp", {
         p_survey_id: id,
@@ -4299,17 +4598,17 @@ async function POST35(request, ctx) {
 }
 
 // src/pages/api/survey-requests/route.ts
-var route_exports52 = {};
-__export(route_exports52, {
-  GET: () => GET23,
-  POST: () => POST36,
-  dynamic: () => dynamic17,
-  runtime: () => runtime52
+var route_exports53 = {};
+__export(route_exports53, {
+  GET: () => GET24,
+  POST: () => POST37,
+  dynamic: () => dynamic19,
+  runtime: () => runtime53
 });
 init_rpc();
-var runtime52 = "nodejs";
-var dynamic17 = "force-dynamic";
-async function GET23() {
+var runtime53 = "nodejs";
+var dynamic19 = "force-dynamic";
+async function GET24() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -4323,7 +4622,7 @@ async function GET23() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST36(request) {
+async function POST37(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -4348,17 +4647,17 @@ async function POST36(request) {
 }
 
 // src/pages/api/survey-requests/[id]/route.ts
-var route_exports53 = {};
-__export(route_exports53, {
-  GET: () => GET24,
+var route_exports54 = {};
+__export(route_exports54, {
+  GET: () => GET25,
   PATCH: () => PATCH6,
-  dynamic: () => dynamic18,
-  runtime: () => runtime53
+  dynamic: () => dynamic20,
+  runtime: () => runtime54
 });
 init_rpc();
-var runtime53 = "nodejs";
-var dynamic18 = "force-dynamic";
-async function GET24(_request, ctx) {
+var runtime54 = "nodejs";
+var dynamic20 = "force-dynamic";
+async function GET25(_request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4401,17 +4700,17 @@ async function PATCH6(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/files/route.ts
-var route_exports54 = {};
-__export(route_exports54, {
+var route_exports55 = {};
+__export(route_exports55, {
   DELETE: () => DELETE8,
-  POST: () => POST37,
-  dynamic: () => dynamic19,
-  runtime: () => runtime54
+  POST: () => POST38,
+  dynamic: () => dynamic21,
+  runtime: () => runtime55
 });
 init_rpc();
-var runtime54 = "nodejs";
-var dynamic19 = "force-dynamic";
-async function POST37(request, ctx) {
+var runtime55 = "nodejs";
+var dynamic21 = "force-dynamic";
+async function POST38(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4466,16 +4765,16 @@ async function DELETE8(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/stage/route.ts
-var route_exports55 = {};
-__export(route_exports55, {
-  POST: () => POST38,
-  dynamic: () => dynamic20,
-  runtime: () => runtime55
+var route_exports56 = {};
+__export(route_exports56, {
+  POST: () => POST39,
+  dynamic: () => dynamic22,
+  runtime: () => runtime56
 });
 init_rpc();
-var runtime55 = "nodejs";
-var dynamic20 = "force-dynamic";
-async function POST38(request, ctx) {
+var runtime56 = "nodejs";
+var dynamic22 = "force-dynamic";
+async function POST39(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4497,16 +4796,16 @@ async function POST38(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/decision/route.ts
-var route_exports56 = {};
-__export(route_exports56, {
-  POST: () => POST39,
-  dynamic: () => dynamic21,
-  runtime: () => runtime56
+var route_exports57 = {};
+__export(route_exports57, {
+  POST: () => POST40,
+  dynamic: () => dynamic23,
+  runtime: () => runtime57
 });
 init_rpc();
-var runtime56 = "nodejs";
-var dynamic21 = "force-dynamic";
-async function POST39(request, ctx) {
+var runtime57 = "nodejs";
+var dynamic23 = "force-dynamic";
+async function POST40(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4535,16 +4834,16 @@ async function POST39(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/link/route.ts
-var route_exports57 = {};
-__export(route_exports57, {
-  POST: () => POST40,
-  dynamic: () => dynamic22,
-  runtime: () => runtime57
+var route_exports58 = {};
+__export(route_exports58, {
+  POST: () => POST41,
+  dynamic: () => dynamic24,
+  runtime: () => runtime58
 });
 init_rpc();
-var runtime57 = "nodejs";
-var dynamic22 = "force-dynamic";
-async function POST40(request, ctx) {
+var runtime58 = "nodejs";
+var dynamic24 = "force-dynamic";
+async function POST41(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -4570,16 +4869,16 @@ async function POST40(request, ctx) {
 }
 
 // src/pages/api/units/route.ts
-var route_exports58 = {};
-__export(route_exports58, {
-  GET: () => GET25,
-  dynamic: () => dynamic23,
-  runtime: () => runtime58
+var route_exports59 = {};
+__export(route_exports59, {
+  GET: () => GET26,
+  dynamic: () => dynamic25,
+  runtime: () => runtime59
 });
 init_rpc();
-var runtime58 = "nodejs";
-var dynamic23 = "force-dynamic";
-async function GET25() {
+var runtime59 = "nodejs";
+var dynamic25 = "force-dynamic";
+async function GET26() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -4610,9 +4909,9 @@ async function GET25() {
 }
 
 // src/pages/api/uploads/route.ts
-var route_exports59 = {};
-__export(route_exports59, {
-  POST: () => POST41
+var route_exports60 = {};
+__export(route_exports60, {
+  POST: () => POST42
 });
 init_rpc();
 
@@ -4779,7 +5078,7 @@ async function handleJson(req, token) {
   }
   return fail("invalid_request");
 }
-async function POST41(req) {
+async function POST42(req) {
   const token = await readSessionToken();
   if (!token) return fail("unauthenticated", 401);
   try {
@@ -4787,6 +5086,1520 @@ async function POST41(req) {
   } catch (error) {
     console.error("document upload failed", error);
     return fail("retry", 503);
+  }
+}
+
+// src/pages/api/events/route.ts
+var route_exports61 = {};
+__export(route_exports61, {
+  GET: () => GET27,
+  POST: () => POST43,
+  dynamic: () => dynamic26,
+  runtime: () => runtime60
+});
+init_rpc();
+var runtime60 = "nodejs";
+var dynamic26 = "force-dynamic";
+async function GET27() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const res = await callRpc("list_events", { p_session_token: token });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, events: res.events ?? [] });
+  } catch (error) {
+    console.error("[events:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST43(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (title.length < 3) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  }
+  if (!body.eventDate) {
+    return NextResponse.json({ ok: false, message: "Pick a date for the event." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("create_event_v2", {
+      p_session_token: token,
+      p_title: title,
+      p_description: typeof body.description === "string" ? body.description.trim() : "",
+      p_event_date: body.eventDate,
+      p_event_time: body.eventTime || null,
+      p_timezone: body.timezone || "Asia/Manila",
+      p_venue: typeof body.venue === "string" ? body.venue.trim() : "",
+      p_scope: body.scope || "university",
+      p_unit_ids: Array.isArray(body.unitIds) ? body.unitIds.filter(Boolean) : [],
+      p_unit_types: Array.isArray(body.unitTypes) ? body.unitTypes.filter(Boolean) : [],
+      p_files: Array.isArray(body.files) ? body.files : [],
+      p_link_request: body.linkRequest || null,
+      p_claim_note: body.claimNote || null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, id: res.id });
+  } catch (error) {
+    console.error("[events:create]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/events/[id]/route.ts
+var route_exports62 = {};
+__export(route_exports62, {
+  DELETE: () => DELETE9,
+  PATCH: () => PATCH7,
+  dynamic: () => dynamic27,
+  runtime: () => runtime61
+});
+init_rpc();
+var runtime61 = "nodejs";
+var dynamic27 = "force-dynamic";
+async function PATCH7(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (title.length < 3) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  }
+  if (!body.eventDate) {
+    return NextResponse.json({ ok: false, message: "Pick a date for the event." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("update_event", {
+      p_session_token: token,
+      p_event_id: id,
+      p_title: title,
+      p_description: typeof body.description === "string" ? body.description.trim() : "",
+      p_event_date: body.eventDate,
+      p_event_time: body.eventTime || null,
+      p_timezone: body.timezone || "Asia/Manila",
+      p_venue: typeof body.venue === "string" ? body.venue.trim() : ""
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[events:update]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE9(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("delete_event", {
+      p_session_token: token,
+      p_event_id: id
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[events:delete]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/events/[id]/decision/route.ts
+var route_exports63 = {};
+__export(route_exports63, {
+  POST: () => POST44,
+  dynamic: () => dynamic28,
+  runtime: () => runtime62
+});
+init_rpc();
+var runtime62 = "nodejs";
+var dynamic28 = "force-dynamic";
+async function POST44(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const decision = body.decision === "honored" || body.decision === "approve" ? "honored" : body.decision === "not_honored" || body.decision === "deny" ? "not_honored" : "";
+  if (!decision) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  if (decision === "not_honored" && (body.note ?? "").trim().length < 3) {
+    return NextResponse.json({ ok: false, message: "Write a reason for denying this event." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("decide_event", {
+      p_session_token: token,
+      p_event_id: id,
+      p_decision: decision,
+      p_note: (body.note ?? "").trim()
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, honorStatus: res.honorStatus ?? decision });
+  } catch (error) {
+    console.error("[events:decision]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/events/[id]/cancel/route.ts
+var route_exports64 = {};
+__export(route_exports64, {
+  POST: () => POST45,
+  dynamic: () => dynamic29,
+  runtime: () => runtime63
+});
+init_rpc();
+var runtime63 = "nodejs";
+var dynamic29 = "force-dynamic";
+async function POST45(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 3) {
+    return NextResponse.json({ ok: false, message: "Write a short reason for cancelling." }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("cancel_event", {
+      p_session_token: token,
+      p_event_id: id,
+      p_reason: reason
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[events:cancel]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/events/[id]/budget/route.ts
+var route_exports65 = {};
+__export(route_exports65, {
+  GET: () => GET28,
+  POST: () => POST46,
+  dynamic: () => dynamic30,
+  runtime: () => runtime64
+});
+init_rpc();
+var runtime64 = "nodejs";
+var dynamic30 = "force-dynamic";
+function isPeriodClosed(error) {
+  const text = error instanceof Error ? error.message : String(error);
+  return /period_closed/i.test(text);
+}
+function failure(error, context) {
+  console.error(`[${context}]`, error);
+  if (isPeriodClosed(error)) {
+    return NextResponse.json({ ok: false, message: messageFor("period_closed") }, { status: 400 });
+  }
+  return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+}
+async function GET28(_request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  try {
+    const list = await callRpc("list_budgets", { p_session_token: token });
+    if (!list.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(list.reason) }, { status: 400 });
+    }
+    const match = (list.budgets ?? []).find((budget) => budget.eventId === id);
+    if (!match?.id) return NextResponse.json({ ok: true, request: null });
+    const detail2 = await callRpc("budget_detail", {
+      p_session_token: token,
+      p_budget_id: match.id
+    });
+    if (!detail2.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(detail2.reason) }, { status: 400 });
+    }
+    const items = Array.isArray(detail2.items) ? detail2.items : [];
+    return NextResponse.json({
+      ok: true,
+      request: {
+        id: detail2.id ?? match.id,
+        eventId: detail2.eventId ?? id,
+        eventTitle: detail2.eventTitle ?? null,
+        eventDate: detail2.eventDate ?? null,
+        title: detail2.title ?? "",
+        justification: detail2.justification ?? null,
+        status: detail2.status ?? null,
+        unitId: detail2.unitId ?? null,
+        unitName: detail2.unitName ?? null,
+        requestedTotal: Number(detail2.requestedTotal ?? 0),
+        approvedTotal: detail2.approvedTotal ?? null,
+        decisionRemark: detail2.decisionRemark ?? null,
+        createdAt: detail2.createdAt ?? null,
+        items
+      }
+    });
+  } catch (error) {
+    return failure(error, "events:budget:get");
+  }
+}
+async function POST46(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const title = (body.title ?? "").trim();
+  if (title.length < 4) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  }
+  const items = (Array.isArray(body.items) ? body.items : []).map((item) => ({
+    label: String(item.label ?? "").trim(),
+    quantity: Number(item.quantity ?? 0),
+    unit_cost: Number(item.unitCost ?? item.unit_cost ?? 0)
+  })).filter((item) => item.label && Number.isFinite(item.quantity) && item.quantity > 0 && Number.isFinite(item.unit_cost) && item.unit_cost >= 0);
+  if (items.length === 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_items") }, { status: 400 });
+  }
+  try {
+    const role = await resolveWorkspaceRole(token);
+    if (!role) {
+      return NextResponse.json({ ok: false, message: "Your workspace could not be resolved." }, { status: 403 });
+    }
+    const rpcName = role.side === "usg" ? "public_submit_event_budget" : "submit_event_budget";
+    const res = await callRpc(rpcName, {
+      p_session_token: token,
+      p_event_id: id,
+      p_title: title,
+      p_justification: (body.justification ?? "").trim(),
+      p_items: items
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      budgetId: res.id ?? res.budgetId,
+      requestedTotal: res.requestedTotal,
+      eventId: res.eventId ?? id
+    });
+  } catch (error) {
+    return failure(error, "events:budget");
+  }
+}
+
+// src/pages/api/overview/route.ts
+var route_exports66 = {};
+__export(route_exports66, {
+  GET: () => GET29,
+  dynamic: () => dynamic31,
+  runtime: () => runtime65
+});
+init_rpc();
+var runtime65 = "nodejs";
+var dynamic31 = "force-dynamic";
+function todayStart2() {
+  const date = /* @__PURE__ */ new Date();
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+function isCancelled2(event) {
+  return Boolean(event.cancelledAt) || event.status === "cancelled";
+}
+function isPendingProposal(status) {
+  return status === "submitted" || status === "returned";
+}
+function isPendingRequest(status) {
+  return status === "under_review" || status === "submitted";
+}
+function asNumber2(value) {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+async function GET29(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const requestedPeriod = url2.searchParams.get("periodId");
+  try {
+    const periodsRes = await callRpc("list_budget_periods", {
+      p_session_token: token
+    });
+    if (!periodsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(periodsRes.reason) }, { status: 400 });
+    }
+    const periods = periodsRes.periods ?? [];
+    const period = periods.find((item) => item.id === requestedPeriod) ?? periods.find((item) => item.isDefault) ?? periods[0] ?? null;
+    const [proposalsRes, eventsRes, unitsRes, notificationsRes] = await Promise.all([
+      callRpc("list_proposals", { p_session_token: token }),
+      callRpc("list_events", { p_session_token: token }),
+      callRpc("list_budget_units", {
+        p_session_token: token,
+        p_period_id: period?.id ?? null
+      }),
+      // The RPC returns `count`; older callers looked for `unreadCount`.
+      callRpc("unread_notification_count", {
+        p_session_token: token
+      })
+    ]);
+    if (!proposalsRes.ok) return NextResponse.json({ ok: false, message: messageFor(proposalsRes.reason) }, { status: 400 });
+    if (!eventsRes.ok) return NextResponse.json({ ok: false, message: messageFor(eventsRes.reason) }, { status: 400 });
+    const proposals = proposalsRes.proposals ?? [];
+    const events = eventsRes.events ?? [];
+    const unreadCount = notificationsRes.ok ? asNumber2(notificationsRes.count) : 0;
+    const today = todayStart2();
+    const upcoming = events.filter((event) => !isCancelled2(event)).filter((event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today).sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+    if (unitsRes.ok) {
+      const budgetsRes = await callRpc(
+        "list_budget_requests_filtered",
+        {
+          p_session_token: token,
+          p_period_id: period?.id ?? null,
+          p_campus: null,
+          p_unit_type: null,
+          p_unit_id: null,
+          p_status: null
+        }
+      );
+      if (!budgetsRes.ok) {
+        return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
+      }
+      const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
+      const councils = units.map((unit) => {
+        const unitProposals = proposals.filter((item) => item.unitId === unit.unitId);
+        return {
+          unitId: unit.unitId,
+          unitName: unit.unitName ?? unit.campusName ?? "Council",
+          unitType: unit.unitType ?? "lsg",
+          campusName: unit.campusName ?? null,
+          proposals: unitProposals.length,
+          approved: unitProposals.filter((item) => item.status === "approved").length,
+          pending: unitProposals.filter((item) => isPendingProposal(item.status)).length,
+          allocated: asNumber2(unit.allocated),
+          spent: asNumber2(unit.spent),
+          remaining: asNumber2(unit.remainingAllocation)
+        };
+      });
+      const budgets2 = budgetsRes.budgets ?? [];
+      const allocated2 = asNumber2(period?.allocatedTotal);
+      return NextResponse.json({
+        ok: true,
+        scope: "organization",
+        periods,
+        period,
+        totals: {
+          proposals: proposals.length,
+          approved: proposals.filter((item) => item.status === "approved").length,
+          pending: proposals.filter((item) => isPendingProposal(item.status)).length,
+          events: events.length,
+          upcomingEvents: upcoming.length,
+          budgetTotal: asNumber2(period?.totalAmount),
+          allocated: allocated2,
+          spent: asNumber2(period?.spentTotal),
+          utilization: allocated2 > 0 ? Math.round(asNumber2(period?.spentTotal) / allocated2 * 100) : 0,
+          requests: budgets2.length,
+          pendingRequests: budgets2.filter((item) => isPendingRequest(item.status)).length,
+          unreadNotifications: unreadCount
+        },
+        councils,
+        upcomingEvents: upcoming.slice(0, 5),
+        recentProposals: proposals.slice(0, 5)
+      });
+    }
+    if (unitsRes.reason !== "forbidden") {
+      return NextResponse.json({ ok: false, message: messageFor(unitsRes.reason) }, { status: 400 });
+    }
+    const [lsgBudgetRes, budgetRequestsRes] = await Promise.all([
+      callRpc("lsg_budget_dashboard", { p_session_token: token }),
+      callRpc("list_unit_budget_requests", {
+        p_session_token: token,
+        p_unit_id: null,
+        p_period_id: period?.id ?? null
+      })
+    ]);
+    if (!lsgBudgetRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(lsgBudgetRes.reason) }, { status: 400 });
+    }
+    const ownProposals = proposals.filter((item) => item.status !== "draft");
+    const allocated = asNumber2(lsgBudgetRes.allocated);
+    const spent = asNumber2(lsgBudgetRes.spent ?? lsgBudgetRes.totalSpent);
+    const budgets = budgetRequestsRes.ok ? budgetRequestsRes.budgets ?? [] : [];
+    return NextResponse.json({
+      ok: true,
+      scope: "unit",
+      periods,
+      period,
+      totals: {
+        proposals: ownProposals.length,
+        approved: ownProposals.filter((item) => item.status === "approved").length,
+        pending: ownProposals.filter((item) => isPendingProposal(item.status)).length,
+        events: events.length,
+        upcomingEvents: upcoming.length,
+        budgetTotal: allocated,
+        allocated,
+        spent,
+        utilization: allocated > 0 ? Math.round(spent / allocated * 100) : 0,
+        requests: asNumber2(lsgBudgetRes.requestCount ?? budgets.length),
+        pendingRequests: budgets.filter((item) => isPendingRequest(item.status)).length,
+        unreadNotifications: unreadCount
+      },
+      councils: [],
+      upcomingEvents: upcoming.slice(0, 5),
+      recentProposals: ownProposals.slice(0, 5)
+    });
+  } catch (error) {
+    console.error("[overview]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/audit/route.ts
+var route_exports67 = {};
+__export(route_exports67, {
+  GET: () => GET30,
+  dynamic: () => dynamic32,
+  runtime: () => runtime66
+});
+init_rpc();
+var runtime66 = "nodejs";
+var dynamic32 = "force-dynamic";
+function summarize(detail2) {
+  if (!detail2 || typeof detail2 !== "object") return "";
+  const parts = [];
+  for (const [key2, value] of Object.entries(detail2)) {
+    if (value === null || value === void 0 || value === "") continue;
+    if (typeof value === "object") continue;
+    const label = key2.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+    parts.push(`${label}: ${String(value)}`);
+  }
+  return parts.join(" \xB7 ");
+}
+async function GET30(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const limit = Number(url2.searchParams.get("limit") ?? 200);
+  try {
+    const res = await callRpc("list_audit_log", {
+      p_session_token: token,
+      p_limit: Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 500) : 200
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    const auditLog = (res.entries ?? []).map((entry) => {
+      const scope = (entry.actorScope ?? "").toLowerCase();
+      const actorRole = !scope || scope === "owner" || scope === "usg" || scope === "central" ? "usg_president" : "lsg_president";
+      const actorLabel = !scope || scope === "central" ? "Central" : scope === "owner" || scope === "usg" ? "USG" : "LSG";
+      return {
+        id: entry.id,
+        actorId: entry.actorId ?? "",
+        actorName: entry.actorName ?? entry.actorEmail ?? (actorLabel === "Central" ? "Central system" : "Unknown"),
+        actorRole,
+        actorLabel,
+        action: entry.action,
+        entityType: entry.targetType ?? "unknown",
+        entityId: entry.targetId ?? "",
+        summary: summarize(entry.detail),
+        createdAt: entry.createdAt
+      };
+    });
+    return NextResponse.json({ ok: true, auditLog });
+  } catch (error) {
+    console.error("[audit:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/compliance/route.ts
+var route_exports68 = {};
+__export(route_exports68, {
+  GET: () => GET31,
+  dynamic: () => dynamic33,
+  runtime: () => runtime67
+});
+init_rpc();
+var runtime67 = "nodejs";
+var dynamic33 = "force-dynamic";
+var PENDING2 = /* @__PURE__ */ new Set(["submitted", "returned"]);
+function clamp(value) {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+function daysSince(iso) {
+  if (!iso) return 0;
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return 0;
+  return Math.max(0, Math.floor((Date.now() - then) / 864e5));
+}
+function buildRow(input) {
+  const { unitId, name, shortName, campus, proposals, tasks, budget } = input;
+  const approved = proposals.filter((item) => item.status === "approved").length;
+  const rejected = proposals.filter((item) => item.status === "rejected").length;
+  const pending = proposals.filter((item) => PENDING2.has(item.status));
+  const decided = approved + rejected;
+  const approvalRate = decided > 0 ? approved / decided * 100 : 100;
+  let proposalOverdue = 0;
+  for (const item of pending) proposalOverdue = Math.max(proposalOverdue, daysSince(item.createdAt) - 14);
+  const assignments = tasks.flatMap(
+    (task) => (task.assignments ?? []).filter((assignment) => assignment.unitId === unitId).map((assignment) => ({ status: assignment.status ?? "", overdue: Boolean(task.overdue), daysLeft: task.daysLeft ?? null }))
+  );
+  const overdueTasks = assignments.filter((assignment) => assignment.overdue && assignment.status !== "done");
+  const taskOverdueDays = overdueTasks.reduce((max, item) => Math.max(max, Math.abs(Math.min(0, item.daysLeft ?? 0))), 0);
+  const overdueDays = Math.max(proposalOverdue, taskOverdueDays);
+  const score = clamp(approvalRate - pending.length * 10 - overdueDays * 2 - overdueTasks.length * 5);
+  return {
+    councilId: unitId,
+    councilName: name,
+    shortName,
+    campus,
+    reqAssigned: assignments.length,
+    reqApproved: assignments.filter((assignment) => assignment.status === "done").length,
+    reqInProgress: assignments.filter((assignment) => ["submitted", "review"].includes(assignment.status)).length,
+    reqPendingOrOverdue: overdueTasks.length,
+    subTotal: proposals.length,
+    subApproved: approved,
+    subRevisions: proposals.filter((item) => item.status === "returned").length,
+    structureStatus: approved > 0 ? "Approved" : "Not Filed",
+    budgetAllocated: Number(budget?.allocated ?? 0),
+    budgetReleased: Number(budget?.committed ?? 0),
+    budgetSpent: Number(budget?.spent ?? 0),
+    overdueDays,
+    score,
+    standing: score >= 80 ? "On track" : score >= 50 ? "Needs follow-up" : "At risk"
+  };
+}
+async function GET31() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const [proposalsRes, tasksRes, unitsRes, chartRes] = await Promise.all([
+      callRpc("list_proposals", { p_session_token: token }),
+      callRpc("list_tasks", { p_session_token: token }),
+      callRpc("list_budget_units", {
+        p_session_token: token,
+        p_period_id: null
+      }),
+      callRpc("unit_chart", { p_session_token: token })
+    ]);
+    if (!proposalsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(proposalsRes.reason) }, { status: 400 });
+    }
+    const proposals = proposalsRes.proposals ?? [];
+    const tasks = tasksRes.ok ? tasksRes.tasks ?? [] : [];
+    const chart = chartRes.ok ? chartRes.units ?? [] : [];
+    if (unitsRes.ok) {
+      const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
+      const compliance = units.map(
+        (unit) => buildRow({
+          unitId: unit.unitId,
+          name: unit.unitName ?? "Council",
+          shortName: unit.unitName ?? "Council",
+          campus: unit.campusName ?? "",
+          proposals: proposals.filter((item) => item.unitId === unit.unitId),
+          tasks,
+          budget: unit
+        })
+      );
+      return NextResponse.json({ ok: true, scope: "organization", compliance });
+    }
+    if (unitsRes.reason !== "forbidden") {
+      return NextResponse.json({ ok: false, message: messageFor(unitsRes.reason) }, { status: 400 });
+    }
+    const overview = await callRpc("get_unit_budget_overview", {
+      p_session_token: token,
+      p_unit_id: null,
+      p_period_id: null
+    });
+    const unitId = overview.unitId ?? chart[0]?.id;
+    if (!unitId) {
+      return NextResponse.json({ ok: true, scope: "unit", compliance: [] });
+    }
+    const own = chart.find((unit) => unit.id === unitId);
+    const row = buildRow({
+      unitId,
+      name: own?.name ?? "My council",
+      shortName: own?.name ?? "My council",
+      campus: own?.campus ?? "",
+      proposals: proposals.filter((item) => item.unitId === unitId),
+      tasks,
+      budget: {
+        unitId,
+        allocated: Number(overview.allocated ?? 0),
+        committed: Number(overview.committed ?? 0),
+        spent: Number(overview.spent ?? 0)
+      }
+    });
+    return NextResponse.json({ ok: true, scope: "unit", compliance: [row] });
+  } catch (error) {
+    console.error("[compliance:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/compliance/[councilId]/remind/route.ts
+var route_exports69 = {};
+__export(route_exports69, {
+  POST: () => POST47,
+  dynamic: () => dynamic34,
+  runtime: () => runtime68
+});
+init_rpc();
+var runtime68 = "nodejs";
+var dynamic34 = "force-dynamic";
+async function POST47(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { councilId } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const message = (body.message ?? "").trim() || "Please review your outstanding compliance items.";
+  try {
+    const res = await callRpc("remind_council", {
+      p_session_token: token,
+      p_unit_id: councilId === "all" ? null : councilId,
+      p_message: message
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, notified: res.notified ?? 0 });
+  } catch (error) {
+    console.error("[compliance:remind]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/alerts/route.ts
+var route_exports70 = {};
+__export(route_exports70, {
+  GET: () => GET32,
+  dynamic: () => dynamic35,
+  runtime: () => runtime69
+});
+init_rpc();
+var runtime69 = "nodejs";
+var dynamic35 = "force-dynamic";
+var STUCK_CATEGORIES = /* @__PURE__ */ new Set(["In Verification", "Verification Stuck", "stuck"]);
+function formatDate(iso) {
+  if (!iso) return "\u2014";
+  try {
+    return new Date(iso).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  } catch {
+    return iso;
+  }
+}
+function daysOld(iso) {
+  if (!iso) return 0;
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return 0;
+  return Math.max(0, Math.floor((Date.now() - then) / 864e5));
+}
+function daysUntil(iso) {
+  if (!iso) return Number.NaN;
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return Number.NaN;
+  return Math.ceil((then - Date.now()) / 864e5);
+}
+async function GET32() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const [settingsRes, tasksRes, unitsRes, notificationsRes] = await Promise.all([
+      callRpc("get_alert_settings", { p_session_token: token }),
+      callRpc("list_tasks", { p_session_token: token }),
+      callRpc("unit_chart", { p_session_token: token }),
+      callRpc("list_notifications", { p_session_token: token, p_limit: 100 })
+    ]);
+    const settings = settingsRes.ok ? settingsRes.settings : void 0;
+    const tasks = tasksRes.ok ? tasksRes.tasks ?? [] : [];
+    const units = unitsRes.ok ? unitsRes.units ?? [] : [];
+    const notifications = notificationsRes.ok ? notificationsRes.notifications ?? [] : [];
+    const settingsResUsg = settingsRes.ok;
+    const tasksResUsg = tasksRes.ok;
+    const unitsResUsg = unitsRes.ok;
+    const notificationsResUsg = notificationsRes.ok;
+    if (!settingsResUsg && settingsRes.reason === "forbidden") {
+      const ownNotifications = notifications.filter((n) => !n.readAt).slice(0, 20).map((n) => ({
+        id: n.id,
+        category: n.kind,
+        severity: "medium",
+        councilId: "",
+        councilName: "",
+        title: n.title,
+        detail: n.body ?? "",
+        linkPath: n.link ?? "",
+        createdAt: n.createdAt
+      }));
+      return NextResponse.json({
+        ok: true,
+        scope: "unit",
+        alerts: ownNotifications,
+        settings: {
+          verificationStuckDays: 5,
+          liquidationOverdueDays: 7,
+          upcomingDeadlineDays: 3
+        },
+        unreadCount: ownNotifications.length
+      });
+    }
+    if (!settingsResUsg) return NextResponse.json({ ok: false, message: messageFor(settingsRes.reason) }, { status: 400 });
+    if (!tasksResUsg) return NextResponse.json({ ok: false, message: messageFor(tasksRes.reason) }, { status: 400 });
+    if (!unitsResUsg) return NextResponse.json({ ok: false, message: messageFor(unitsRes.reason) }, { status: 400 });
+    if (!notificationsResUsg) return NextResponse.json({ ok: false, message: messageFor(notificationsRes.reason) }, { status: 400 });
+    const stuckDays = settings.verificationStuckDays ?? 5;
+    const unitById = new Map(units.map((u) => [u.id, u]));
+    const unitName = (id) => id ? unitById.get(id)?.name ?? "" : "";
+    const alerts = [];
+    for (const task of tasks) {
+      const councilId = task.unitId ?? "";
+      const councilName = unitName(task.unitId);
+      if (STUCK_CATEGORIES.has(task.status ?? "")) {
+        const age = daysOld(task.createdAt);
+        if (age >= stuckDays) {
+          alerts.push({
+            id: `verif-${task.id}`,
+            category: "verification_stuck",
+            severity: age >= stuckDays * 2 ? "high" : "medium",
+            councilId,
+            councilName,
+            title: "Verification stuck",
+            detail: `"${task.title}" has been in verification for ${age} day${age === 1 ? "" : "s"}`,
+            linkPath: `/app/verification/${task.id}`,
+            createdAt: task.createdAt ?? ""
+          });
+        }
+      }
+      if (task.dueDate && !task.status) {
+        const daysLeft = daysUntil(task.dueDate);
+        const upcomingDays = settings.upcomingDeadlineDays ?? 3;
+        if (Number.isFinite(daysLeft) && daysLeft >= 1 && daysLeft <= upcomingDays) {
+          alerts.push({
+            id: `deadline-${task.id}`,
+            category: "upcoming_deadline",
+            severity: daysLeft <= 1 ? "high" : "medium",
+            councilId,
+            councilName,
+            title: "Deadline approaching",
+            detail: `"${task.title}" is due ${formatDate(task.dueDate)}`,
+            linkPath: `/app/tasks/${task.id}`,
+            createdAt: task.createdAt ?? ""
+          });
+        }
+      }
+    }
+    for (const n of notifications) {
+      if (n.readAt) continue;
+      alerts.push({
+        id: `notify-${n.id}`,
+        category: "notification",
+        severity: n.kind === "urgent" || n.kind === "critical" ? "high" : "medium",
+        councilId: "",
+        councilName: "",
+        title: n.title,
+        detail: n.body ?? "",
+        linkPath: n.link || "",
+        createdAt: n.createdAt
+      });
+    }
+    alerts.sort((a, b) => a.severity === b.severity ? 0 : a.severity === "high" ? -1 : 1);
+    return NextResponse.json({
+      ok: true,
+      scope: "organization",
+      alerts,
+      settings,
+      unreadCount: alerts.filter((a) => a.category === "notification").length
+    });
+  } catch (error) {
+    console.error("[alerts:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/alerts/settings/route.ts
+var route_exports71 = {};
+__export(route_exports71, {
+  GET: () => GET33,
+  PATCH: () => PATCH8,
+  dynamic: () => dynamic36,
+  runtime: () => runtime70
+});
+init_rpc();
+var runtime70 = "nodejs";
+var dynamic36 = "force-dynamic";
+async function GET33() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const res = await callRpc("get_alert_settings", {
+      p_session_token: token
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, settings: res.settings });
+  } catch (error) {
+    console.error("[alerts:settings]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PATCH8(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const stuck = Number(body.verificationStuckDays ?? 5);
+  const overdue = Number(body.liquidationOverdueDays ?? 7);
+  const upcoming = Number(body.upcomingDeadlineDays ?? 3);
+  if (!Number.isFinite(stuck) || stuck < 1 || stuck > 90) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  if (!Number.isFinite(overdue) || overdue < 1 || overdue > 180) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  if (!Number.isFinite(upcoming) || upcoming < 1 || upcoming > 90) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("set_alert_settings", {
+      p_session_token: token,
+      p_verification_stuck_days: stuck,
+      p_liquidation_overdue_days: overdue,
+      p_upcoming_deadline_days: upcoming
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      settings: { verificationStuckDays: stuck, liquidationOverdueDays: overdue, upcomingDeadlineDays: upcoming }
+    });
+  } catch (error) {
+    console.error("[alerts:settings]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/allocations/route.ts
+var route_exports72 = {};
+__export(route_exports72, {
+  POST: () => POST48,
+  PUT: () => PUT,
+  dynamic: () => dynamic37,
+  runtime: () => runtime71
+});
+init_rpc();
+var runtime71 = "nodejs";
+var dynamic37 = "force-dynamic";
+async function POST48(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.periodId || !body.unitId) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  const amount = Number(body.amount ?? 0);
+  if (!Number.isFinite(amount) || amount < 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  const note = (body.note ?? "").trim();
+  if (note.length < 2) {
+    return NextResponse.json({ ok: false, message: messageFor("remark_required") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc(
+      "set_budget_allocation",
+      {
+        p_session_token: token,
+        p_period_id: body.periodId,
+        p_unit_id: body.unitId,
+        p_amount: amount,
+        p_note: note
+      }
+    );
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      allocatedAmount: res.allocatedAmount,
+      previousAmount: res.previousAmount
+    });
+  } catch (error) {
+    console.error("[budget:allocations:set]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function PUT(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  if (!body.periodId || !Array.isArray(body.items) || body.items.length === 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  const note = (body.note ?? "").trim();
+  if (note.length < 2) {
+    return NextResponse.json({ ok: false, message: messageFor("remark_required") }, { status: 400 });
+  }
+  const items = body.items.filter((item) => item.unitId).map((item) => ({ unitId: item.unitId, amount: Number(item.amount ?? 0) }));
+  if (items.length === 0 || items.some((item) => !Number.isFinite(item.amount) || item.amount < 0)) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("bulk_set_budget_allocations", {
+      p_session_token: token,
+      p_period_id: body.periodId,
+      p_items: items,
+      p_note: note
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, updated: res.updated });
+  } catch (error) {
+    console.error("[budget:allocations:bulk]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/expenses/route.ts
+var route_exports73 = {};
+__export(route_exports73, {
+  GET: () => GET34,
+  POST: () => POST49,
+  dynamic: () => dynamic38,
+  runtime: () => runtime72
+});
+init_rpc();
+var runtime72 = "nodejs";
+var dynamic38 = "force-dynamic";
+async function GET34(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const periodId = url2.searchParams.get("periodId");
+  const unitId = url2.searchParams.get("unitId");
+  try {
+    const usg = await callRpc("list_usg_expenses", {
+      p_session_token: token,
+      p_period_id: periodId
+    });
+    if (usg.ok) {
+      return NextResponse.json({ ok: true, scope: "organization", expenses: usg.expenses ?? [] });
+    }
+    const lsg = await callRpc("list_unit_budget_expenses", {
+      p_session_token: token,
+      p_unit_id: unitId,
+      p_period_id: periodId
+    });
+    if (!lsg.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(lsg.reason) }, { status: 400 });
+    }
+    return NextResponse.json({ ok: true, scope: "unit", expenses: lsg.expenses ?? [] });
+  } catch (error) {
+    console.error("[budget:expenses:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST49(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const amount = Number(body.amount ?? 0);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  const description = (body.description ?? "").trim();
+  if (!description) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  try {
+    if (body.requestId) {
+      const res2 = await callRpc(
+        "record_budget_expense_by_request",
+        {
+          p_session_token: token,
+          p_request_id: body.requestId,
+          p_amount: amount,
+          p_description: description,
+          p_receipt_file: body.receiptFile || null
+        }
+      );
+      if (!res2.ok) return NextResponse.json({ ok: false, message: messageFor(res2.reason) }, { status: 400 });
+      return NextResponse.json({
+        ok: true,
+        id: res2.id,
+        actualSpent: res2.actualSpent,
+        remaining: res2.remaining
+      });
+    }
+    const res = await callRpc("create_usg_expense", {
+      p_session_token: token,
+      p_period_id: body.periodId || null,
+      p_amount: amount,
+      p_description: description,
+      p_receipt_file: body.receiptFile || null
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, id: res.id });
+  } catch (error) {
+    console.error("[budget:expenses:create]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/overview/route.ts
+var route_exports74 = {};
+__export(route_exports74, {
+  GET: () => GET35,
+  dynamic: () => dynamic39,
+  runtime: () => runtime73
+});
+init_rpc();
+var runtime73 = "nodejs";
+var dynamic39 = "force-dynamic";
+async function GET35(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const requestedPeriod = url2.searchParams.get("periodId");
+  try {
+    const periodsRes = await callRpc("list_budget_periods", { p_session_token: token });
+    if (!periodsRes.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(periodsRes.reason) }, { status: 400 });
+    }
+    const periods = periodsRes.periods ?? [];
+    const period = periods.find((item) => item.id === requestedPeriod) ?? periods.find((item) => item.isDefault) ?? periods[0] ?? null;
+    const unitsRes = await callRpc("list_budget_units", {
+      p_session_token: token,
+      p_period_id: period?.id ?? null
+    });
+    if (!unitsRes.ok && unitsRes.reason !== "forbidden") {
+      return NextResponse.json({
+        ok: true,
+        scope: "organization",
+        periods,
+        period,
+        units: [],
+        budgets: [],
+        summary: {
+          totalAmount: period?.totalAmount ?? 0,
+          allocatedTotal: period?.allocatedTotal ?? 0,
+          committedTotal: period?.committedTotal ?? 0,
+          spentTotal: period?.spentTotal ?? 0,
+          remaining: Math.max(0, (period?.totalAmount ?? 0) - (period?.allocatedTotal ?? 0)),
+          requestCount: 0,
+          pendingCount: 0,
+          approvedCount: 0
+        }
+      });
+    }
+    if (unitsRes.ok) {
+      const budgetsRes2 = await callRpc("list_budget_requests_filtered", {
+        p_session_token: token,
+        p_period_id: period?.id ?? null,
+        p_campus: null,
+        p_unit_type: null,
+        p_unit_id: null,
+        p_status: null
+      });
+      if (!budgetsRes2.ok) {
+        return NextResponse.json({ ok: false, message: messageFor(budgetsRes2.reason) }, { status: 400 });
+      }
+      const budgets = budgetsRes2.budgets ?? [];
+      const pendingCount = budgets.filter((item) => item.status === "under_review").length;
+      const approvedCount = budgets.filter((item) => item.status === "approved").length;
+      return NextResponse.json({
+        ok: true,
+        scope: "organization",
+        periods,
+        period,
+        units: unitsRes.units ?? [],
+        budgets,
+        summary: {
+          totalAmount: period?.totalAmount ?? 0,
+          allocatedTotal: period?.allocatedTotal ?? 0,
+          committedTotal: period?.committedTotal ?? 0,
+          spentTotal: period?.spentTotal ?? 0,
+          remaining: Math.max(0, (period?.totalAmount ?? 0) - (period?.allocatedTotal ?? 0)),
+          requestCount: period?.requestCount ?? budgets.length,
+          pendingCount,
+          approvedCount
+        }
+      });
+    }
+    const dashboard = await callRpc("lsg_budget_dashboard", { p_session_token: token });
+    if (!dashboard.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(dashboard.reason) }, { status: 400 });
+    }
+    const overview = await callRpc("get_unit_budget_overview", {
+      p_session_token: token,
+      p_unit_id: null,
+      p_period_id: period?.id ?? null
+    });
+    const budgetsRes = await callRpc("list_unit_budget_requests", {
+      p_session_token: token,
+      p_unit_id: null,
+      p_period_id: period?.id ?? null
+    });
+    const expensesRes = await callRpc("list_unit_budget_expenses", {
+      p_session_token: token,
+      p_unit_id: null,
+      p_period_id: period?.id ?? null
+    });
+    return NextResponse.json({
+      ok: true,
+      scope: "unit",
+      periods,
+      period,
+      units: overview.ok ? [
+        {
+          unitId: overview.unitId,
+          allocated: overview.allocated ?? 0,
+          requested: overview.requested ?? 0,
+          approved: overview.approved ?? 0,
+          spent: overview.spent ?? 0,
+          committed: overview.committed ?? 0,
+          remainingAllocation: overview.remainingAllocation ?? 0,
+          remainingApproved: overview.remainingApproved ?? 0
+        }
+      ] : [],
+      budgets: budgetsRes.ok ? budgetsRes.budgets ?? [] : [],
+      expenses: expensesRes.ok ? expensesRes.expenses ?? [] : [],
+      summary: {
+        totalAmount: period?.totalAmount ?? dashboard.period?.totalAmount ?? 0,
+        allocatedTotal: overview.ok ? overview.allocated ?? 0 : dashboard.allocated ?? 0,
+        committedTotal: overview.ok ? overview.committed ?? 0 : dashboard.committed ?? 0,
+        spentTotal: overview.ok ? overview.spent ?? 0 : dashboard.totalSpent ?? 0,
+        remaining: overview.ok ? overview.remainingAllocation ?? 0 : dashboard.remaining ?? 0,
+        requestCount: overview.ok ? overview.requestCount ?? 0 : dashboard.requestCount ?? 0,
+        pendingCount: 0,
+        approvedCount: budgetsRes.ok ? (budgetsRes.budgets ?? []).filter((item) => item.status === "approved").length : dashboard.approvedCount ?? 0
+      }
+    });
+  } catch (error) {
+    console.error("[budget:overview]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/periods/route.ts
+var route_exports75 = {};
+__export(route_exports75, {
+  GET: () => GET36,
+  POST: () => POST50,
+  dynamic: () => dynamic40,
+  runtime: () => runtime74
+});
+init_rpc();
+var runtime74 = "nodejs";
+var dynamic40 = "force-dynamic";
+async function GET36() {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  try {
+    const res = await callRpc("list_budget_periods", {
+      p_session_token: token
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, periods: res.periods ?? [] });
+  } catch (error) {
+    console.error("[budget:periods:list]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function POST50(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const label = (body.label ?? "").trim();
+  if (!label) return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  if (!body.startsOn || !body.endsOn) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_dates") }, { status: 400 });
+  }
+  const totalAmount = Number(body.totalAmount ?? 0);
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("create_budget_period", {
+      p_session_token: token,
+      p_label: label,
+      p_starts_on: body.startsOn,
+      p_ends_on: body.endsOn,
+      p_total_amount: totalAmount,
+      p_status: body.status || "open"
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, id: res.id });
+  } catch (error) {
+    console.error("[budget:periods:create]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/periods/[id]/route.ts
+var route_exports76 = {};
+__export(route_exports76, {
+  PATCH: () => PATCH9,
+  dynamic: () => dynamic41,
+  runtime: () => runtime75
+});
+init_rpc();
+var runtime75 = "nodejs";
+var dynamic41 = "force-dynamic";
+async function PATCH9(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const label = (body.label ?? "").trim();
+  if (!label) return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  if (!body.startsOn || !body.endsOn) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_dates") }, { status: 400 });
+  }
+  const totalAmount = Number(body.totalAmount ?? 0);
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("update_budget_period", {
+      p_session_token: token,
+      p_period_id: id,
+      p_label: label,
+      p_starts_on: body.startsOn,
+      p_ends_on: body.endsOn,
+      p_total_amount: totalAmount,
+      p_status: body.status || "open"
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("[budget:periods:update]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
+// src/pages/api/budget/requests/route.ts
+var route_exports77 = {};
+__export(route_exports77, {
+  GET: () => GET37,
+  POST: () => POST51,
+  dynamic: () => dynamic42,
+  runtime: () => runtime76
+});
+init_rpc();
+var runtime76 = "nodejs";
+var dynamic42 = "force-dynamic";
+function withEventLink(row) {
+  return {
+    ...row,
+    eventId: row.eventId ?? null,
+    eventTitle: row.eventTitle ?? null,
+    eventDate: row.eventDate ?? null
+  };
+}
+function isPeriodClosed2(error) {
+  const text = error instanceof Error ? error.message : String(error);
+  return /period_closed/i.test(text);
+}
+function failure2(error, context) {
+  console.error(`[${context}]`, error);
+  if (isPeriodClosed2(error)) {
+    return NextResponse.json({ ok: false, message: messageFor("period_closed") }, { status: 400 });
+  }
+  return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+}
+async function GET37(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const url2 = new URL(request.url);
+  const periodId = url2.searchParams.get("periodId");
+  const unitId = url2.searchParams.get("unitId");
+  try {
+    const usg = await callRpc("list_budget_requests_filtered", {
+      p_session_token: token,
+      p_period_id: periodId,
+      p_campus: null,
+      p_unit_type: null,
+      p_unit_id: unitId,
+      p_status: null
+    });
+    if (usg.ok) {
+      return NextResponse.json({
+        ok: true,
+        scope: "organization",
+        requests: (usg.budgets ?? []).map(withEventLink)
+      });
+    }
+    const lsg = await callRpc("list_unit_budget_requests", {
+      p_session_token: token,
+      p_unit_id: unitId,
+      p_period_id: periodId
+    });
+    if (!lsg.ok) {
+      return NextResponse.json({ ok: false, message: messageFor(lsg.reason) }, { status: 400 });
+    }
+    return NextResponse.json({
+      ok: true,
+      scope: "unit",
+      requests: (lsg.budgets ?? []).map(withEventLink)
+    });
+  } catch (error) {
+    return failure2(error, "budget:requests:list");
+  }
+}
+async function POST51(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const title = (body.title ?? "").trim();
+  if (title.length < 4) return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
+  const items = (body.items ?? []).filter((item) => (item.label ?? "").trim().length > 0).map((item) => ({
+    label: (item.label ?? "").trim(),
+    quantity: Number(item.quantity ?? 1),
+    unit_cost: Number(item.unitCost ?? item.unit_cost ?? 0)
+  }));
+  if (items.length === 0) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  if (items.some((item) => !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.unit_cost) || item.unit_cost < 0)) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  if (body.eventId && body.proposalId) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  try {
+    const role = await resolveWorkspaceRole(token);
+    if (!role) {
+      return NextResponse.json({ ok: false, message: "Your workspace could not be resolved." }, { status: 403 });
+    }
+    const usgEvent = role.side === "usg" && Boolean(body.eventId);
+    const rpcName = usgEvent ? "public_submit_event_budget" : "submit_unit_budget_request";
+    const args = usgEvent ? {
+      p_session_token: token,
+      p_event_id: body.eventId,
+      p_title: title,
+      p_justification: (body.justification ?? "").trim(),
+      p_items: items
+    } : {
+      p_session_token: token,
+      p_unit_id: body.unitId || null,
+      p_period_id: body.periodId || null,
+      p_title: title,
+      p_justification: (body.justification ?? "").trim(),
+      p_items: items,
+      p_event_id: body.eventId || null,
+      p_proposal_id: body.proposalId || null
+    };
+    const res = await callRpc(rpcName, args);
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      budgetId: res.id ?? res.budgetId,
+      requestedTotal: res.requestedTotal,
+      unitId: res.unitId,
+      eventId: res.eventId ?? body.eventId ?? null
+    });
+  } catch (error) {
+    return failure2(error, "budget:requests:create");
+  }
+}
+
+// src/pages/api/budget/requests/[id]/decide/route.ts
+var route_exports78 = {};
+__export(route_exports78, {
+  POST: () => POST52,
+  dynamic: () => dynamic43,
+  runtime: () => runtime77
+});
+init_rpc();
+var runtime77 = "nodejs";
+var dynamic43 = "force-dynamic";
+async function POST52(request, ctx) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const decision = (body.decision ?? "").trim().toLowerCase();
+  if (!["approved", "returned", "rejected"].includes(decision)) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_request") }, { status: 400 });
+  }
+  const remark = (body.remark ?? "").trim();
+  if (decision !== "approved" && remark.length < 2) {
+    return NextResponse.json({ ok: false, message: messageFor("remark_required") }, { status: 400 });
+  }
+  const approvedTotal = Number(body.approvedTotal ?? 0);
+  if (decision === "approved" && (!Number.isFinite(approvedTotal) || approvedTotal < 0)) {
+    return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
+  }
+  try {
+    const res = await callRpc("review_budget", {
+      p_session_token: token,
+      p_budget_id: id,
+      p_decision: decision,
+      p_approved_total: decision === "approved" ? approvedTotal : null,
+      p_remark: remark
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      id: res.id,
+      status: res.status,
+      approvedTotal: res.approvedTotal,
+      requestedTotal: res.requestedTotal
+    });
+  } catch (error) {
+    console.error("[budget:requests:decide]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
 
@@ -4802,6 +6615,24 @@ var routeModules = [
   { path: "/api/auth/reset-password", module: route_exports8 },
   { path: "/api/cron/tick", module: route_exports9 },
   { path: "/api/dev/outbox", module: route_exports10 },
+  { path: "/api/events", module: route_exports61 },
+  { path: "/api/events/:id", module: route_exports62 },
+  { path: "/api/events/:id/decision", module: route_exports63 },
+  { path: "/api/events/:id/cancel", module: route_exports64 },
+  { path: "/api/events/:id/budget", module: route_exports65 },
+  { path: "/api/overview", module: route_exports66 },
+  { path: "/api/audit", module: route_exports67 },
+  { path: "/api/compliance", module: route_exports68 },
+  { path: "/api/compliance/:councilId/remind", module: route_exports69 },
+  { path: "/api/alerts", module: route_exports70 },
+  { path: "/api/alerts/settings", module: route_exports71 },
+  { path: "/api/budget/allocations", module: route_exports72 },
+  { path: "/api/budget/expenses", module: route_exports73 },
+  { path: "/api/budget/overview", module: route_exports74 },
+  { path: "/api/budget/periods", module: route_exports75 },
+  { path: "/api/budget/periods/:id", module: route_exports76 },
+  { path: "/api/budget/requests", module: route_exports77 },
+  { path: "/api/budget/requests/:id/decide", module: route_exports78 },
   { path: "/api/invites/accept", module: route_exports11 },
   { path: "/api/invites/cancel", module: route_exports12 },
   { path: "/api/invites/probe", module: route_exports13 },
@@ -4817,40 +6648,41 @@ var routeModules = [
   { path: "/api/notifications/unread", module: route_exports23 },
   { path: "/api/organization", module: route_exports24 },
   { path: "/api/portal/session", module: route_exports25 },
-  { path: "/api/tasks/:id/close", module: route_exports26 },
-  { path: "/api/tasks/:id/comments", module: route_exports27 },
-  { path: "/api/tasks/:id/decide", module: route_exports28 },
-  { path: "/api/tasks/:id/decision", module: route_exports29 },
-  { path: "/api/tasks/:id/discard", module: route_exports30 },
-  { path: "/api/tasks/:id/files", module: route_exports31 },
-  { path: "/api/tasks/:id/open", module: route_exports32 },
-  { path: "/api/tasks/:id/post-files", module: route_exports33 },
-  { path: "/api/tasks/:id/publish", module: route_exports34 },
-  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports35 },
-  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports36 },
-  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports37 },
-  { path: "/api/tasks/:id", module: route_exports38 },
-  { path: "/api/tasks/:id/stage", module: route_exports39 },
-  { path: "/api/tasks/:id/submit", module: route_exports40 },
-  { path: "/api/tasks/:id/withdraw", module: route_exports41 },
-  { path: "/api/tasks", module: route_exports42 },
-  { path: "/api/surveys", module: route_exports43 },
-  { path: "/api/surveys/:id", module: route_exports44 },
-  { path: "/api/surveys/:id/questions", module: route_exports45 },
-  { path: "/api/surveys/:id/questions/:qid", module: route_exports46 },
-  { path: "/api/surveys/:id/status", module: route_exports47 },
-  { path: "/api/surveys/:id/results", module: route_exports48 },
-  { path: "/api/surveys/:id/export", module: route_exports49 },
-  { path: "/api/surveys/:id/viewers", module: route_exports50 },
-  { path: "/api/public/surveys/:id", module: route_exports51 },
-  { path: "/api/survey-requests", module: route_exports52 },
-  { path: "/api/survey-requests/:id", module: route_exports53 },
-  { path: "/api/survey-requests/:id/files", module: route_exports54 },
-  { path: "/api/survey-requests/:id/stage", module: route_exports55 },
-  { path: "/api/survey-requests/:id/decision", module: route_exports56 },
-  { path: "/api/survey-requests/:id/link", module: route_exports57 },
-  { path: "/api/units", module: route_exports58 },
-  { path: "/api/uploads", module: route_exports59 }
+  { path: "/api/reports/executive", module: route_exports26 },
+  { path: "/api/tasks/:id/close", module: route_exports27 },
+  { path: "/api/tasks/:id/comments", module: route_exports28 },
+  { path: "/api/tasks/:id/decide", module: route_exports29 },
+  { path: "/api/tasks/:id/decision", module: route_exports30 },
+  { path: "/api/tasks/:id/discard", module: route_exports31 },
+  { path: "/api/tasks/:id/files", module: route_exports32 },
+  { path: "/api/tasks/:id/open", module: route_exports33 },
+  { path: "/api/tasks/:id/post-files", module: route_exports34 },
+  { path: "/api/tasks/:id/publish", module: route_exports35 },
+  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports36 },
+  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports37 },
+  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports38 },
+  { path: "/api/tasks/:id", module: route_exports39 },
+  { path: "/api/tasks/:id/stage", module: route_exports40 },
+  { path: "/api/tasks/:id/submit", module: route_exports41 },
+  { path: "/api/tasks/:id/withdraw", module: route_exports42 },
+  { path: "/api/tasks", module: route_exports43 },
+  { path: "/api/surveys", module: route_exports44 },
+  { path: "/api/surveys/:id", module: route_exports45 },
+  { path: "/api/surveys/:id/questions", module: route_exports46 },
+  { path: "/api/surveys/:id/questions/:qid", module: route_exports47 },
+  { path: "/api/surveys/:id/status", module: route_exports48 },
+  { path: "/api/surveys/:id/results", module: route_exports49 },
+  { path: "/api/surveys/:id/export", module: route_exports50 },
+  { path: "/api/surveys/:id/viewers", module: route_exports51 },
+  { path: "/api/public/surveys/:id", module: route_exports52 },
+  { path: "/api/survey-requests", module: route_exports53 },
+  { path: "/api/survey-requests/:id", module: route_exports54 },
+  { path: "/api/survey-requests/:id/files", module: route_exports55 },
+  { path: "/api/survey-requests/:id/stage", module: route_exports56 },
+  { path: "/api/survey-requests/:id/decision", module: route_exports57 },
+  { path: "/api/survey-requests/:id/link", module: route_exports58 },
+  { path: "/api/units", module: route_exports59 },
+  { path: "/api/uploads", module: route_exports60 }
 ];
 
 // server/routes.compat.ts
@@ -5051,104 +6883,6 @@ function registerSubmissionsRoute(app) {
       });
       if (!res2.ok) return { ok: false, message: messageFor(res2.reason), status: 400 };
       return { ok: true, data: { ok: true } };
-    });
-  });
-}
-function registerBudgetRoute(app) {
-  app.get("/api/budget", async (req, res) => {
-    await authedHandler(req, res, async (token, account, role) => {
-      const url2 = new URL(`http://localhost${req.originalUrl}`);
-      const councilId = url2.searchParams.get("councilId") || void 0;
-      let budgetResult = null;
-      if (account.accountKind === "lsg") {
-        budgetResult = await callRpc("lsg_budget_dashboard", {
-          p_session_token: token
-        });
-      }
-      return {
-        ok: true,
-        data: {
-          pool: {
-            id: "pool-1",
-            academicYear: "2026\u20132027",
-            periodType: "annual",
-            periodLabel: "A.Y. 2026\u20132027",
-            totalPool: budgetResult?.ok && budgetResult.periods ? budgetResult.periods.reduce((sum, p) => sum + (p.total_amount || 0), 0) : 0,
-            updatedBy: "System",
-            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-          },
-          budgets: [],
-          events: [],
-          eventRollups: [],
-          requests: [],
-          liquidations: [],
-          summary: {
-            totalPool: 0,
-            totalCouncilAllocated: 0,
-            totalEventAllocated: 0,
-            unallocatedPool: 0,
-            totalReleased: 0,
-            totalSpent: 0,
-            totalRemaining: 0,
-            overAllocated: false
-          }
-        }
-      };
-    });
-  });
-  app.get("/api/budget/anomalies", async (_req, res) => {
-    res.json({ ok: true, data: { baselineAverage: 0, anomalies: [] } });
-  });
-  app.post("/api/budget/allocate", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget allocation not yet implemented on this server." });
-  });
-  app.post("/api/budget/requests", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget request creation not yet implemented on this server." });
-  });
-  app.post("/api/budget/requests/:id/decide", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Budget decision not yet implemented on this server." });
-  });
-  app.post("/api/budget/liquidations", async (_req, res) => {
-    res.status(400).json({ ok: false, message: "Liquidation logging not yet implemented on this server." });
-  });
-}
-function registerEventsRoute(app) {
-  app.get("/api/events", async (req, res) => {
-    await authedHandler(req, res, async (token, account, role) => {
-      const res2 = await callRpc("list_tasks", {
-        p_session_token: token
-      });
-      if (!res2.ok) {
-        const res3 = await callRpc("list_unit_tasks", {
-          p_session_token: token
-        });
-        const tasks2 = Array.isArray(res3) ? res3 : [];
-        const events2 = tasks2.map((t) => ({
-          id: t.id,
-          councilId: t.unitId || account.unitId || "",
-          title: t.title || t.details || "Untitled Event",
-          description: t.details || "",
-          date: t.dueDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-          venue: "",
-          scope: "council",
-          isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
-          allocatedBudget: 0
-        }));
-        return { ok: true, data: { events: events2 } };
-      }
-      const tasks = Array.isArray(res2.tasks) ? res2.tasks : [];
-      const events = tasks.map((t) => ({
-        id: t.id,
-        councilId: t.unitId || account.unitId || "",
-        title: t.title || t.details || "Untitled Event",
-        description: t.details || "",
-        date: t.dueDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        venue: "",
-        scope: "council",
-        isDeadline: Boolean(t.overdue) || Boolean(t.dueDate),
-        allocatedBudget: 0
-      }));
-      return { ok: true, data: { events } };
     });
   });
 }
@@ -6457,8 +8191,6 @@ function registerInvitesRoute(app) {
 function registerCompatRoutes(app) {
   registerHealthRoute(app);
   registerSubmissionsRoute(app);
-  registerBudgetRoute(app);
-  registerEventsRoute(app);
   registerAlertsRoute(app);
   registerComplianceRoute(app);
   registerAuditRoute(app);

@@ -46,17 +46,25 @@ export async function GET(request: Request) {
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
 
-    const auditLog = (res.entries ?? []).map((entry) => ({
-      id: entry.id,
-      actorId: entry.actorId ?? "",
-      actorName: entry.actorName ?? entry.actorEmail ?? "Unknown",
-      actorRole: entry.actorScope === "owner" ? "usg_president" : "lsg_president",
-      action: entry.action,
-      entityType: entry.targetType ?? "unknown",
-      entityId: entry.targetId ?? "",
-      summary: summarize(entry.detail),
-      createdAt: entry.createdAt,
-    }));
+    const auditLog = (res.entries ?? []).map((entry) => {
+      const scope = (entry.actorScope ?? "").toLowerCase();
+      const actorRole = !scope || scope === "owner" || scope === "usg" || scope === "central"
+        ? "usg_president"
+        : "lsg_president";
+      const actorLabel = !scope || scope === "central" ? "Central" : scope === "owner" || scope === "usg" ? "USG" : "LSG";
+      return {
+        id: entry.id,
+        actorId: entry.actorId ?? "",
+        actorName: entry.actorName ?? entry.actorEmail ?? (actorLabel === "Central" ? "Central system" : "Unknown"),
+        actorRole,
+        actorLabel,
+        action: entry.action,
+        entityType: entry.targetType ?? "unknown",
+        entityId: entry.targetId ?? "",
+        summary: summarize(entry.detail),
+        createdAt: entry.createdAt,
+      };
+    });
 
     return NextResponse.json({ ok: true, auditLog });
   } catch (error) {

@@ -8,6 +8,18 @@ import { StatusPill } from "../components/ui/StatusPill";
 
 const PIPELINE_STAGES: SubmissionStatus[] = ["Received", "In Verification", "Revision Requested", "Approved"];
 
+/** Same pending-claim rule as the Events page; honored or denied rows are done. */
+function isPendingClaim(event: {
+  honorStatus?: string;
+  status?: string;
+  cancelledAt?: string | null;
+}): boolean {
+  if (event.cancelledAt || event.status === "cancelled") return false;
+  if (event.honorStatus === "honored" || event.status === "honored") return false;
+  if (event.honorStatus === "not_honored" || event.status === "rejected") return false;
+  return event.honorStatus === "pending" || event.status === "claimed";
+}
+
 function formatElapsed(fromIso: string, toMs: number): string {
   const diffMs = Math.max(0, toMs - new Date(fromIso).getTime());
   const totalMinutes = Math.floor(diffMs / 60000);
@@ -126,7 +138,7 @@ export const StatusTrackingPage: React.FC = () => {
   const pendingEvents = useMemo(
     () =>
       eventQueue.filter((event) => {
-        if ((event.honorStatus ?? "pending") !== "pending") return false;
+        if (!isPendingClaim(event)) return false;
         if (isUsg) return event.source !== "usg";
         return event.unitId === effectiveCouncilId || event.createdBy === portal.user.id;
       }),

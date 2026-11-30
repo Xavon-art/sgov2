@@ -795,3 +795,52 @@ html.dark {
 .hairline-r {
   border-right: 1px solid rgba(22, 50, 79, 0.11);
 }
+
+/* Printed report/overview surfaces: keep the data, drop the app chrome.
+   Interactive controls are marked `no-print` in the portal components. */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #0d2135 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr,
+  li {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

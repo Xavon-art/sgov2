@@ -1,33 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
-  BellRing,
-  Building2,
-  ChevronRight,
-  Clock,
   Copy,
-  Eye,
-  FileCheck2,
   FileText,
-  ListChecks,
-  Mail,
   Megaphone,
-  Plus,
   RotateCcw,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
   UserPlus,
-  X,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
-import type { AppOutletContext } from "../AppLayout";
-import type { AlertSettings, ComplianceRow, PublicUser, UserRole } from "../sourceDomain";
+import type { AlertSettings, AuditLogEntry, ComplianceRow } from "../sourceDomain";
 import { api } from "../api";
-import type { AuditLogEntry } from "../sourceDomain";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
-import { AiBadge } from "../components/ui/AiBadge";
 
 function formatPhp(n: number): string {
   return `₱${n.toLocaleString("en-PH")}`;
@@ -51,7 +35,7 @@ function formatDateTime(iso: string): string {
 export const CompliancePage: React.FC = () => {
   const { pushToast, triggerRefresh } = useAuth();
   const portal = usePortal();
-  const { setViewingCouncilId, can } = useScope();
+  const { can } = useScope();
   const navigate = useNavigate();
 
   const [rows, setRows] = useState<ComplianceRow[]>([]);
@@ -144,7 +128,7 @@ export const CompliancePage: React.FC = () => {
           { label: "Needs follow-up", value: rows.filter((r) => r.standing === "Needs follow-up").length, sublabel: "Attention required", accent: "brass" },
           { label: "At risk", value: rows.filter((r) => r.standing === "At risk").length, sublabel: "Escalation needed", accent: "danger" },
         ]}
-        caption="Compliance score based on submissions, budgets, and liquidation status."
+        caption="Compliance score based on submissions, budgets, and overdue assignments."
       />
 
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
@@ -153,7 +137,7 @@ export const CompliancePage: React.FC = () => {
             <h2 className="text-[15px] font-semibold text-[#0D2135]">Council Compliance</h2>
           </div>
           <div className="flex items-center gap-2">
-            {rows.length > 0 && (
+            {can.manageUsers && rows.length > 0 && (
               <button
                 type="button"
                 onClick={() => void remindAll()}
@@ -212,13 +196,17 @@ export const CompliancePage: React.FC = () => {
                       <StatusPill status={row.standing} />
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openRemindModal(row)}
-                        className="px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] hover:bg-[#EAE7DC] text-[12px] font-semibold text-[#16324F] cursor-pointer"
-                      >
-                        Remind
-                      </button>
+                      {can.manageUsers ? (
+                        <button
+                          type="button"
+                          onClick={() => openRemindModal(row)}
+                          className="px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] hover:bg-[#EAE7DC] text-[12px] font-semibold text-[#16324F] cursor-pointer"
+                        >
+                          Remind
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-[#7D8EA1]">—</span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -309,13 +297,13 @@ export const AlertsPage: React.FC = () => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.message || "Failed to load alerts.");
       setAlerts(data.alerts ?? []);
-      if (data.settings) setSettings(data.settings);
+      if (isUsg && data.settings) setSettings(data.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load alerts.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isUsg]);
 
   useEffect(() => {
     void load();
@@ -355,7 +343,14 @@ export const AlertsPage: React.FC = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.message || "Failed to broadcast.");
-      pushToast("Broadcast sent", "Announcement delivered to all councils.", "success");
+      const notified = typeof data.notified === "number" ? data.notified : null;
+      pushToast(
+        "Broadcast sent",
+        notified !== null
+          ? `Announcement delivered to ${notified} account${notified === 1 ? "" : "s"}.`
+          : "Announcement delivered.",
+        "success",
+      );
       setBroadcastMessage("");
       setBroadcastOpen(false);
       void load();
@@ -440,52 +435,55 @@ export const AlertsPage: React.FC = () => {
         </div>
       </section>
 
-      <section className="bg-[#F4F2EA] rounded-[16px] hairline-border p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[15px] font-semibold text-[#0D2135]">Alert Thresholds</h2>
-        </div>
-        <form onSubmit={updateSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-              Verification Stuck (days)
-            </label>
-            <input
-              type="number"
-              value={settings.verificationStuckDays}
-              onChange={(e) => setSettings({ ...settings, verificationStuckDays: Number(e.target.value) || 0 })}
-              className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
-            />
+      {isUsg && (
+        <section className="bg-[#F4F2EA] rounded-[16px] hairline-border p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Alert Thresholds</h2>
           </div>
-          <div>
-            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-              Liquidation Overdue (days)
-            </label>
-            <input
-              type="number"
-              value={settings.liquidationOverdueDays}
-              onChange={(e) => setSettings({ ...settings, liquidationOverdueDays: Number(e.target.value) || 0 })}
-              className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-              Upcoming Deadline (days)
-            </label>
-            <input
-              type="number"
-              value={settings.upcomingDeadlineDays}
-              onChange={(e) => setSettings({ ...settings, upcomingDeadlineDays: Number(e.target.value) || 0 })}
-              className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
-            />
-          </div>
-          <button
-            type="submit"
-            className="col-span-1 sm:col-span-3 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
-          >
-            Save Thresholds
-          </button>
-        </form>
-      </section>
+          <form onSubmit={updateSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                Verification Stuck (days)
+              </label>
+              <input
+                type="number"
+                value={settings.verificationStuckDays}
+                onChange={(e) => setSettings({ ...settings, verificationStuckDays: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                Liquidation Overdue (days)
+              </label>
+              <input
+                type="number"
+                value={settings.liquidationOverdueDays}
+                onChange={(e) => setSettings({ ...settings, liquidationOverdueDays: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
+              />
+              <p className="text-[11px] text-[#7D8EA1] mt-1">Setting kept for future liquidation tracking.</p>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                Upcoming Deadline (days)
+              </label>
+              <input
+                type="number"
+                value={settings.upcomingDeadlineDays}
+                onChange={(e) => setSettings({ ...settings, upcomingDeadlineDays: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-[8px] bg-white hairline-border text-[13px]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="col-span-1 sm:col-span-3 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60"
+            >
+              Save Thresholds
+            </button>
+          </form>
+        </section>
+      )}
 
       {broadcastOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -529,10 +527,8 @@ export const AlertsPage: React.FC = () => {
 export const CouncilManagementPage: React.FC = () => {
   const { pushToast } = useAuth();
   const portal = usePortal();
-  const { isUsg } = useScope();
 
   const councils = portal.councils;
-  const users: PublicUser[] = [];
 
   // ===== Invite LSG state =====
   type InviteRow = {
@@ -651,23 +647,7 @@ export const CouncilManagementPage: React.FC = () => {
     }
   };
 
-  const handleVerify = async (userId: string, decision: "approve" | "reject", reason?: string) => {
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(userId)}/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, reason }),
-      });
-      if (!res.ok) throw new Error("Verification failed");
-      pushToast(
-        decision === "approve" ? "Account verified" : "Account declined",
-        `User ${decision === "approve" ? "activated" : "declined"}.`,
-        "success"
-      );
-    } catch (err) {
-      pushToast("Verification failed", err instanceof Error ? err.message : "Unable to process verification.", "error");
-    }
-  };
+
 
   return (
     <div className="flex flex-col gap-6">
@@ -830,15 +810,7 @@ export const CouncilManagementPage: React.FC = () => {
                   </td>
                   <td className="py-3.5 px-4 text-[#4A6580]">{c.email || "—"}</td>
                   <td className="py-3.5 px-4 text-right">
-                    {isUsg && (
-                      <button
-                        type="button"
-                        onClick={() => pushToast("View", `Opening ${c.name} management...`, "info")}
-                        className="px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] hover:bg-[#EAE7DC] text-[12px] font-semibold text-[#16324F] cursor-pointer"
-                      >
-                        Manage
-                      </button>
-                    )}
+                    <span className="text-[12px] text-[#7D8EA1]">—</span>
                   </td>
                 </tr>
               ))}
@@ -990,7 +962,7 @@ export const AuditLogPage: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4">
                       <p className="font-medium text-[#0D2135]">{log.actorName}</p>
-                      <p className="text-[11px] text-[#7D8EA1]">{log.actorRole === "usg_president" ? "USG" : "LSG"}</p>
+                      <p className="text-[11px] text-[#7D8EA1]">{log.actorLabel ?? (log.actorRole === "usg_president" ? "USG" : "LSG")}</p>
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="px-2 py-0.5 rounded-full bg-[#F4F2EA] text-[11px] font-semibold text-[#16324F]">

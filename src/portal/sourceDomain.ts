@@ -305,6 +305,7 @@ export interface AuditLogEntry extends BaseRecord {
   actorId: string;
   actorName: string;
   actorRole: UserRole;
+  actorLabel?: string;
   action: string;
   entityType: string;
   entityId: string;

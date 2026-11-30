@@ -36,6 +36,13 @@ function daysOld(iso?: string | null): number {
   return Math.max(0, Math.floor((Date.now() - then) / 86_400_000));
 }
 
+function daysUntil(iso?: string | null): number {
+  if (!iso) return Number.NaN;
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return Number.NaN;
+  return Math.ceil((then - Date.now()) / 86_400_000);
+}
+
 /** Lists SLA alerts derived from real tasks, notifications, and unit data. */
 export async function GET() {
   const token = await readSessionToken();
@@ -73,10 +80,20 @@ export async function GET() {
           councilName: "",
           title: n.title,
           detail: n.body ?? "",
-          link: n.link,
+          linkPath: n.link ?? "",
           createdAt: n.createdAt,
         }));
-      return NextResponse.json({ ok: true, scope: "unit", alerts: ownNotifications, unreadCount: ownNotifications.length });
+      return NextResponse.json({
+        ok: true,
+        scope: "unit",
+        alerts: ownNotifications,
+        settings: {
+          verificationStuckDays: 5,
+          liquidationOverdueDays: 7,
+          upcomingDeadlineDays: 3,
+        },
+        unreadCount: ownNotifications.length,
+      });
     }
 
     if (!settingsResUsg) return NextResponse.json({ ok: false, message: messageFor(settingsRes.reason) }, { status: 400 });
@@ -123,9 +140,9 @@ export async function GET() {
       }
 
       if (task.dueDate && !task.status) {
-        const daysLeft = daysOld(task.dueDate) * -1;
+        const daysLeft = daysUntil(task.dueDate);
         const upcomingDays = settings!.upcomingDeadlineDays ?? 3;
-        if (daysLeft >= 0 && daysLeft <= upcomingDays) {
+        if (Number.isFinite(daysLeft) && daysLeft >= 1 && daysLeft <= upcomingDays) {
           alerts.push({
             id: `deadline-${task.id}`,
             category: "upcoming_deadline",
@@ -146,7 +163,7 @@ export async function GET() {
       if (n.readAt) continue;
       alerts.push({
         id: `notify-${n.id}`,
-        category: n.kind,
+        category: "notification",
         severity: n.kind === "urgent" || n.kind === "critical" ? "high" : "medium",
         councilId: "",
         councilName: "",
@@ -164,7 +181,7 @@ export async function GET() {
       scope: "organization",
       alerts,
       settings: settings!,
-      unreadCount: alerts.filter((a) => a.category === "notify").length,
+      unreadCount: alerts.filter((a) => a.category === "notification").length,
     });
   } catch (error) {
     console.error("[alerts:list]", error);

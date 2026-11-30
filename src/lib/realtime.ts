@@ -9,7 +9,8 @@ import { supabase } from "@/lib/supabase-client";
  * `sgov-signals-<account>` topic. The payload carries only a kind -- never a
  * message body or a notification title. When one arrives, the caller reloads
  * through its normal authenticated API, so a client cannot use this channel to
- * read data that is not addressed to it.
+ * read data that is not addressed to it. Consumers filter by kind; the
+ * portal-wide subscription deliberately omits `message` (the Inbox owns it).
  */
 const SIGNAL_KINDS = [
   "message",
@@ -21,6 +22,9 @@ const SIGNAL_KINDS = [
   "invite",
   "unit",
   "survey",
+  "audit",
+  "compliance",
+  "alert_settings",
 ] as const;
 
 type Listener = {
