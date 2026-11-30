@@ -4,6 +4,7 @@ import ShaderField from "@/components/fx/ShaderField";
 import { FloatingField, type FloatingChip } from "@/components/fx/FloatingField";
 import { ButtonLink, buttonClasses } from "@/components/ui/Button";
 import { HeroConsole } from "@/components/landing/HeroConsole";
+import { AiAssistant } from "@/portal/ui/AiAssistant";
 import {
   IconArrowRight,
   IconBudget,
@@ -186,6 +187,7 @@ export function Hero() {
           <HeroConsole />
         </div>
       </div>
+      <AiAssistant />
     </section>
   );
 }

@@ -4,6 +4,7 @@ import { usePortal, useScope } from "./PortalContext";
 import { Sidebar } from "./ui/Sidebar";
 import { TopBar } from "./ui/TopBar";
 import { ToastContainer } from "./ui/Toast";
+import { AiAssistant } from "./ui/AiAssistant";
 
 const TITLE_MAP: Array<[string, string]> = [
   ["/app/overview", "Overview"],
@@ -75,6 +76,7 @@ export const AppLayout: React.FC = () => {
         </div>
       </main>
       <ToastContainer />
+      <AiAssistant />
     </div>
   );
 };

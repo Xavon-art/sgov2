@@ -23,6 +23,7 @@ import * as api_notifications_clearRoute from "@/pages/api/notifications/clear/r
 import * as api_notifications_id_deleteRoute from "@/pages/api/notifications/[id]/delete/route";
 import * as api_notifications_id_readRoute from "@/pages/api/notifications/[id]/read/route";
 import * as api_notifications_read_allRoute from "@/pages/api/notifications/read-all/route";
+import * as api_ai_chatRoute from "@/pages/api/ai/chat/route";
 import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_profileRoute from "@/pages/api/profile/route";
@@ -125,6 +126,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/:id/delete", module: api_notifications_id_deleteRoute },
   { path: "/api/notifications/:id/read", module: api_notifications_id_readRoute },
   { path: "/api/notifications/read-all", module: api_notifications_read_allRoute },
+  { path: "/api/ai/chat", module: api_ai_chatRoute },
   { path: "/api/notifications", module: api_notificationsRoute },
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/profile", module: api_profileRoute },
