@@ -3,7 +3,7 @@ import { z } from "zod";
 import { currentAccount, readSessionToken } from "@/lib/auth/session";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { buildSystemPrompt } from "@/lib/ai/knowledge";
-import { generateAnswer } from "@/lib/ai/gemini";
+import { generateAnswer } from "@/lib/ai/openrouter";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

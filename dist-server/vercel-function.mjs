@@ -2465,8 +2465,9 @@ ${roleNote}
 ${pageNote}`;
 }
 
-// src/lib/ai/gemini.ts
-var DEFAULT_MODEL = "gemini-3.5-flash-lite";
+// src/lib/ai/openrouter.ts
+var DEFAULT_MODEL = "openrouter/free";
+var ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 var AiUnavailableError = class extends Error {
   constructor(message = "AI is temporarily unavailable.") {
     super(message);
@@ -2474,52 +2475,59 @@ var AiUnavailableError = class extends Error {
   }
 };
 async function generateAnswer(input) {
-  const key2 = process.env.GEMINI_API_KEY;
+  const key2 = process.env.OPENROUTER_API_KEY;
   if (!key2) throw new AiUnavailableError();
-  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const contents = [
-    ...input.history.slice(-6).map((turn) => ({
-      role: turn.role === "assistant" ? "model" : "user",
-      parts: [{ text: turn.content }]
-    })),
-    { role: "user", parts: [{ text: input.question }] }
+  const model = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
+  const messages = [
+    { role: "system", content: input.system },
+    ...input.history.slice(-6).map((turn) => ({ role: turn.role, content: turn.content })),
+    { role: "user", content: input.question }
   ];
   let response;
   try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key2 },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: input.system }] },
-          contents,
-          generationConfig: { temperature: 0.3, maxOutputTokens: 512 }
-        })
-      }
-    );
+    response = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key2}`,
+        "HTTP-Referer": process.env.NEXT_PUBLIC_SITE_URL || "https://sgov2.vercel.app",
+        "X-Title": "SmartGov"
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.3,
+        max_tokens: 512
+      })
+    });
   } catch (error) {
-    console.error("[ai:gemini] provider request failed", error instanceof Error ? error.message : String(error));
+    console.error(
+      "[ai:openrouter] provider request failed",
+      error instanceof Error ? error.message : String(error)
+    );
     throw new AiUnavailableError();
   }
   if (!response.ok) {
     const detail2 = (await response.text().catch(() => "")).slice(0, 1200);
-    console.error(`[ai:gemini] provider returned ${response.status}`, detail2);
+    console.error(`[ai:openrouter] provider returned ${response.status}`, detail2);
     throw new AiUnavailableError();
   }
+  let data;
   try {
-    const data = await response.json();
-    const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
-    if (!text) {
-      console.error("[ai:gemini] provider returned no answer text");
-      throw new AiUnavailableError();
-    }
-    return text;
+    data = await response.json();
   } catch (error) {
-    if (error instanceof AiUnavailableError) throw error;
-    console.error("[ai:gemini] provider response could not be read", error instanceof Error ? error.message : String(error));
+    console.error(
+      "[ai:openrouter] provider response could not be read",
+      error instanceof Error ? error.message : String(error)
+    );
     throw new AiUnavailableError();
   }
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) {
+    console.error("[ai:openrouter] provider returned no answer text");
+    throw new AiUnavailableError();
+  }
+  return text;
 }
 
 // src/pages/api/ai/chat/route.ts
