@@ -2498,16 +2498,26 @@ async function generateAnswer(input) {
         })
       }
     );
-  } catch {
+  } catch (error) {
+    console.error("[ai:gemini] provider request failed", error instanceof Error ? error.message : String(error));
     throw new AiUnavailableError();
   }
-  if (response.status === 429 || !response.ok) throw new AiUnavailableError();
+  if (!response.ok) {
+    const detail2 = (await response.text().catch(() => "")).slice(0, 1200);
+    console.error(`[ai:gemini] provider returned ${response.status}`, detail2);
+    throw new AiUnavailableError();
+  }
   try {
     const data = await response.json();
     const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
-    if (!text) throw new AiUnavailableError();
+    if (!text) {
+      console.error("[ai:gemini] provider returned no answer text");
+      throw new AiUnavailableError();
+    }
     return text;
-  } catch {
+  } catch (error) {
+    if (error instanceof AiUnavailableError) throw error;
+    console.error("[ai:gemini] provider response could not be read", error instanceof Error ? error.message : String(error));
     throw new AiUnavailableError();
   }
 }
@@ -2559,9 +2569,10 @@ async function POST15(request) {
     cache.set(key2, { answer, expiresAt: Date.now() + ttl * 1e3 });
     return NextResponse.json({ ok: true, answer });
   } catch (error) {
-    if (error instanceof AiUnavailableError) {
-      return NextResponse.json({ ok: false, message: "AI is temporarily unavailable." }, { status: 503 });
-    }
+    console.error(
+      "[ai:chat] generation failed",
+      error instanceof Error ? error.message : String(error)
+    );
     return NextResponse.json({ ok: false, message: "AI is temporarily unavailable." }, { status: 503 });
   }
 }

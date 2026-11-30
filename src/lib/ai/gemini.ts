@@ -40,11 +40,16 @@ export async function generateAnswer(input: {
         }),
       },
     );
-  } catch {
+  } catch (error) {
+    console.error("[ai:gemini] provider request failed", error instanceof Error ? error.message : String(error));
     throw new AiUnavailableError();
   }
 
-  if (response.status === 429 || !response.ok) throw new AiUnavailableError();
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 1200);
+    console.error(`[ai:gemini] provider returned ${response.status}`, detail);
+    throw new AiUnavailableError();
+  }
 
   try {
     const data = (await response.json()) as {
@@ -54,9 +59,14 @@ export async function generateAnswer(input: {
       ?.map((part) => part.text ?? "")
       .join("")
       .trim();
-    if (!text) throw new AiUnavailableError();
+    if (!text) {
+      console.error("[ai:gemini] provider returned no answer text");
+      throw new AiUnavailableError();
+    }
     return text;
-  } catch {
+  } catch (error) {
+    if (error instanceof AiUnavailableError) throw error;
+    console.error("[ai:gemini] provider response could not be read", error instanceof Error ? error.message : String(error));
     throw new AiUnavailableError();
   }
 }
