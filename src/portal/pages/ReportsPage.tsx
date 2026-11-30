@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Download, FileText, Printer, RefreshCw } from "lucide-react";
-import { useAuth, useScope } from "../PortalContext";
+import { useAuth, usePortal, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 
@@ -149,6 +149,7 @@ function csvCell(value: string | number): string {
 
 export const ReportsPage: React.FC = () => {
   const { pushToast } = useAuth();
+  const portal = usePortal();
   const { isUsg } = useScope();
 
   const [data, setData] = useState<Report | null>(null);
@@ -174,7 +175,7 @@ export const ReportsPage: React.FC = () => {
 
   useEffect(() => {
     void load(periodId || undefined);
-  }, [load, periodId]);
+  }, [load, periodId, portal.pollTick]);
 
   const totals = data?.totals;
   const councils = data?.councils ?? [];

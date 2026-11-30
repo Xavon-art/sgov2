@@ -152,7 +152,7 @@ export const OverviewPage: React.FC = () => {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, portal.pollTick]);
 
   const totals = data?.totals;
   const period = data?.period ?? null;

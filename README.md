@@ -46,10 +46,14 @@ If SMTP is not configured, emails are stored in the `smartgov.outbox` table and 
 ### 3. Database migrations
 
 ```bash
-node scripts/apply-migration.mjs supabase/migrations/*.sql
+node scripts/apply-one-migration.mjs 20260101004100_database_realtime.sql
 ```
 
-Each migration is recorded in `smartgov.applied_migrations`; re-running is a no-op. Use `--force` to re-apply.
+Pass one or more migration filenames (relative to `supabase/migrations/`). Each
+migration is recorded in `smartgov.applied_migrations`; the ledger insert is a
+no-op on re-run, so migrations are written to be safely re-applied
+(`create or replace`, `drop trigger if exists`). You can also apply them from
+the connected Supabase MCP project `smartgov-xavon` (`knlasorjxyqvhdecrubm`).
 
 ### 4. Run
 

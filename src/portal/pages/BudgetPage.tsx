@@ -224,7 +224,7 @@ export const BudgetPage: React.FC = () => {
 
   useEffect(() => {
     void load(periodId || undefined);
-  }, [load, periodId]);
+  }, [load, periodId, portal.pollTick]);
 
   const period = data?.period ?? null;
   const periods = data?.periods ?? [];

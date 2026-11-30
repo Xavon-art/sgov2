@@ -55,7 +55,7 @@ export const DocumentsPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, portal.pollTick]);
 
   const availableTags = useMemo(() => {
     const tags = new Set<string>();

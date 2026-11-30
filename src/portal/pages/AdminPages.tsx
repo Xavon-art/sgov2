@@ -275,6 +275,7 @@ export const CompliancePage: React.FC = () => {
 // ==================== 2. ALERTS ====================
 export const AlertsPage: React.FC = () => {
   const { pushToast, triggerRefresh } = useAuth();
+  const portal = usePortal();
   const { isUsg, can } = useScope();
   const navigate = useNavigate();
 
@@ -318,7 +319,7 @@ export const AlertsPage: React.FC = () => {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, portal.pollTick]);
 
   const updateSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -866,6 +867,7 @@ export const CouncilManagementPage: React.FC = () => {
 // ==================== 4. AUDIT LOG ====================
 export const AuditLogPage: React.FC = () => {
   const { pushToast } = useAuth();
+  const portal = usePortal();
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -890,7 +892,7 @@ export const AuditLogPage: React.FC = () => {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, portal.pollTick]);
 
   const actions = useMemo(
     () => Array.from(new Set(logs.map((entry) => entry.action))).sort(),
