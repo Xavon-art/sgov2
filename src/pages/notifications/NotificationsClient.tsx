@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Seal } from "@/components/ui/Seal";
 import { Button } from "@/components/ui/Button";
 import { formatNotificationTime, type NotificationItem } from "@/lib/notifications";
+import { resolveNotificationHref } from "@/lib/notification-links";
 import { useRealtimeSignals } from "@/lib/realtime";
 
 export function NotificationsClient({
@@ -53,8 +54,22 @@ export function NotificationsClient({
       // ignore
     }
     if (link) {
-      if (link.startsWith("/")) router.push(link);
-      else window.open(link, "_blank", "noopener,noreferrer");
+      const href = link.startsWith("/") ? resolveNotificationHref(link) : link;
+      if (href.startsWith("/")) router.push(href);
+      else window.open(href, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  async function clearAll() {
+    setError(null);
+    try {
+      const res = await fetch("/api/notifications/clear", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error("clear");
+      setNotifs([]);
+      setUnreadCount(0);
+    } catch {
+      setError("Could not clear notifications. Please try again.");
     }
   }
 
@@ -99,9 +114,24 @@ export function NotificationsClient({
 
       <div className="flex items-center justify-between gap-3">
         <p className="eyebrow">Latest ten</p>
-        <button type="button" onClick={() => void markAll()} className="text-[0.75rem] text-muted hover:text-ink">
-          Mark all read
-        </button>
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => void markAll()}
+            className="text-[0.75rem] text-muted hover:text-ink cursor-pointer"
+          >
+            Mark all read
+          </button>
+          {notifs.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => void clearAll()}
+              className="text-[0.75rem] text-[#a5442c] hover:underline cursor-pointer"
+            >
+              Clear all
+            </button>
+          ) : null}
+        </div>
       </div>
       <p className="-mt-4 text-[0.75rem] text-muted">
         Only the ten newest are kept. Older signals are removed automatically.

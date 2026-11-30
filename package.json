@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "start": "tsx server/server.ts",
     "lint": "eslint",
+    "test": "tsx --test tests/**/*.test.ts",
     "check:reveal": "node scripts/check-reveal.mjs",
     "check:navigation": "node scripts/check-navigation.mjs"
   },

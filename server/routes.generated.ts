@@ -19,6 +19,7 @@ import * as api_invites_resend_codeRoute from "@/pages/api/invites/resend-code/r
 import * as api_invitesRoute from "@/pages/api/invites/route";
 import * as api_invites_verify_otpRoute from "@/pages/api/invites/verify-otp/route";
 import * as api_locationsRoute from "@/pages/api/locations/route";
+import * as api_notifications_clearRoute from "@/pages/api/notifications/clear/route";
 import * as api_notifications_id_deleteRoute from "@/pages/api/notifications/[id]/delete/route";
 import * as api_notifications_id_readRoute from "@/pages/api/notifications/[id]/read/route";
 import * as api_notifications_read_allRoute from "@/pages/api/notifications/read-all/route";
@@ -116,6 +117,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/invites", module: api_invitesRoute },
   { path: "/api/invites/verify-otp", module: api_invites_verify_otpRoute },
   { path: "/api/locations", module: api_locationsRoute },
+  { path: "/api/notifications/clear", module: api_notifications_clearRoute },
   { path: "/api/notifications/:id/delete", module: api_notifications_id_deleteRoute },
   { path: "/api/notifications/:id/read", module: api_notifications_id_readRoute },
   { path: "/api/notifications/read-all", module: api_notifications_read_allRoute },

@@ -8,10 +8,12 @@ import {
   LogOut,
   Menu,
   Search,
+  Trash2,
   User as UserIcon,
 } from "lucide-react";
 import { useAuth, useScope } from "../PortalContext";
 import { initials } from "@/lib/utils";
+import { resolveNotificationHref } from "@/lib/notification-links";
 
 interface TopBarProps {
   title: string;
@@ -33,12 +35,15 @@ export const TopBar: React.FC<TopBarProps> = ({
     unreadCount,
     markNotificationRead,
     markAllNotificationsRead,
+    clearAllNotifications,
+    pushToast,
     signOut,
   } = useAuth();
   const { isReadOnlyView, viewedCouncil, setViewingCouncilId } = useScope();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const handleSignOut = async () => {
     await signOut();
@@ -99,15 +104,38 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span className="text-[12px] font-semibold text-[#0D2135]">
                     Notifications ({unreadCount} unread)
                   </span>
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void markAllNotificationsRead()}
-                      className="text-[11px] font-semibold text-[#A8822F] hover:underline cursor-pointer"
-                    >
-                      Mark all read
-                    </button>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={clearing}
+                        onClick={() => void markAllNotificationsRead()}
+                        className="text-[11px] font-semibold text-[#A8822F] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={clearing}
+                        onClick={async () => {
+                          setClearing(true);
+                          try {
+                            await clearAllNotifications();
+                          } catch {
+                            pushToast("Could not clear notifications", "Please try again.", "error");
+                          } finally {
+                            setClearing(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Clear all
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="max-h-80 overflow-y-auto divide-y divide-[rgba(22,50,79,0.08)]">
                   {notifications.length === 0 ? (
@@ -124,7 +152,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           onClick={async () => {
                             if (!isRead) await markNotificationRead(item.id);
                             setNotifOpen(false);
-                            if (item.href) navigate(item.href);
+                            navigate(resolveNotificationHref(item.href));
                           }}
                           className={`w-full text-left px-4 py-3 hover:bg-[#FAFAF7] transition-colors cursor-pointer ${
                             isRead ? "opacity-75" : "bg-[#E7D3A1]/15"

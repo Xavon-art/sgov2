@@ -32,6 +32,7 @@ type PortalContextValue = PortalSnapshot & {
   signOut: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  clearAllNotifications: () => Promise<void>;
 };
 
 const EMPTY_NOW = "1970-01-01T00:00:00.000Z";
@@ -204,16 +205,61 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const markNotificationRead = useCallback(
     async (id: string) => {
-      await fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" });
+      const wasUnread = snapshot.notifications.some((item) => item.id === id && !item.readAt);
+      const now = new Date().toISOString();
+      setSnapshot((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) =>
+          item.id === id ? { ...item, readAt: item.readAt ?? now } : item,
+        ),
+        unreadCount: Math.max(0, current.unreadCount - (wasUnread ? 1 : 0)),
+      }));
+
+      try {
+        const response = await fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+          method: "POST",
+        });
+        if (!response.ok) throw new Error("read failed");
+      } catch {
+        triggerRefresh();
+        return;
+      }
       triggerRefresh();
     },
-    [triggerRefresh],
+    [snapshot.notifications, triggerRefresh],
   );
 
   const markAllNotificationsRead = useCallback(async () => {
-    await fetch("/api/notifications/read-all", { method: "POST" });
+    try {
+      const response = await fetch("/api/notifications/read-all", { method: "POST" });
+      if (!response.ok) throw new Error("read-all failed");
+      setSnapshot((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) => ({
+          ...item,
+          readAt: item.readAt ?? new Date().toISOString(),
+        })),
+        unreadCount: 0,
+      }));
+    } catch {
+      triggerRefresh();
+      return;
+    }
     triggerRefresh();
   }, [triggerRefresh]);
+
+  const clearAllNotifications = useCallback(async () => {
+    try {
+      const response = await fetch("/api/notifications/clear", { method: "DELETE" });
+      if (!response.ok) throw new Error("clear failed");
+      setSnapshot((current) => ({ ...current, notifications: [], unreadCount: 0 }));
+    } catch {
+      pushToast("Could not clear notifications", "Please try again.", "error");
+      triggerRefresh();
+      return;
+    }
+    triggerRefresh();
+  }, [pushToast, triggerRefresh]);
 
   const value = useMemo<PortalContextValue>(
     () => ({
@@ -234,6 +280,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       signOut,
       markNotificationRead,
       markAllNotificationsRead,
+      clearAllNotifications,
     }),
     [
       snapshot,
@@ -252,6 +299,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       signOut,
       markNotificationRead,
       markAllNotificationsRead,
+      clearAllNotifications,
     ],
   );
 
@@ -280,6 +328,7 @@ export function useAuth() {
     signOut: portal.signOut,
     markNotificationRead: portal.markNotificationRead,
     markAllNotificationsRead: portal.markAllNotificationsRead,
+    clearAllNotifications: portal.clearAllNotifications,
   };
 }
 
