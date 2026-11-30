@@ -66,6 +66,7 @@ import * as api_events_idRoute from "@/pages/api/events/[id]/route";
 import * as api_events_id_decisionRoute from "@/pages/api/events/[id]/decision/route";
 import * as api_events_id_cancelRoute from "@/pages/api/events/[id]/cancel/route";
 import * as api_events_id_budgetRoute from "@/pages/api/events/[id]/budget/route";
+import * as api_overviewRoute from "@/pages/api/overview/route";
 import * as api_auditRoute from "@/pages/api/audit/route";
 import * as api_complianceRoute from "@/pages/api/compliance/route";
 import * as api_compliance_council_remindRoute from "@/pages/api/compliance/[councilId]/remind/route";
@@ -94,6 +95,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/events/:id/decision", module: api_events_id_decisionRoute },
   { path: "/api/events/:id/cancel", module: api_events_id_cancelRoute },
   { path: "/api/events/:id/budget", module: api_events_id_budgetRoute },
+  { path: "/api/overview", module: api_overviewRoute },
   { path: "/api/audit", module: api_auditRoute },
   { path: "/api/compliance", module: api_complianceRoute },
   { path: "/api/compliance/:councilId/remind", module: api_compliance_council_remindRoute },
