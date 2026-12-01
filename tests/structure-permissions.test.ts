@@ -38,7 +38,7 @@ test("role side is derived from the workspace, not raw account kind alone", () =
   assert.equal(isUsgSideAccount(lsg, lsgRole), false);
 });
 
-test("LSG cannot read or write the USG founder chart", () => {
+test("LSG can read any approved structure including USG official chart", () => {
   assert.equal(canReadStructure(lsg, lsgRole, usgRow), true);
   assert.equal(canWriteStructure(lsg, lsgRole, usgRow), false);
   assert.equal(canListStructure(lsg, lsgRole, usgRow), true);

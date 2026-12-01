@@ -1204,7 +1204,8 @@ export function isUsgStructureRow(row: StructureAccessRow): boolean {
 export function canReadStructure(account: any, role: any, row: StructureAccessRow): boolean {
   if (isUsgSideAccount(account, role)) return true;
   if (row.created_by === account?.id) return true;
-  return isUsgStructureRow(row) && String(row.status ?? "").toLowerCase() === "approved";
+  // LSG can always see approved structures (both USG and other LSGs if approved)
+  return String(row.status ?? '').toLowerCase() === 'approved';
 }
 
 export function canWriteStructure(account: any, role: any, row: StructureAccessRow): boolean {
