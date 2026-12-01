@@ -1845,7 +1845,7 @@ export function registerStructureRoutes(app: Express): void {
           `UPDATE smartgov.gov_structures 
            SET status = 'draft', decision_remark = null, decided_by = null, decided_at = null,
                updated_at = now()
-           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected')
+           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected', 'approved')
            RETURNING id`,
           [req.params.id, account.organizationId],
         );

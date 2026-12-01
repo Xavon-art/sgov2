@@ -1611,6 +1611,15 @@ export const GovernmentStructurePage: React.FC = () => {
                 Delete
               </button>
             )}
+            {isUsg && !isReadOnlyView && (
+              <button
+                type="button"
+                onClick={() => setDeleteDraftId(row.id)}
+                className="px-2.5 py-1 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium cursor-pointer"
+              >
+                Delete
+              </button>
+            )}
             <Link
               to={`/app/government-structure/${row.id}`}
               onClick={(e) => e.stopPropagation()}
