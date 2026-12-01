@@ -41,7 +41,8 @@ export async function generateAnswer(input: {
         model,
         messages,
         temperature: 0.3,
-        max_tokens: 512,
+        max_tokens: 2048,
+        reasoning: { effort: "low", exclude: false },
       }),
     });
   } catch (error) {
@@ -58,7 +59,13 @@ export async function generateAnswer(input: {
     throw new AiUnavailableError();
   }
 
-  let data: { choices?: Array<{ message?: { content?: string } }> };
+  let data: {
+    choices?: Array<{
+      finish_reason?: string;
+      message?: { content?: string | Array<{ type?: string; text?: string }> };
+    }>;
+    usage?: { completion_tokens?: number; reasoning_tokens?: number };
+  };
   try {
     data = await response.json();
   } catch (error) {
@@ -69,9 +76,23 @@ export async function generateAnswer(input: {
     throw new AiUnavailableError();
   }
 
-  const text = data.choices?.[0]?.message?.content?.trim();
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
+  const text =
+    typeof content === "string"
+      ? content.trim()
+      : Array.isArray(content)
+        ? content.map((part) => part.text ?? "").join("").trim()
+        : "";
   if (!text) {
-    console.error("[ai:openrouter] provider returned no answer text");
+    console.error(
+      "[ai:openrouter] provider returned no answer text",
+      JSON.stringify({
+        finishReason: choice?.finish_reason ?? "unknown",
+        completionTokens: data.usage?.completion_tokens ?? null,
+        reasoningTokens: data.usage?.reasoning_tokens ?? null,
+      }),
+    );
     throw new AiUnavailableError();
   }
   return text;

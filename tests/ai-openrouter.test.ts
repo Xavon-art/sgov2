@@ -59,6 +59,8 @@ test("uses the free router and SmartGov-only message shape", async () => {
     assert.equal(sent.body.messages[1].role, "assistant");
     assert.equal(sent.body.messages[2].role, "user");
     assert.equal(sent.body.messages[2].content, INPUT.question);
+    assert.ok(sent.body.max_tokens >= 1024);
+    assert.equal(sent.body.reasoning.effort, "low");
   } finally {
     stub.restore();
     if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
@@ -82,6 +84,21 @@ test("fails closed without logging the key on provider error", async () => {
     console.error = previousError;
     if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = previousKey;
+  }
+});
+
+test("accepts text blocks from a free router model", async () => {
+  const previous = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  const stub = stubFetch({
+    choices: [{ finish_reason: "stop", message: { content: [{ type: "text", text: "Use Budget." }] } }],
+  });
+  try {
+    assert.equal(await generateAnswer(INPUT), "Use Budget.");
+  } finally {
+    stub.restore();
+    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous;
   }
 });
 
