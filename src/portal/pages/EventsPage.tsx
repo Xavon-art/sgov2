@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
+import { Reveal } from "../../components/fx/Reveal";
 
 type EventScope = "university" | "unit_type" | "units" | "unit" | "org";
 
@@ -469,7 +470,7 @@ export const EventsPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <Reveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Events</h1>
           <p className="text-[13px] text-[#4A6580] mt-1">
@@ -486,8 +487,9 @@ export const EventsPage: React.FC = () => {
           <Plus className="w-4 h-4" />
           New event
         </button>
-      </div>
+      </Reveal>
 
+      <Reveal delay={0.08}>
       <SummaryStrip
         items={[
           { label: "On calendar", value: onCalendar.length, sublabel: "Approved activities", accent: "success" },
@@ -496,6 +498,7 @@ export const EventsPage: React.FC = () => {
           { label: "Cancelled", value: cancelled.length, sublabel: "Archived with reason", accent: "danger" },
         ]}
       />
+      </Reveal>
 
       <div className="flex items-center gap-1 border-b border-[rgba(22,50,79,0.1)]">
         {[

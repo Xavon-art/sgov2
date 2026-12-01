@@ -27,7 +27,7 @@ export const SummaryStrip: React.FC<{ items: SummaryMetric[]; caption?: string }
           return (
             <div
               key={item.label}
-              className={`flex flex-col px-4 py-2 sm:py-0 ${idx === 0 ? 'sm:pl-1' : ''} ${
+              className={`card-lift flex flex-col rounded-[12px] px-4 py-2 sm:py-0 ${idx === 0 ? 'sm:pl-1' : ''} ${
                 idx === items.length - 1 ? 'sm:pr-1' : ''
               }`}
             >

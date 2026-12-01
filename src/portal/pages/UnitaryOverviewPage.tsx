@@ -4,6 +4,7 @@ import { Calendar, ClipboardList, RefreshCw } from "lucide-react";
 import { useAuth, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
+import { Reveal } from "../../components/fx/Reveal";
 
 type Period = {
   id: string;
@@ -130,7 +131,7 @@ export const UnitaryOverviewPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <Reveal className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="eyebrow">Unitary dashboard</p>
           <h1 className="font-serif-title mt-1 text-[28px] leading-[36px] font-semibold text-[var(--color-ink-deep)]">
@@ -152,7 +153,7 @@ export const UnitaryOverviewPage: React.FC = () => {
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
         </button>
-      </div>
+      </Reveal>
 
       {data && data.periods.length > 0 ? (
         <div className="flex flex-wrap gap-2">
@@ -196,6 +197,7 @@ export const UnitaryOverviewPage: React.FC = () => {
 
       {totals ? (
         <div data-tour="overview-budget">
+          <Reveal delay={0.08}>
           <SummaryStrip
             items={[
               { label: "Proposals", value: totals.proposals, sublabel: `All time · ${totals.approved} approved`, accent: "default" },
@@ -211,6 +213,7 @@ export const UnitaryOverviewPage: React.FC = () => {
             ]}
             caption="Proposal and event counts are all time · budget is period-scoped"
           />
+          </Reveal>
         </div>
       ) : null}
 

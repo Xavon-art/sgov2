@@ -5,6 +5,8 @@ import { Sidebar } from "./ui/Sidebar";
 import { TopBar } from "./ui/TopBar";
 import { ToastContainer } from "./ui/Toast";
 import { AiAssistant } from "./ui/AiAssistant";
+import ShaderField from "../components/fx/ShaderField";
+import { FloatingField, type FloatingChip } from "../components/fx/FloatingField";
 
 const TITLE_MAP: Array<[string, string]> = [
   ["/app/overview", "Overview"],
@@ -32,6 +34,51 @@ const TITLE_MAP: Array<[string, string]> = [
 export interface AppOutletContext {
   globalSearch: string;
 }
+
+const AMBIENT_CHIPS: FloatingChip[] = [
+  {
+    id: "ambient-budget",
+    label: "Budget",
+    sub: "Live overview",
+    left: 7,
+    top: 22,
+    depth: 0.45,
+    drift: "soft",
+    duration: 18,
+    delay: -3,
+    scale: 0.82,
+    tone: "paper",
+    delayIn: 0.35,
+  },
+  {
+    id: "ambient-events",
+    label: "Events",
+    sub: "Council calendar",
+    left: 88,
+    top: 58,
+    depth: 0.4,
+    drift: "wide",
+    duration: 22,
+    delay: -8,
+    scale: 0.78,
+    tone: "brass",
+    delayIn: 0.5,
+  },
+  {
+    id: "ambient-reviews",
+    label: "Reviews",
+    sub: "Approval queue",
+    left: 12,
+    top: 82,
+    depth: 0.35,
+    drift: "soft",
+    duration: 20,
+    delay: -12,
+    scale: 0.76,
+    tone: "paper",
+    delayIn: 0.65,
+  },
+];
 
 export const AppLayout: React.FC = () => {
   const { user, loading } = usePortal();
@@ -68,8 +115,12 @@ export const AppLayout: React.FC = () => {
         onSearchChange={setGlobalSearch}
         onOpenMobileMenu={() => setMobileOpen(true)}
       />
-      <main className={`lg:pl-60 ${isReadOnlyView ? "pt-28" : "pt-16"} min-h-screen`}>
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className={`relative lg:pl-60 ${isReadOnlyView ? "pt-28" : "pt-16"} min-h-screen`}>
+        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden no-print">
+          <ShaderField strength={0.22} scale={1.15} speed={0.012} interactive={false} />
+          <FloatingField chips={AMBIENT_CHIPS} range={10} hideBelow="lg" className="opacity-35" />
+        </div>
+        <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <div key={location.pathname} data-tour="page-content" className="fade-in">
             <Outlet context={{ globalSearch } satisfies AppOutletContext} />
           </div>

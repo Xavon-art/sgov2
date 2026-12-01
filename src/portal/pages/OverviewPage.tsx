@@ -11,6 +11,7 @@ import {
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
+import { Reveal } from "../../components/fx/Reveal";
 
 function formatPhp(value: number | null | undefined): string {
   return `₱${Number(value ?? 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
@@ -190,7 +191,7 @@ export const OverviewPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <Reveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">
@@ -228,7 +229,7 @@ export const OverviewPage: React.FC = () => {
             </button>
           )}
         </div>
-      </div>
+      </Reveal>
 
       {readOnlyCouncilView && (
         <div className="bg-white rounded-[16px] hairline-border px-4 py-3 flex items-start gap-2.5 border-l-4 border-l-[#C9A24B]">
@@ -265,6 +266,7 @@ export const OverviewPage: React.FC = () => {
 
       {totals && (
         <div data-tour="overview-budget">
+        <Reveal delay={0.08}>
         <SummaryStrip
           items={[
             {
@@ -295,6 +297,7 @@ export const OverviewPage: React.FC = () => {
           ]}
           caption={`Proposal and event counts are all time · budget is ${budgetLabel}`}
         />
+        </Reveal>
         </div>
       )}
 

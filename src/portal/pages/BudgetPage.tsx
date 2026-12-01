@@ -16,6 +16,7 @@ import {
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
+import { Reveal } from "../../components/fx/Reveal";
 
 type Period = {
   id: string;
@@ -649,7 +650,7 @@ export const BudgetPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <Reveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Budget</h1>
           <p className="text-[13px] text-[#4A6580] mt-1">
@@ -709,7 +710,7 @@ export const BudgetPage: React.FC = () => {
             </button>
           )}
         </div>
-      </div>
+      </Reveal>
 
       {periods.length > 1 && (
         <div className="flex items-center gap-2 flex-wrap">
@@ -768,6 +769,7 @@ export const BudgetPage: React.FC = () => {
       ) : (
         <>
           <div data-tour="budget-pool">
+          <Reveal delay={0.08}>
           <SummaryStrip
             items={
               isUsg
@@ -830,6 +832,7 @@ export const BudgetPage: React.FC = () => {
                 : `This period is ${period.status} or outside its window. New requests are paused.`
             }
           />
+          </Reveal>
           </div>
 
           {isUsg ? (
