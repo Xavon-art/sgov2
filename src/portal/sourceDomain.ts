@@ -587,6 +587,8 @@ export interface GovernmentStructure extends BaseRecord {
   academicYear: string;
   summary: string;
   isUsgStructure?: boolean;
+  authorKind?: string;
+  unitType?: string;
   updateCount?: number;
   lastUpdatedNote?: string;
   status: GovStructureStatus;

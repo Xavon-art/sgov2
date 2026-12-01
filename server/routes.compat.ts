@@ -1112,9 +1112,9 @@ function normalizeStructureRow(entry: any): any {
 function toFrontendStructure(entry: any): any {
   const row = normalizeStructureRow(entry);
   const document = row.document && typeof row.document === "object" ? row.document : {};
-  const isUsgStructure =
-    String(row.author_kind ?? "").toLowerCase() === "usg" ||
-    String(row.unit_type ?? "").toLowerCase() === "usg";
+  const authorKind = String(row.author_kind ?? "").toLowerCase();
+  const unitType = String(row.unit_type ?? "").toLowerCase();
+  const isUsgStructure = authorKind === "usg" || unitType === "usg";
   const rawStatus = String(row.status ?? "").toLowerCase();
 
   return {
@@ -1126,6 +1126,8 @@ function toFrontendStructure(entry: any): any {
     academicYear: structureYearRange(row.starts_on, row.ends_on),
     summary: row.note || "",
     isUsgStructure,
+    authorKind,
+    unitType,
     updateCount: row.revision || 0,
     lastUpdatedNote: row.note || "",
     status: mapStructureStatus(row.status),
