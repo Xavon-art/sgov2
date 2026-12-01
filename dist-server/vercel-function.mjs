@@ -2449,7 +2449,8 @@ var SHARED = `You are the SmartGov assistant. SmartGov is a centralized governan
 Answer ONLY questions about how SmartGov works: federated and unitary models, USG/LSG or central roles, overview, budget pools, allocations, requests, submissions, events, approvals, reports, notifications, profile, tours, and settings.
 If a question is unrelated to SmartGov, refuse politely and redirect to SmartGov topics.
 No live data: never claim to know this user's accounts, budgets, messages, events, or numbers. Tell them where in SmartGov to look.
-Never invent a button, page, permission, or workflow that is not described here. Be brief and practical.`;
+Never invent a button, page, permission, or workflow that is not described here.
+Style: answer in at most 3 short sentences. Plain text only \u2014 no markdown, bold, headings, bullets, code, or URLs. Start with the direct answer, then say where to look if needed. Use friendly page names like Overview, Budget, Events, Inbox, or Profile. Do not restate the question.`;
 var ROLE = {
   usg: `The caller is a USG officer in a federated organization. They can review submissions, allocate the university budget, approve LSG event proposals and budget requests, broadcast announcements, export reports, and use admin pages.`,
   lsg: `The caller is an LSG officer. They can submit work, request and spend their council's allocation, claim USG-published events, and see their own budget, status, and reports. They cannot approve other councils or broadcast to the whole university.`,
@@ -2463,6 +2464,12 @@ function buildSystemPrompt(role, page) {
 
 ${roleNote}
 ${pageNote}`;
+}
+function tidyAnswer(raw) {
+  return raw.replace(/```[\s\S]*?```/g, " ").replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^\s*[-*•]\s+/gm, "").replace(
+    /\/app\/([a-z-]+)/gi,
+    (_, slug) => slug.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")
+  ).replace(/\s+/g, " ").trim();
 }
 
 // src/lib/ai/openrouter.ts
@@ -2578,11 +2585,14 @@ async function POST15(request) {
     return NextResponse.json({ ok: true, answer: hit.answer, cached: true });
   }
   try {
-    const answer = await generateAnswer({
-      system: buildSystemPrompt(role, page),
-      question: parsed.data.question,
-      history: parsed.data.history ?? []
-    });
+    const answer = tidyAnswer(
+      await generateAnswer({
+        system: buildSystemPrompt(role, page),
+        question: parsed.data.question,
+        history: parsed.data.history ?? []
+      })
+    );
+    if (!answer) throw new Error("AI returned an empty answer.");
     const ttl = Number(process.env.AI_CACHE_TTL_SECONDS ?? 900) || 900;
     cache.set(key2, { answer, expiresAt: Date.now() + ttl * 1e3 });
     return NextResponse.json({ ok: true, answer });

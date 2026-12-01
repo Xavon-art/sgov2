@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
 import { Sparkles, X, Send } from "lucide-react";
 
@@ -18,28 +18,37 @@ export function AiAssistant() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sessionRef = useRef(0);
 
-  useEffect(() => {
+  const close = useCallback(() => {
+    sessionRef.current += 1;
     setOpen(false);
     setQuestion("");
     setError(null);
-  }, [pathname]);
+    setMessages([]);
+    setBusy(false);
+  }, []);
+
+  useEffect(() => {
+    close();
+  }, [pathname, close]);
 
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        setOpen(false);
+        close();
       }
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  }, [open, close]);
 
   async function ask(text: string) {
     const clean = text.trim();
     if (clean.length < 3 || busy) return;
+    const session = sessionRef.current;
     setError(null);
     setBusy(true);
     setMessages((current) => [...current, { role: "user", content: clean }]);
@@ -51,12 +60,14 @@ export function AiAssistant() {
         body: JSON.stringify({ question: clean, page: pathname, history: messages.slice(-6) }),
       });
       const data = await res.json().catch(() => ({}));
+      if (session !== sessionRef.current) return;
       if (!res.ok || !data.ok) throw new Error(data.message ?? "AI is temporarily unavailable.");
       setMessages((current) => [...current, { role: "assistant", content: String(data.answer ?? "") }]);
     } catch (cause) {
+      if (session !== sessionRef.current) return;
       setError(cause instanceof Error ? cause.message : "AI is temporarily unavailable.");
     } finally {
-      setBusy(false);
+      if (session === sessionRef.current) setBusy(false);
     }
   }
 
@@ -80,7 +91,7 @@ export function AiAssistant() {
             <button
               type="button"
               aria-label="Close assistant"
-              onClick={() => setOpen(false)}
+              onClick={close}
               className="grid h-11 w-11 place-items-center rounded-full text-white hover:bg-white/10 cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -142,7 +153,7 @@ export function AiAssistant() {
       <button
         type="button"
         aria-label="Ask SmartGov"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => (open ? close() : setOpen(true))}
         className="grid h-11 w-11 place-items-center rounded-full bg-[var(--color-brass)] text-white shadow-lg hover:bg-[var(--color-brass-deep)] cursor-pointer"
       >
         <Sparkles className="h-5 w-5" />

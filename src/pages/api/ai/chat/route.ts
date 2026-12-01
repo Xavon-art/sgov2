@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { currentAccount, readSessionToken } from "@/lib/auth/session";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { buildSystemPrompt } from "@/lib/ai/knowledge";
+import { buildSystemPrompt, tidyAnswer } from "@/lib/ai/knowledge";
 import { generateAnswer } from "@/lib/ai/openrouter";
 
 export const runtime = "nodejs";
@@ -55,11 +55,14 @@ export async function POST(request: Request) {
   }
 
   try {
-    const answer = await generateAnswer({
-      system: buildSystemPrompt(role, page),
-      question: parsed.data.question,
-      history: parsed.data.history ?? [],
-    });
+    const answer = tidyAnswer(
+      await generateAnswer({
+        system: buildSystemPrompt(role, page),
+        question: parsed.data.question,
+        history: parsed.data.history ?? [],
+      }),
+    );
+    if (!answer) throw new Error("AI returned an empty answer.");
     const ttl = Number(process.env.AI_CACHE_TTL_SECONDS ?? 900) || 900;
     cache.set(key, { answer, expiresAt: Date.now() + ttl * 1000 });
     return NextResponse.json({ ok: true, answer });
