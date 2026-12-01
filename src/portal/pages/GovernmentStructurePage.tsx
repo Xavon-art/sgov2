@@ -499,9 +499,16 @@ export const GovernmentStructurePage: React.FC = () => {
       return;
     }
     setSubmittingAction(true);
+    // Map frontend decision labels to backend decision values
+    // 'Revision Requested' → 'returned', 'Approved' → 'approved', 'Rejected' → 'rejected'
+    const decisionMap: Record<'Approved' | 'Revision Requested' | 'Rejected', string> = {
+      Approved: 'approved',
+      'Revision Requested': 'returned',
+      Rejected: 'rejected',
+    };
     try {
       const res = await api.structures.review(detail.id, {
-        decision,
+        decision: decisionMap[decision] as 'Approved' | 'Revision Requested' | 'Rejected',
         comment: reviewComment.trim(),
         checklist: detail.checklist,
       });
