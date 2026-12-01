@@ -102,6 +102,7 @@ export default function App() {
         <Route path="/app/government-structure/new" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/:id" element={<GovernmentStructurePage />} />
         <Route path="/app/government-structure/:id/edit" element={<GovernmentStructurePage />} />
+        <Route path="/app/government-structure/:id/chart-board" element={<GovernmentStructurePage />} />
         <Route path="/app/submissions" element={<SubmissionsPage />} />
         <Route path="/app/submissions/new" element={<NewSubmissionPage />} />
         <Route path="/app/submissions/:id/review" element={<TaskReviewPage />} />

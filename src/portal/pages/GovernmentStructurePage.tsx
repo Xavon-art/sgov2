@@ -106,8 +106,9 @@ export const GovernmentStructurePage: React.FC = () => {
 
   const isCreateMode = location.pathname.endsWith('/new');
   const isEditMode = location.pathname.endsWith('/edit');
+  const isChartBoardView = location.pathname.includes('/chart-board');
   const isEditorView = isCreateMode || isEditMode;
-  const isDetailView = Boolean(id) && !isEditMode;
+  const isDetailView = Boolean(id) && !isEditMode && !isChartBoardView;
 
   const [structures, setStructures] = useState<GovernmentStructure[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -226,11 +227,11 @@ export const GovernmentStructurePage: React.FC = () => {
   useEffect(() => {
     if (isEditorView) return;
     const timer = setTimeout(() => {
-      if (isDetailView && id) loadDetail(id);
+      if ((isDetailView || isChartBoardView) && id) loadDetail(id);
       else loadList();
     }, 0);
     return () => clearTimeout(timer);
-  }, [isEditorView, isDetailView, id, loadDetail, loadList]);
+  }, [isEditorView, isDetailView, isChartBoardView, id, loadDetail, loadList]);
 
   const councilNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -994,9 +995,33 @@ export const GovernmentStructurePage: React.FC = () => {
       detail.createdBy === user?.id;
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
+    if (isChartBoardView) {
+      return (
+        <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+              {detail.title} - Official Chart
+            </h2>
+            <div className="w-[80px]" /> {/* spacer */}
+          </div>
+          <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto">
+            <OrgChartTree rootNode={detail.rootNode} editable={false} />
+          </div>
+        </div>
+      );
+    }
+    
+    // Header for Detail View
     return (
       <div className="flex flex-col gap-5">
-        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
           <div>
             <button
@@ -1075,6 +1100,16 @@ export const GovernmentStructurePage: React.FC = () => {
                 <span>Start Review</span>
               </button>
             )}
+            {/* View Chart Board button - available for both LSG and USG when structure exists */}
+            {detail.status !== 'Draft' && (
+              <Link
+                to={`/app/government-structure/${detail.id}/chart-board`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-white hairline-border text-[#16324F] text-[13px] font-medium hover:bg-[#F4F2EA] cursor-pointer"
+              >
+                <Eye className="w-4 h-4" />
+                <span>View Chart Board</span>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -1145,13 +1180,15 @@ export const GovernmentStructurePage: React.FC = () => {
         <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-3">
           <div>
             <h3 className="font-serif-title text-[17px] font-semibold text-[#0D2135]">
-              Council Organizational Structure
+              {isUsg || isUsgOwnStructure ? 'USG Organizational Structure' : 'Council Organizational Structure'}
             </h3>
             {detail.summary && (
               <p className="text-[12px] text-[#4A6580] mt-0.5">{detail.summary}</p>
             )}
           </div>
-          <OrgChartTree rootNode={detail.rootNode} editable={false} />
+          <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-x-auto">
+            <OrgChartTree rootNode={detail.rootNode} editable={false} />
+          </div>
         </section>
 
         {/* Review Controls & Timeline */}
@@ -1644,13 +1681,24 @@ export const GovernmentStructurePage: React.FC = () => {
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-medium text-[#0D2135]">{myCouncilStructure.title}</span>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/app/government-structure/${myCouncilStructure.id}`)}
-                      className="text-[12px] font-semibold text-[#16324F] hover:underline cursor-pointer"
-                    >
-                      Track Progress
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {myCouncilStructure.status !== 'Draft' && (
+                        <Link
+                          to={`/app/government-structure/${myCouncilStructure.id}/chart-board`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[#16324F] text-[12px] font-medium hover:bg-[#F4F2EA] cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>View Chart Board</span>
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/app/government-structure/${myCouncilStructure.id}`)}
+                        className="text-[12px] font-semibold text-[#16324F] hover:underline cursor-pointer"
+                      >
+                        Track Progress
+                      </button>
+                    </div>
                   </div>
                   <SubmissionTracker
                     data={{
