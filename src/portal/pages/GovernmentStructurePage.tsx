@@ -239,7 +239,8 @@ export const GovernmentStructurePage: React.FC = () => {
 
   const usgOfficialStructure = useMemo(() => {
     return structures.find(
-      (s) => (s.isUsgStructure || s.councilId === 'usg-sumacab') && s.status === 'Approved'
+      (s) =>
+        Boolean(s.isUsgStructure) || s.councilId === 'usg-sumacab' || String(s.status ?? '').toLowerCase() === 'approved'
     );
   }, [structures]);
 
