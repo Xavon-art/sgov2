@@ -996,6 +996,32 @@ export const GovernmentStructurePage: React.FC = () => {
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
     if (isChartBoardView) {
+      if (loadingDetail) {
+        return (
+          <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+              <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+                Loading chart...
+              </h2>
+              <div className="w-[80px]" />
+            </div>
+            <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto flex items-center justify-center">
+              <div className="text-center text-[#7D8EA1]">Loading government structure record...</div>
+            </div>
+          </div>
+        );
+      }
+
+      if (!detail) return null;
+
       return (
         <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
           <div className="flex items-center justify-between">
