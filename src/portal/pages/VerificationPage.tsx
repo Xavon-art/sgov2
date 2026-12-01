@@ -16,6 +16,7 @@ import type { SubmissionStatus } from "../types";
 import { StatusPill } from "../components/ui/StatusPill";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Timeline } from "../components/ui/Timeline";
+import { useRealtimeSignals } from "@/lib/realtime";
 
 const REVIEW_STEPS = [
   { step: 1, label: "Intake & Details" },
@@ -532,6 +533,13 @@ export const VerificationPage: React.FC = () => {
       </div>
     );
   }
+
+  // ==================== REALTIME SIGNALS ====================
+  useRealtimeSignals(
+    portal.user.id || null,
+    ["structure", "task", "survey"],
+    triggerRefresh,
+  );
 
   // ==================== QUEUE VIEW ====================
   const overdueCount = awaitingQueue.filter(

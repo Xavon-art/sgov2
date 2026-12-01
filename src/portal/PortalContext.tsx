@@ -191,6 +191,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       "audit",
       "compliance",
       "alert_settings",
+      "survey",
     ],
     triggerRefresh,
   );

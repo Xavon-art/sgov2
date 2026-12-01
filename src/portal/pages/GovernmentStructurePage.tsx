@@ -518,6 +518,9 @@ export const GovernmentStructurePage: React.FC = () => {
         undefined,
         'success'
       );
+      // Refresh structures list so LSG sees the updated status
+      const sRes = await api.structures.list(effectiveCouncilId);
+      setStructures(sRes.structures);
     } catch (err) {
       pushToast(
         err instanceof ApiError ? err.message : 'Unable to record decision.',
