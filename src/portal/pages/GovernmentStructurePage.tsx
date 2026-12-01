@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -248,6 +249,8 @@ export const GovernmentStructurePage: React.FC = () => {
     if (isUsg) return null;
     return structures.find((s) => s.councilId === user?.councilId);
   }, [structures, isUsg, user?.councilId]);
+
+  const hasApprovedStructure = myCouncilStructure?.status === 'Approved';
 
   // ========== EDITOR HANDLERS ==========
   const handleAddBranch = (parentId: string) => {
@@ -1553,7 +1556,19 @@ export const GovernmentStructurePage: React.FC = () => {
         {(isLsg || isUsg) && !isReadOnlyView && (
           <Link
             to="/app/government-structure/new"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[13px] font-medium hover:bg-[#0D2135] shrink-0"
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] text-white text-[13px] font-medium hover:bg-[#0D2135] shrink-0 ${
+              hasApprovedStructure ? 'bg-[#CED6E0] cursor-not-allowed' : 'bg-[#16324F]'
+            }`}
+            onClick={(e) => {
+              if (hasApprovedStructure) {
+                e.preventDefault();
+                pushToast(
+                  'Cannot create new structure',
+                  'You already have an approved structure. Delete it first to create a new one.',
+                  'error'
+                );
+              }
+            }}
           >
             <Plus className="w-4 h-4" />
             <span>
@@ -1563,7 +1578,7 @@ export const GovernmentStructurePage: React.FC = () => {
         )}
       </div>
 
-      <SummaryStrip items={summaryItems} />
+      {isUsg && <SummaryStrip items={summaryItems} />}
 
       {isLsg && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1658,12 +1673,25 @@ export const GovernmentStructurePage: React.FC = () => {
                     }}
                   />
                 </div>
+                {/* Delete button for approved structure to allow new creation */}
+                {myCouncilStructure.status === 'Approved' && !isReadOnlyView && (
+                  <div className="pt-3 border-t border-[rgba(22,50,79,0.08)]">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteDraftId(myCouncilStructure.id)}
+                      className="w-full px-4 py-2 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[13px] font-medium hover:bg-[#f6d5d5] cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Delete Structure (to create new)</span>
+                    </button>
+                  </div>
+                )}
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#FAFAF7] rounded-[12px] hairline-border border-dashed">
                 <Network className="w-10 h-10 text-[#CED6E0] mb-3" />
                 <p className="text-[13px] text-[#4A6580] mb-4">
-                  You haven’t submitted an organizational chart yet.
+                  You haven't submitted an organizational chart yet.
                 </p>
                 {!isReadOnlyView && (
                   <Link

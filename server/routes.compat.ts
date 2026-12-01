@@ -1431,6 +1431,24 @@ export function registerStructureRoutes(app: Express): void {
         return { ok: false, message: "Title and structure are required.", status: 400 };
       }
 
+      // For LSG: check if they already have an approved structure
+      const isLsg = account.accountKind === "lsg";
+      if (isLsg && account.unitId) {
+        const existingApproved = await query(
+          `SELECT id FROM smartgov.gov_structures
+           WHERE organization_id = $1 AND unit_id = $2 AND status = 'approved'
+           LIMIT 1`,
+          [account.organizationId, account.unitId]
+        );
+        if (existingApproved.length > 0) {
+          return {
+            ok: false,
+            message: "You already have an approved Government Structure. Delete it first to create a new one.",
+            status: 400,
+          };
+        }
+      }
+
       const unitId = await resolveStructureUnitId(account);
 
       if (!unitId) {
@@ -1594,13 +1612,13 @@ export function registerStructureRoutes(app: Express): void {
     });
   });
 
-  // DELETE /api/structures/:id - delete draft
+  // DELETE /api/structures/:id - delete structure (draft, returned, or approved for LSG own)
   app.delete("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         // Check structure exists and belongs to org
         const rows = await query(
-          `SELECT s.id, s.status, s.created_by, s.author_kind, gu.unit_type
+          `SELECT s.id, s.status, s.created_by, s.author_kind, gu.unit_type, s.unit_id
              FROM smartgov.gov_structures s
              LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
             WHERE s.id = $1 AND s.organization_id = $2`,
@@ -1615,8 +1633,25 @@ export function registerStructureRoutes(app: Express): void {
         if (!canWriteStructure(account, role, structure)) {
           return { ok: false, message: "You cannot delete this structure.", status: 403 };
         }
-        if (structure.status !== "draft" && structure.status !== "returned") {
-          return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+
+        // LSG can delete their own structure in any status (draft, returned, approved)
+        // USG can only delete their own draft/returned structures
+        const isLsg = account.accountKind === "lsg";
+        const isOwnLsgStructure = isLsg && structure.unit_id === account.unitId;
+        const isUsgStructure = structure.author_kind === "usg" || structure.unit_type === "usg";
+
+        if (isOwnLsgStructure) {
+          // LSG can delete their own structure in any status
+        } else if (isUsgStructure) {
+          // USG can only delete draft/returned
+          if (structure.status !== "draft" && structure.status !== "returned") {
+            return { ok: false, message: "Only draft or returned USG structures can be deleted.", status: 400 };
+          }
+        } else {
+          // Other cases: only draft/returned
+          if (structure.status !== "draft" && structure.status !== "returned") {
+            return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+          }
         }
 
         await query(`DELETE FROM smartgov.gov_structures WHERE id = $1`, [req.params.id]);
