@@ -221,7 +221,7 @@ export const GovernmentStructurePage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [isEditorView, isEditMode, id, isUsg, navigate, pushToast]);
 
-  // List and detail views reload on the 30s tick and on a structure signal.
+  // List and detail views reload on a structure signal.
   useEffect(() => {
     if (isEditorView) return;
     const timer = setTimeout(() => {
@@ -236,6 +236,17 @@ export const GovernmentStructurePage: React.FC = () => {
     councils.forEach((c) => map.set(c.id, c.shortName));
     return map;
   }, [councils]);
+
+  const usgOfficialStructure = useMemo(() => {
+    return structures.find(
+      (s) => (s.isUsgStructure || s.councilId === 'usg-sumacab') && s.status === 'Approved'
+    );
+  }, [structures]);
+
+  const myCouncilStructure = useMemo(() => {
+    if (isUsg) return null;
+    return structures.find((s) => s.councilId === user?.councilId);
+  }, [structures, isUsg, user?.councilId]);
 
   // ========== EDITOR HANDLERS ==========
   const handleAddBranch = (parentId: string) => {
@@ -1553,11 +1564,169 @@ export const GovernmentStructurePage: React.FC = () => {
 
       <SummaryStrip items={summaryItems} />
 
-      <p className="text-[12px] text-[#7D8EA1]">
-        {isLsg
-          ? 'Use “Create Government Structure” above to build your council’s chart. After submitting, track its review status from the detail view.'
-          : 'Select a council’s structure from the list below to review or manage it.'}
-      </p>
+      {isLsg && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* USG Official View (ReadOnly for LSG) */}
+          <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Network className="w-5 h-5 text-[#16324F]" />
+                <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                  USG University Structure
+                </h3>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#EAF2EC] text-[#4F7A5A] text-[11px] font-semibold">
+                Official
+              </span>
+            </div>
+            {usgOfficialStructure ? (
+              <>
+                <p className="text-[12px] text-[#4A6580]">
+                  View the latest central University Student Government executive hierarchy.
+                </p>
+                <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden max-h-[300px] relative group">
+                  <OrgChartTree
+                    rootNode={usgOfficialStructure.rootNode}
+                    editable={false}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-transparent opacity-60 pointer-events-none" />
+                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/app/government-structure/${usgOfficialStructure.id}`)}
+                      className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[13px] font-medium shadow-lg pointer-events-auto cursor-pointer"
+                    >
+                      View Board Style Chart
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="p-10 text-center bg-[#FAFAF7] rounded-[12px] hairline-border">
+                <p className="text-[13px] text-[#7D8EA1]">No official USG structure published yet.</p>
+              </div>
+            )}
+          </section>
+
+          {/* LSG's Own Structure & Tracking */}
+          <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#A8822F]" />
+                <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                  Your Council Structure
+                </h3>
+              </div>
+              {myCouncilStructure && <StatusPill status={myCouncilStructure.status} />}
+            </div>
+
+            {myCouncilStructure ? (
+              <>
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-[#0D2135]">{myCouncilStructure.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/app/government-structure/${myCouncilStructure.id}`)}
+                      className="text-[12px] font-semibold text-[#16324F] hover:underline cursor-pointer"
+                    >
+                      Track Progress
+                    </button>
+                  </div>
+                  <SubmissionTracker
+                    data={{
+                      status:
+                        myCouncilStructure.status === 'Approved'
+                          ? 'approved'
+                          : myCouncilStructure.status === 'Rejected'
+                            ? 'denied'
+                            : myCouncilStructure.status === 'Revision Requested'
+                              ? 'under_decision'
+                              : myCouncilStructure.status === 'In Verification'
+                                ? 'under_review'
+                                : myCouncilStructure.status === 'Received'
+                                  ? 'submitted'
+                                  : 'pending',
+                      postedAt: myCouncilStructure.createdAt,
+                      submittedAt: myCouncilStructure.submittedAt,
+                      reviewStartedAt: myCouncilStructure.reviewStartedAt,
+                      decisionStartedAt: myCouncilStructure.reviewStartedAt,
+                      decisionAt: myCouncilStructure.decidedAt,
+                      closed: false,
+                      note: myCouncilStructure.reviewerComment,
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#FAFAF7] rounded-[12px] hairline-border border-dashed">
+                <Network className="w-10 h-10 text-[#CED6E0] mb-3" />
+                <p className="text-[13px] text-[#4A6580] mb-4">
+                  You haven’t submitted an organizational chart yet.
+                </p>
+                {!isReadOnlyView && (
+                  <Link
+                    to="/app/government-structure/new"
+                    className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[13px] font-medium hover:bg-[#0D2135]"
+                  >
+                    Build Structure Now
+                  </Link>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {isUsg && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {(['All', 'Received', 'In Verification', 'Approved', 'Revision Requested', 'Rejected', 'Draft'] as const).map(
+                (st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                      statusFilter === st
+                        ? 'bg-[#16324F] text-white'
+                        : 'bg-white hairline-border text-[#4A6580] hover:text-[#0D2135]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                )
+              )}
+            </div>
+
+            <select
+              value={councilFilter}
+              onChange={(e) => setCouncilFilter(e.target.value)}
+              className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135]"
+            >
+              <option value="all">All Local Councils</option>
+              {councils
+                .filter((c) => c.type === 'lsg')
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.shortName}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <DataTable
+            columns={columns}
+            rows={visibleStructures}
+            loading={loadingList}
+            onRowClick={(row) => navigate(`/app/government-structure/${row.id}`)}
+            emptyIcon={Network}
+            emptyTitle="No government structures found"
+            emptyDescription="No local councils match the current filter."
+          />
+        </>
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteDraftId)}
