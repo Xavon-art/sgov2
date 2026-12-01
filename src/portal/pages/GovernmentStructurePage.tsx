@@ -583,6 +583,79 @@ export const GovernmentStructurePage: React.FC = () => {
     }
   };
 
+  // ========== CHART BOARD VIEW ==========
+  if (isChartBoardView) {
+    if (loadingDetail) {
+      return (
+        <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+              Loading chart...
+            </h2>
+            <div className="w-[80px]" />
+          </div>
+          <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto flex items-center justify-center">
+            <div className="text-center text-[#7D8EA1]">Loading government structure record...</div>
+          </div>
+        </div>
+      );
+    }
+
+    if (!detail) {
+      return (
+        <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => navigate('/app/government-structure')}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+              Chart not found
+            </h2>
+            <div className="w-[80px]" />
+          </div>
+          <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto flex items-center justify-center">
+            <div className="text-center text-[#7D8EA1]">Government structure record could not be loaded.</div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+          <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+            {detail.title} - Official Chart
+          </h2>
+          <div className="w-[80px]" />
+        </div>
+        <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto">
+          <OrgChartTree rootNode={detail.rootNode} editable={false} />
+        </div>
+      </div>
+    );
+  }
+
   // ========== EDITOR VIEW ==========
   if (isEditorView) {
     if ((!isLsg && !isUsg) || isReadOnlyView) {
@@ -995,56 +1068,6 @@ export const GovernmentStructurePage: React.FC = () => {
       detail.createdBy === user?.id;
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
-    if (isChartBoardView) {
-      if (loadingDetail) {
-        return (
-          <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => navigate(-1)}
-                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back</span>
-              </button>
-              <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
-                Loading chart...
-              </h2>
-              <div className="w-[80px]" />
-            </div>
-            <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto flex items-center justify-center">
-              <div className="text-center text-[#7D8EA1]">Loading government structure record...</div>
-            </div>
-          </div>
-        );
-      }
-
-      if (!detail) return null;
-
-      return (
-        <div className="flex flex-col gap-5 p-5 min-h-screen bg-[#FAFAF7]">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => navigate(-1)}
-              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#4A6580] hover:text-[#0D2135] cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-            <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
-              {detail.title} - Official Chart
-            </h2>
-            <div className="w-[80px]" /> {/* spacer */}
-          </div>
-          <div className="flex-1 bg-white rounded-[16px] hairline-border p-8 overflow-auto">
-            <OrgChartTree rootNode={detail.rootNode} editable={false} />
-          </div>
-        </div>
-      );
-    }
-    
     // Header for Detail View
     return (
       <div className="flex flex-col gap-5">
@@ -1663,9 +1686,17 @@ export const GovernmentStructurePage: React.FC = () => {
             </div>
             {usgOfficialStructure ? (
               <>
-                <p className="text-[12px] text-[#4A6580]">
-                  View the latest central University Student Government executive hierarchy.
-                </p>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[12px] text-[#4A6580]">
+                    View the latest central University Student Government executive hierarchy.
+                  </p>
+                  <Link
+                    to={`/app/government-structure/${usgOfficialStructure.id}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135] shrink-0"
+                  >
+                    <span>View USG Gov Structure</span>
+                  </Link>
+                </div>
                 <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden max-h-[300px] relative group">
                   <OrgChartTree
                     rootNode={usgOfficialStructure.rootNode}
