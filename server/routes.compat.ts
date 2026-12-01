@@ -1284,27 +1284,47 @@ export function registerStructureRoutes(app: Express): void {
             },
           };
         } else {
-          // LSG: get their own unit's structure
+          // LSG: get their own unit's structure AND the USG official structure
           const unitId = account.unitId;
           if (!unitId) {
             return { ok: true, data: { structures: [] } };
           }
 
-          const structureResult = await callRpc<any>("get_structure", {
-            p_session_token: token,
-            p_unit_id: unitId,
-          });
-
-          if (!structureResult.ok) {
-            return { ok: false, message: "Failed to load structure.", status: 400 };
-          }
+          const [myResult, usgResult] = await Promise.all([
+            callRpc<any>("get_structure", {
+              p_session_token: token,
+              p_unit_id: unitId,
+            }),
+            query(
+              `${STRUCTURE_ROW_SELECT}
+               WHERE s.organization_id = $1
+                 AND (s.author_kind = 'usg' OR gu.unit_type = 'usg')
+                 AND s.status = 'approved'
+               ORDER BY s.created_at DESC
+               LIMIT 1`,
+              [account.organizationId]
+            ),
+          ]);
 
           const structures: any[] = [];
-          if (structureResult.draft && canListStructure(account, role, structureResult.draft)) {
-            structures.push(toFrontendStructure(structureResult.draft));
+
+          // Add my own
+          if (myResult.ok) {
+            if (myResult.draft && canListStructure(account, role, myResult.draft)) {
+              structures.push(toFrontendStructure(myResult.draft));
+            }
+            if (myResult.approved && canListStructure(account, role, myResult.approved)) {
+              structures.push(toFrontendStructure(myResult.approved));
+            }
           }
-          if (structureResult.approved && canListStructure(account, role, structureResult.approved)) {
-            structures.push(toFrontendStructure(structureResult.approved));
+
+          // Add USG official
+          if (usgResult.length > 0) {
+            const usgFrontend = toFrontendStructure(usgResult[0]);
+            // Avoid duplicate if LSG somehow matches USG
+            if (!structures.some(s => s.id === usgFrontend.id)) {
+              structures.push(usgFrontend);
+            }
           }
 
           return { ok: true, data: { structures } };
