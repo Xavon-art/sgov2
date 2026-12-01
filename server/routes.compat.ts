@@ -1119,6 +1119,7 @@ function toFrontendStructure(entry: any): any {
 
   return {
     id: row.id,
+    createdBy: row.created_by || "",
     councilId: row.unit_id,
     refCode: `GS-${String(row.id ?? "").slice(0, 8).toUpperCase()}`,
     title: row.term_label || "Untitled Structure",
@@ -1177,6 +1178,66 @@ const STRUCTURE_ROW_SELECT = `
     LEFT JOIN smartgov.accounts a1 ON a1.id = s.submitted_by
     LEFT JOIN smartgov.accounts a2 ON a2.id = s.decided_by
 `;
+
+type StructureAccessRow = {
+  id: string;
+  unit_id: string;
+  author_kind: string;
+  status: string;
+  created_by: string;
+  updated_at: string;
+  unit_type?: string | null;
+};
+
+export function isUsgSideAccount(account: any, role: any): boolean {
+  if (role?.side === "usg") return true;
+  return !account?.isUnitAccount && account?.accountKind !== "lsg";
+}
+
+export function isUsgStructureRow(row: StructureAccessRow): boolean {
+  return (
+    String(row.author_kind ?? "").toLowerCase() === "usg" ||
+    String(row.unit_type ?? "").toLowerCase() === "usg"
+  );
+}
+
+export function canReadStructure(account: any, role: any, row: StructureAccessRow): boolean {
+  if (isUsgSideAccount(account, role)) return true;
+  if (row.created_by === account?.id) return true;
+  return isUsgStructureRow(row) && String(row.status ?? "").toLowerCase() === "approved";
+}
+
+export function canWriteStructure(account: any, role: any, row: StructureAccessRow): boolean {
+  if (isUsgSideAccount(account, role)) return isUsgStructureRow(row);
+  return row.created_by === account?.id && !isUsgStructureRow(row);
+}
+
+export function canListStructure(account: any, role: any, raw: any): boolean {
+  if (isUsgSideAccount(account, role)) return true;
+  return canReadStructure(account, role, {
+    id: String(raw?.id ?? ""),
+    unit_id: String(raw?.unitId ?? raw?.unit_id ?? ""),
+    author_kind: String(raw?.authorKind ?? raw?.author_kind ?? ""),
+    status: String(raw?.status ?? ""),
+    created_by: String(raw?.createdBy ?? raw?.created_by ?? ""),
+    updated_at: String(raw?.updatedAt ?? raw?.updated_at ?? ""),
+    unit_type: String(raw?.unitType ?? raw?.unit_type ?? ""),
+  });
+}
+
+async function loadStructureRow(
+  organizationId: string,
+  structureId: string,
+): Promise<StructureAccessRow | null> {
+  const rows = await query(
+    `SELECT s.id, s.unit_id, s.author_kind, s.status, s.created_by, s.updated_at, gu.unit_type
+       FROM smartgov.gov_structures s
+       LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+      WHERE s.id = $1 AND s.organization_id = $2`,
+    [structureId, organizationId],
+  );
+  return rows[0] ?? null;
+}
 
 async function readStructure(organizationId: string, structureId: string): Promise<any | null> {
   const rows = await query(`${STRUCTURE_ROW_SELECT} WHERE s.id = $1 AND s.organization_id = $2`, [
@@ -1238,10 +1299,10 @@ export function registerStructureRoutes(app: Express): void {
           }
 
           const structures: any[] = [];
-          if (structureResult.draft) {
+          if (structureResult.draft && canListStructure(account, role, structureResult.draft)) {
             structures.push(toFrontendStructure(structureResult.draft));
           }
-          if (structureResult.approved) {
+          if (structureResult.approved && canListStructure(account, role, structureResult.approved)) {
             structures.push(toFrontendStructure(structureResult.approved));
           }
 
@@ -1257,6 +1318,10 @@ export function registerStructureRoutes(app: Express): void {
   app.get("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
+        const row = await loadStructureRow(account.organizationId, req.params.id);
+        if (!row || !canReadStructure(account, role, row)) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
         const structure = await readStructure(account.organizationId, req.params.id);
         if (!structure) {
           return { ok: false, message: "Structure not found.", status: 404 };
@@ -1444,6 +1509,11 @@ export function registerStructureRoutes(app: Express): void {
         return { ok: false, message: "Structure not found.", status: 404 };
       }
 
+      const accessRow = await loadStructureRow(account.organizationId, req.params.id);
+      if (!accessRow || !canWriteStructure(account, role, accessRow)) {
+        return { ok: false, message: "You cannot edit this structure.", status: 403 };
+      }
+
       const existingUnitId = existingRows[0].unit_id;
       const { startsOn, endsOn } = parseStructureYearRange(academicYear);
       const document = buildStructureDocument(
@@ -1509,7 +1579,10 @@ export function registerStructureRoutes(app: Express): void {
       try {
         // Check structure exists and belongs to org
         const rows = await query(
-          `SELECT id, status FROM smartgov.gov_structures WHERE id = $1 AND organization_id = $2`,
+          `SELECT s.id, s.status, s.created_by, s.author_kind, gu.unit_type
+             FROM smartgov.gov_structures s
+             LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+            WHERE s.id = $1 AND s.organization_id = $2`,
           [req.params.id, account.organizationId],
         );
 
@@ -1518,6 +1591,9 @@ export function registerStructureRoutes(app: Express): void {
         }
 
         const structure = rows[0];
+        if (!canWriteStructure(account, role, structure)) {
+          return { ok: false, message: "You cannot delete this structure.", status: 403 };
+        }
         if (structure.status !== "draft" && structure.status !== "returned") {
           return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
         }
@@ -1538,6 +1614,10 @@ export function registerStructureRoutes(app: Express): void {
       const { note } = body as { note?: string };
 
       try {
+        const accessRow = await loadStructureRow(account.organizationId, req.params.id);
+        if (!accessRow || !canWriteStructure(account, role, accessRow)) {
+          return { ok: false, message: "You cannot modify this structure.", status: 403 };
+        }
         const result = await callRpc<any>("submit_structure", {
           p_session_token: token,
           p_structure_id: req.params.id,
@@ -1567,6 +1647,10 @@ export function registerStructureRoutes(app: Express): void {
       const { note } = body as { note?: string };
 
       try {
+        const accessRow = await loadStructureRow(account.organizationId, req.params.id);
+        if (!accessRow || !canWriteStructure(account, role, accessRow)) {
+          return { ok: false, message: "You cannot modify this structure.", status: 403 };
+        }
         const result = await callRpc<any>("submit_structure", {
           p_session_token: token,
           p_structure_id: req.params.id,
@@ -1595,6 +1679,10 @@ export function registerStructureRoutes(app: Express): void {
       const body = await readBody(req);
       try {
         // Mark structure as submitted if it's in draft/returned
+        const accessRow = await loadStructureRow(account.organizationId, req.params.id);
+        if (!accessRow || !canWriteStructure(account, role, accessRow)) {
+          return { ok: false, message: "You cannot modify this structure.", status: 403 };
+        }
         const result = await callRpc<any>("submit_structure", {
           p_session_token: token,
           p_structure_id: req.params.id,
@@ -1624,6 +1712,10 @@ export function registerStructureRoutes(app: Express): void {
       const { step, checklist, comment } = body as { step: number; checklist?: unknown; comment?: string };
 
       try {
+        if (!isUsgSideAccount(account, role)) {
+          return { ok: false, message: "Only the university office can advance review steps.", status: 403 };
+        }
+
         // Advance step - this is handled by review_structure with decision
         // For now, we'll mark the step as advanced by updating the structure
         // The actual step advancement is part of the review workflow
@@ -1660,6 +1752,9 @@ export function registerStructureRoutes(app: Express): void {
       if (!decision) {
         return { ok: false, message: "Decision is required.", status: 400 };
       }
+      if (!isUsgSideAccount(account, role)) {
+        return { ok: false, message: "Only the university office can review structures.", status: 403 };
+      }
 
       try {
         const result = await callRpc<any>("review_structure", {
@@ -1692,6 +1787,10 @@ export function registerStructureRoutes(app: Express): void {
       const { reason } = body as { reason?: string };
 
       try {
+        if (!isUsgSideAccount(account, role)) {
+          return { ok: false, message: "Only the university office can undo a decision.", status: 403 };
+        }
+
         // Reset structure to draft status
         const rows = await query(
           `UPDATE smartgov.gov_structures 

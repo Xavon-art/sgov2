@@ -581,6 +581,7 @@ export const STRUCTURE_REVIEW_STEPS = [
 ] as const;
 
 export interface GovernmentStructure extends BaseRecord {
+  createdBy: string;
   refCode: string;
   title: string;
   academicYear: string;

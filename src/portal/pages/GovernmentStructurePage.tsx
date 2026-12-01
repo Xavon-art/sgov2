@@ -978,7 +978,12 @@ export const GovernmentStructurePage: React.FC = () => {
     const councilLabel = councilNameMap.get(detail.councilId) || detail.councilId;
     const isUsgOwnStructure =
       Boolean(detail.isUsgStructure) || detail.councilId === 'usg-sumacab';
-    const isOwnLsg = isLsg && !isReadOnlyView && user?.councilId === detail.councilId;
+    const isOwnLsg =
+      isLsg &&
+      !isReadOnlyView &&
+      !isUsgOwnStructure &&
+      Boolean(detail.createdBy) &&
+      detail.createdBy === user?.id;
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
     return (
@@ -1459,9 +1464,10 @@ export const GovernmentStructurePage: React.FC = () => {
       align: 'right',
       render: (row) => {
         const isUsgOwn = Boolean(row.isUsgStructure) || row.councilId === 'usg-sumacab';
+        const isOwnDraft = Boolean(row.createdBy) && row.createdBy === user?.id && !isUsgOwn;
         const canEditRow =
           (isUsg && !isReadOnlyView && isUsgOwn) ||
-          (isLsg && !isReadOnlyView && row.councilId === user?.councilId);
+          (isLsg && !isReadOnlyView && isOwnDraft);
         return (
           <div className="flex items-center justify-end gap-2">
             {canEditRow && (
@@ -1473,7 +1479,7 @@ export const GovernmentStructurePage: React.FC = () => {
                 {row.status === 'Draft' ? 'Edit' : 'Edit & Update'}
               </Link>
             )}
-            {isLsg && !isReadOnlyView && row.status === 'Draft' && (
+            {isLsg && !isReadOnlyView && isOwnDraft && row.status === 'Draft' && (
               <button
                 type="button"
                 onClick={(e) => {
