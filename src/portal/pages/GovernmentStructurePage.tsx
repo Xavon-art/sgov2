@@ -20,6 +20,7 @@ import {
 import { api, ApiError } from '../api';
 import { useRealtimeSignals } from '@/lib/realtime';
 import { useAuth, usePortal, useScope } from '../PortalContext';
+import { SubmissionTracker } from '../components/SubmissionTracker';
 
 import {
   STRUCTURE_REVIEW_STEPS,
@@ -1081,6 +1082,37 @@ export const GovernmentStructurePage: React.FC = () => {
                 : undefined
             }
           />
+        )}
+
+        {/* Shipment-style live tracking (mirrors the Submission tracker) */}
+        {!isUsgOwnStructure && (
+          <div className="bg-white rounded-[16px] hairline-border p-4 sm:p-5">
+            <h3 className="text-[13px] font-semibold text-[#0D2135] mb-3">Live review tracking</h3>
+            <SubmissionTracker
+              data={{
+                status:
+                  detail.status === 'Approved'
+                    ? 'approved'
+                    : detail.status === 'Rejected'
+                      ? 'denied'
+                      : detail.status === 'Revision Requested'
+                        ? 'under_decision'
+                        : detail.status === 'In Verification'
+                          ? 'under_review'
+                          : detail.status === 'Received'
+                            ? 'submitted'
+                            : 'pending',
+                postedAt: detail.createdAt,
+                submittedAt: detail.submittedAt,
+                reviewStartedAt: detail.reviewStartedAt,
+                decisionStartedAt: detail.reviewStartedAt,
+                decisionAt: detail.decidedAt,
+                closed: false,
+                note: detail.reviewerComment,
+              }}
+              perspective={isUsg && !isReadOnlyView ? 'usg' : 'lsg'}
+            />
+          </div>
         )}
 
         {detail.reviewerComment && (
