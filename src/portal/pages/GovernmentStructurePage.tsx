@@ -141,17 +141,6 @@ export const GovernmentStructurePage: React.FC = () => {
   const [undoOpen, setUndoOpen] = useState(false);
   const [undoReason, setUndoReason] = useState('');
   const [deleteDraftId, setDeleteDraftId] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 30000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // A structure change from another account must refresh this page as well as
-  // the portal snapshot. The Inbox-style signal carries only a kind.
-  useRealtimeSignals(user?.id ?? null, ['structure'], () => setTick((t) => t + 1));
-
   const loadList = useCallback(async () => {
     setLoadingList(true);
     try {
@@ -240,7 +229,7 @@ export const GovernmentStructurePage: React.FC = () => {
       else loadList();
     }, 0);
     return () => clearTimeout(timer);
-  }, [isEditorView, isDetailView, id, loadDetail, loadList, tick]);
+  }, [isEditorView, isDetailView, id, loadDetail, loadList]);
 
   const councilNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -988,7 +977,7 @@ export const GovernmentStructurePage: React.FC = () => {
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
     return (
-      <div className="flex flex-col gap-5" data-tick={tick}>
+      <div className="flex flex-col gap-5">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
           <div>
@@ -1564,68 +1553,11 @@ export const GovernmentStructurePage: React.FC = () => {
 
       <SummaryStrip items={summaryItems} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {(['All', 'Received', 'In Verification', 'Approved', 'Revision Requested', 'Rejected', 'Draft'] as const).map(
-            (st) => {
-              if (isUsg && st === 'Draft') return null;
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
-                    statusFilter === st
-                      ? 'bg-[#16324F] text-white'
-                      : 'bg-white hairline-border text-[#4A6580] hover:text-[#0D2135]'
-                  }`}
-                >
-                  {st}
-                </button>
-              );
-            }
-          )}
-        </div>
-
-        {isUsg && (
-          <select
-            value={councilFilter}
-            onChange={(e) => setCouncilFilter(e.target.value)}
-            className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135]"
-          >
-            <option value="all">All Local Councils</option>
-            {councils
-              .filter((c) => c.type === 'lsg')
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.shortName}
-                </option>
-              ))}
-          </select>
-        )}
-      </div>
-
-      <DataTable
-        columns={columns}
-        rows={visibleStructures}
-        loading={loadingList}
-        onRowClick={(row) => navigate(`/app/government-structure/${row.id}`)}
-        emptyIcon={Network}
-        emptyTitle="No government structures found"
-        emptyDescription={
-          isLsg
-            ? 'Create your council’s organizational chart with officer boxes, branch branches, and supporting documents.'
-            : 'No local councils match the current filter.'
-        }
-        emptyActionLabel={
-          isLsg && !isReadOnlyView ? 'Create Government Structure' : undefined
-        }
-        onEmptyAction={
-          isLsg && !isReadOnlyView
-            ? () => navigate('/app/government-structure/new')
-            : undefined
-        }
-      />
+      <p className="text-[12px] text-[#7D8EA1]">
+        {isLsg
+          ? 'Use “Create Government Structure” above to build your council’s chart. After submitting, track its review status from the detail view.'
+          : 'Select a council’s structure from the list below to review or manage it.'}
+      </p>
 
       <ConfirmDialog
         open={Boolean(deleteDraftId)}
