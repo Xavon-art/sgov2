@@ -10,7 +10,7 @@ type Progress = {
 
 type TourLauncherProps = {
   role?: TourRole;
-  variant?: "portal" | "landing";
+  variant?: "portal" | "landing" | "floating";
 };
 
 const EMPTY_PROGRESS: Progress = { completed: {}, dismissed: {} };
@@ -79,12 +79,19 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
     const target = document.querySelector<HTMLElement>(`[data-tour="${step.anchor}"]`);
     if (!target) return;
 
-    target.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    const narrow = window.matchMedia("(max-width: 640px)").matches;
+    target.scrollIntoView({
+      behavior: "smooth",
+      block: narrow ? "start" : "center",
+      inline: "nearest",
+    });
     const previous = {
       outline: target.style.outline,
       outlineOffset: target.style.outlineOffset,
       boxShadow: target.style.boxShadow,
+      scrollMarginTop: target.style.scrollMarginTop,
     };
+    target.style.scrollMarginTop = "5rem";
     target.style.outline = "3px solid var(--color-brass, #C9A24B)";
     target.style.outlineOffset = "4px";
     target.style.boxShadow = "0 0 0 6px rgba(201, 162, 75, 0.18)";
@@ -92,6 +99,7 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
       target.style.outline = previous.outline;
       target.style.outlineOffset = previous.outlineOffset;
       target.style.boxShadow = previous.boxShadow;
+      target.style.scrollMarginTop = previous.scrollMarginTop;
     };
   }, [open, steps, index]);
 
@@ -169,19 +177,22 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
     close();
   }
 
+  const light = variant === "landing" || variant === "floating";
+
   const buttonClass =
-    variant === "landing"
-      ? "absolute right-4 top-20 z-20 grid h-11 w-11 place-items-center rounded-full border border-line-strong/70 bg-paper/80 text-ink-soft backdrop-blur-md hover:text-ink cursor-pointer no-print"
-      : "grid h-11 w-11 shrink-0 place-items-center rounded-[8px] text-[var(--color-ink-soft)] hover:text-[var(--color-ink-deep)] hover:bg-[var(--color-canvas-sunk)] cursor-pointer no-print";
+    variant === "floating"
+      ? "tour-floating-help fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-[calc(1.25rem+env(safe-area-inset-right))] z-[45] inline-flex h-12 w-12 items-center justify-center rounded-full border border-line-strong/70 bg-paper/90 text-ink-soft shadow-lift backdrop-blur-md hover:text-ink cursor-pointer no-print"
+      : variant === "landing"
+        ? "absolute right-4 top-20 z-20 inline-flex h-11 w-11 items-center justify-center rounded-full border border-line-strong/70 bg-paper/80 text-ink-soft backdrop-blur-md hover:text-ink cursor-pointer no-print"
+        : "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[var(--color-ink-soft)] hover:text-[var(--color-ink-deep)] hover:bg-[var(--color-canvas-sunk)] cursor-pointer no-print";
 
-  const panelClass =
-    variant === "landing"
-      ? "border border-line-strong/70 bg-paper text-ink"
-      : "hairline-border bg-white text-[var(--color-ink)]";
+  const panelClass = light
+    ? "border border-line-strong/70 bg-paper text-ink"
+    : "hairline-border bg-white text-[var(--color-ink)]";
 
-  const titleClass = variant === "landing" ? "text-ink-deep" : "text-[var(--color-ink-deep)]";
-  const mutedClass = variant === "landing" ? "text-muted" : "text-[var(--color-ink-soft)]";
-  const quietClass = variant === "landing" ? "text-faint" : "text-[var(--color-ink-muted)]";
+  const titleClass = light ? "text-ink-deep" : "text-[var(--color-ink-deep)]";
+  const mutedClass = light ? "text-muted" : "text-[var(--color-ink-soft)]";
+  const quietClass = light ? "text-faint" : "text-[var(--color-ink-muted)]";
 
   return (
     <>
@@ -189,6 +200,7 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
         type="button"
         aria-label="Take the SmartGov tour"
         title="Take the SmartGov tour"
+        data-tour-help-slot={variant === "floating" ? undefined : "true"}
         onClick={() => setOpen(true)}
         className={buttonClass}
       >
@@ -196,14 +208,14 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
       </button>
 
       {open ? (
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-end justify-center px-4 pb-20 sm:items-center sm:pb-0 no-print">
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-end justify-center px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:items-center sm:pb-0 no-print">
           <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="smartgov-tour-title"
             aria-describedby="smartgov-tour-body"
-            className={`pointer-events-auto w-full max-w-md rounded-[16px] p-5 shadow-2xl ${panelClass}`}
+            className={`tour-card pointer-events-auto max-h-[min(72vh,34rem)] w-full max-w-md overflow-y-auto rounded-[16px] p-5 shadow-2xl ${panelClass}`}
           >
             <div className="flex items-start justify-between gap-3">
               <div>

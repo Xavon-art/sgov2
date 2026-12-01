@@ -16,6 +16,39 @@ const LANDING: TourStep[] = [
   },
 ];
 
+const CREATE: TourStep[] = [
+  {
+    id: "flow-progress",
+    anchor: "flow-progress",
+    title: "Setup progress",
+    body: "This bar shows where you are in organization setup. You can leave and return; your answers stay in this browser until you finish.",
+  },
+  {
+    id: "flow-main",
+    anchor: "flow-main",
+    title: "Current step",
+    body: "Fill in the details for this step, then continue. Each screen saves only what it needs before moving on.",
+  },
+];
+
+const AUTH: TourStep[] = [
+  {
+    id: "auth-shell",
+    anchor: "auth-shell",
+    title: "Secure access",
+    body: "Sign in with the email and password set during registration. Invitations use the same secure form to activate an account.",
+  },
+];
+
+const SURVEY: TourStep[] = [
+  {
+    id: "survey-shell",
+    anchor: "survey-shell",
+    title: "Answer the survey",
+    body: "Questions are grouped on one page. Required items are marked, and your response is recorded when you submit.",
+  },
+];
+
 const OVERVIEW_USG: TourStep[] = [
   {
     id: "overview-budget",
@@ -169,6 +202,9 @@ function genericSteps(role: TourRole, pathname: string): TourStep[] {
 
 export function buildTourSteps(role: TourRole, pathname: string): TourStep[] {
   if (pathname === "/" || pathname === "") return LANDING;
+  if (pathname.startsWith("/create")) return CREATE;
+  if (pathname === "/login" || pathname.startsWith("/invite/") || pathname === "/activate/complete") return AUTH;
+  if (pathname.startsWith("/survey/")) return SURVEY;
   if (pathname === "/app" || pathname === "/app/overview") return OVERVIEW[role] ?? OVERVIEW_USG;
   if (pathname.startsWith("/app/budget")) return budgetSteps(role);
   if (pathname.startsWith("/app/events")) return eventsSteps(role);

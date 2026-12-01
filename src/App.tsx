@@ -17,6 +17,7 @@ import NotificationsPage from "@/pages/notifications/page";
 import LandingPage from "@/pages/page";
 import ActivateCompletePage from "@/pages/activate/complete/page";
 import { AppLayout } from "@/portal/AppLayout";
+import { TourLauncher } from "@/portal/ui/TourOverlay";
 import { UnitaryRouteSwitch } from "@/portal/UnitaryRouteSwitch";
 import { PortalProvider } from "@/portal/PortalContext";
 import { OverviewPage } from "@/portal/pages/OverviewPage";
@@ -71,7 +72,9 @@ function NotFound() {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <TourLauncher variant="floating" />
+      <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/activate/complete" element={<ActivateCompletePage />} />
@@ -125,6 +128,7 @@ export default function App() {
         <Route path="/app/admin/audit-log" element={<AuditLogPage />} />
       </Route>
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </>
   );
 }

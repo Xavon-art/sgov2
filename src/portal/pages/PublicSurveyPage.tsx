@@ -185,7 +185,7 @@ export const PublicSurveyPage: React.FC = () => {
   };
 
   const shell = (children: React.ReactNode) => (
-    <div className="min-h-screen bg-[#F7F5EE] flex items-start justify-center p-4 sm:p-8">
+    <div data-tour="survey-shell" className="min-h-screen bg-[#F7F5EE] flex items-start justify-center p-4 sm:p-8">
       <div className="w-full max-w-[640px]">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-[#A8822F] mb-2">SmartGov Survey</p>
         {children}

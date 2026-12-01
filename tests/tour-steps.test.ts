@@ -55,3 +55,15 @@ test("LSG budget and event tours do not claim approval powers", () => {
   assert.ok(!bodies.some((body) => /^Review line-item requests, approve/i.test(body)));
   assert.ok(!bodies.some((body) => /Open a proposal to approve/i.test(body)));
 });
+
+test("creation flow has a guide for progress and the current step", () => {
+  const anchors = buildTourSteps("usg", "/create/account").map((step) => step.anchor);
+  assert.deepEqual(anchors, ["flow-progress", "flow-main"]);
+});
+
+test("auth, activation, and public survey screens have their own guide", () => {
+  assert.equal(buildTourSteps("usg", "/login")[0]?.anchor, "auth-shell");
+  assert.equal(buildTourSteps("usg", "/invite/token")[0]?.anchor, "auth-shell");
+  assert.equal(buildTourSteps("usg", "/activate/complete")[0]?.anchor, "auth-shell");
+  assert.equal(buildTourSteps("usg", "/survey/42")[0]?.anchor, "survey-shell");
+});
