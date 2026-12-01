@@ -1614,7 +1614,7 @@ export function registerStructureRoutes(app: Express): void {
     });
   });
 
-  // DELETE /api/structures/:id - delete structure (draft, returned, or approved for LSG own)
+  // DELETE /api/structures/:id - delete structure (draft, returned, or approved for LSG own; any status for USG)
   app.delete("/api/structures/:id", async (req, res) => {
     await authedHandler(req, res, async (token, account, role) => {
       try {
@@ -1632,25 +1632,16 @@ export function registerStructureRoutes(app: Express): void {
         }
 
         const structure = rows[0];
-        if (!canWriteStructure(account, role, structure)) {
-          return { ok: false, message: "You cannot delete this structure.", status: 403 };
-        }
-
-        // LSG can delete their own structure in any status (draft, returned, approved)
-        // USG can only delete their own draft/returned structures
         const isLsg = account.accountKind === "lsg";
         const isOwnLsgStructure = isLsg && structure.unit_id === account.unitId;
         const isUsgStructure = structure.author_kind === "usg" || structure.unit_type === "usg";
 
-        if (isOwnLsgStructure) {
-          // LSG can delete their own structure in any status
-        } else if (isUsgStructure) {
-          // USG can only delete draft/returned
-          if (structure.status !== "draft" && structure.status !== "returned") {
-            return { ok: false, message: "Only draft or returned USG structures can be deleted.", status: 400 };
-          }
+        // USG can delete any structure (LSG or USG) regardless of status
+        // LSG can delete their own structure in any status (draft, returned, approved)
+        if (isUsgStructure || isOwnLsgStructure) {
+          // Allow deletion - USG can delete any, LSG can delete their own in any status
         } else {
-          // Other cases: only draft/returned
+          // Other LSG structures not owned by this account: only draft/returned
           if (structure.status !== "draft" && structure.status !== "returned") {
             return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
           }
