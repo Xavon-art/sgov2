@@ -539,6 +539,9 @@ export const GovernmentStructurePage: React.FC = () => {
       setReviewComment('');
       setUndoReason('');
       setUndoOpen(false);
+      // Refresh the structures list so LSG sees the updated status (draft)
+      const sRes = await api.structures.list(effectiveCouncilId);
+      setStructures(sRes.structures);
       pushToast('Decision reverted to In Verification.', undefined, 'info');
     } catch (err) {
       pushToast(
