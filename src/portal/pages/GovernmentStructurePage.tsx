@@ -35,7 +35,7 @@ import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { SummaryStrip } from '../components/ui/SummaryStrip';
 import { StatusPill } from '../components/ui/StatusPill';
 import { ProgressSteps } from '../components/ui/ProgressSteps';
-import { Timeline } from '../components/ui/Timeline';
+
 import { FileUploader } from '../components/ui/FileUploader';
 import { DocumentPreviewModal } from '../components/ui/DocumentPreviewModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -1430,12 +1430,7 @@ export const GovernmentStructurePage: React.FC = () => {
               )}
             </section>
 
-            <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-3">
-              <h3 className="font-serif-title text-[17px] font-semibold text-[#0D2135]">
-                Step Progress &amp; Timeline
-              </h3>
-              <Timeline entries={detail.timeline} />
-            </section>
+
           </div>
         </div>
 
