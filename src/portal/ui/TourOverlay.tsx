@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { ChevronLeft, ChevronRight, CircleHelp, X } from "lucide-react";
 import { buildTourSteps, type TourRole } from "../tour/steps";
@@ -207,8 +208,9 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
         <CircleHelp className="h-5 w-5" aria-hidden />
       </button>
 
-      {open ? (
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-end justify-center px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:items-center sm:pb-0 no-print">
+      {open && typeof document !== "undefined"
+        ? createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[70] flex items-end justify-center px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:items-center sm:pb-0 no-print">
           <div
             ref={dialogRef}
             role="dialog"
@@ -272,8 +274,10 @@ export function TourLauncher({ role = "usg", variant = "portal" }: TourLauncherP
               </button>
             </div>
           </div>
-        </div>
-      ) : null}
+          </div>,
+          document.body,
+        )
+        : null}
     </>
   );
 }
