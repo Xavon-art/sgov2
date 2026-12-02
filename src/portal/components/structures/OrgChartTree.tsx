@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   Camera,
   Edit3,
   Hash,
+  Minimize2,
   Plus,
   Trash2,
   ZoomIn,
@@ -82,6 +83,10 @@ interface OrgChartTreeProps {
   onEditNode?: (node: GovStructureNode) => void;
   onAddChild?: (parentId: string) => void;
   onRemoveNode?: (nodeId: string) => void;
+  /** Start in fit-to-frame mode (used by the read-only LSG preview). */
+  fit?: boolean;
+  /** Height of the fit-to-frame viewport in pixels. */
+  fitHeight?: number;
 }
 
 export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
@@ -90,8 +95,37 @@ export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
   onEditNode,
   onAddChild,
   onRemoveNode,
+  fit = false,
+  fitHeight = 260,
 }) => {
-  const [zoom, setZoom] = useState<0.85 | 1>(1);
+  const [zoom, setZoom] = useState<number | 'fit'>(fit ? 'fit' : 1);
+  const [fitScale, setFitScale] = useState(0.5);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!fit) return;
+    const measure = () => {
+      const frame = frameRef.current;
+      const content = contentRef.current;
+      if (!frame || !content) return;
+      const availableWidth = Math.max(1, frame.clientWidth - 48);
+      const availableHeight = Math.max(1, fitHeight - 48);
+      const scale = Math.min(
+        1,
+        availableWidth / Math.max(1, content.scrollWidth),
+        availableHeight / Math.max(1, content.scrollHeight),
+      );
+      setFitScale(Math.max(0.3, Math.round(scale * 100) / 100));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (frameRef.current) observer.observe(frameRef.current);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [fit, fitHeight, rootNode]);
+
+  const effectiveZoom = zoom === 'fit' ? fitScale : zoom;
 
   const countNodes = (node: GovStructureNode): number =>
     1 + node.children.reduce((acc, c) => acc + countNodes(c), 0);
@@ -253,6 +287,19 @@ export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
           </span>
         </div>
         <div className="inline-flex items-center gap-1 bg-[#F4F2EA] p-1 rounded-[8px]">
+          {fit && (
+            <button
+              type="button"
+              onClick={() => setZoom('fit')}
+              title="Fit the whole structure in view"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-[11px] font-medium cursor-pointer ${
+                zoom === 'fit' ? 'bg-white text-[#0D2135] shadow-xs' : 'text-[#4A6580]'
+              }`}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Fit</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setZoom(0.85)}
@@ -276,10 +323,17 @@ export const OrgChartTree: React.FC<OrgChartTreeProps> = ({
         </div>
       </div>
 
-      <div className="w-full overflow-x-auto rounded-[14px] bg-[#F4F2EA]/65 hairline-border p-6">
+      <div
+        ref={frameRef}
+        className={`w-full rounded-[14px] bg-[#F4F2EA]/65 hairline-border p-6 ${
+          fit ? 'overflow-hidden' : 'overflow-x-auto'
+        }`}
+        style={fit ? { height: fitHeight } : undefined}
+      >
         <div
+          ref={contentRef}
           className="inline-flex min-w-full justify-center origin-top transition-transform"
-          style={zoom === 0.85 ? { transform: 'scale(0.85)', transformOrigin: 'top center' } : undefined}
+          style={{ transform: `scale(${effectiveZoom})`, transformOrigin: 'top center' }}
         >
           {renderBranch(rootNode, true)}
         </div>

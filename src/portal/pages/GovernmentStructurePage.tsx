@@ -1839,10 +1839,12 @@ export const GovernmentStructurePage: React.FC = () => {
                     <span>View USG Gov Structure</span>
                   </Link>
                 </div>
-                <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden max-h-[300px] relative group">
+                <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden max-h-[380px] relative group">
                   <OrgChartTree
                     rootNode={usgOfficialStructure.rootNode}
                     editable={false}
+                    fit
+                    fitHeight={260}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-transparent opacity-60 pointer-events-none" />
                   <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
