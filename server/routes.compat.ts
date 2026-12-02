@@ -284,7 +284,9 @@ export function registerAlertsRoute(app: Express): void {
             }
           });
         }
-      } catch {}
+      } catch {
+        // Ignore malformed alert rows; the endpoint still returns defaults.
+      }
 
       const settings: any = {
         verificationStuckDays: 5,

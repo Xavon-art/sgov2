@@ -1,9 +1,9 @@
 name: Deploy migrations to Supabase
 
+# Manual only until the migration ledger is reconciled. The repo currently has
+# local migrations that are not recorded in either ledger, and some are not
+# idempotent, so auto-applying on push is unsafe.
 on:
-  push:
-    branches: [main]
-    paths: ["supabase/migrations/**"]
   workflow_dispatch:
 
 jobs:

@@ -78,10 +78,11 @@ npm run check:reveal
 ## Architecture
 
 - **Auth**: email + password (bcrypt via pgcrypto), httpOnly session cookie, rate limiting.
-- **Storage**: files uploaded to local disk behind a storage interface (swappable for S3).
-- **Scheduler**: time-based behavior (auto-close tasks, expire requests, deactivation windows, survey close) is computed lazily on read so it stays correct even if a scheduler was down.
+- **Storage**: files are uploaded in chunks and stored as Postgres large objects, then served through the authenticated document routes.
+- **Scheduler**: time-based behavior (auto-close tasks, expire requests, deactivation windows, survey close) is computed lazily on read so it stays correct even if a scheduler was down. A daily Vercel cron calls `/api/cron/tick`.
 - **Timezones**: stored as IANA names, timestamps in UTC.
-- **Real-time**: polling fallback for chat and notifications.
+- **Real-time**: Supabase Realtime broadcast signals from database triggers, with polling as a fallback.
+- **AI**: server-side OpenRouter adapter with a static SmartGov knowledge pack; the key never reaches the browser.
 
 ## Swapping SQLite for Postgres
 

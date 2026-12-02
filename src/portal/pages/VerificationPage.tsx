@@ -155,6 +155,14 @@ export const VerificationPage: React.FC = () => {
     };
   }, [detailId]);
 
+  // Keep this hook above every early return so the hook order stays stable
+  // between the queue view and the detail dossier view.
+  useRealtimeSignals(
+    portal.user.id || null,
+    ["structure", "task", "survey"],
+    triggerRefresh,
+  );
+
   const handleStartReview = async () => {
     if (!dossier) return;
     try {
@@ -533,13 +541,6 @@ export const VerificationPage: React.FC = () => {
       </div>
     );
   }
-
-  // ==================== REALTIME SIGNALS ====================
-  useRealtimeSignals(
-    portal.user.id || null,
-    ["structure", "task", "survey"],
-    triggerRefresh,
-  );
 
   // ==================== QUEUE VIEW ====================
   const overdueCount = awaitingQueue.filter(

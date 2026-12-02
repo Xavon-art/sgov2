@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Calendar, ClipboardList, RefreshCw } from "lucide-react";
 import { useAuth, useScope } from "../PortalContext";
@@ -83,7 +83,7 @@ export const UnitaryOverviewPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useEffectEvent(async (nextPeriodId?: string) => {
+  const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
     setError(null);
     try {
@@ -97,7 +97,7 @@ export const UnitaryOverviewPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  });
+  }, []);
 
   useEffect(() => {
     void load();

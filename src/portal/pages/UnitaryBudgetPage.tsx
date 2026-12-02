@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useAuth } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
@@ -86,7 +86,7 @@ export const UnitaryBudgetPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useEffectEvent(async (nextPeriodId?: string) => {
+  const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
     setError(null);
     try {
@@ -100,7 +100,7 @@ export const UnitaryBudgetPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  });
+  }, []);
 
   useEffect(() => {
     void load();

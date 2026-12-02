@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useState, type FormEvent } from "react";
+import React, { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Calendar as CalendarIcon, MapPin, Plus, RefreshCw } from "lucide-react";
 import { useAuth } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
@@ -48,7 +48,7 @@ export const UnitaryEventsPage: React.FC = () => {
   const [venue, setVenue] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = useEffectEvent(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -61,7 +61,7 @@ export const UnitaryEventsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  });
+  }, []);
 
   useEffect(() => {
     void load();

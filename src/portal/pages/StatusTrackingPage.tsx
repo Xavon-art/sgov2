@@ -41,9 +41,9 @@ export const StatusTrackingPage: React.FC = () => {
   const { councils, isUsg, isReadOnlyView, effectiveCouncilId } = useScope();
 
   const submissions = portal.submissions as any[];
-  const nowMs = Date.now();
 
   const [loading, setLoading] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [eventQueue, setEventQueue] = useState<Array<{
     id: string;
     title: string;
@@ -75,6 +75,7 @@ export const StatusTrackingPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    setNowMs(Date.now());
     void loadEvents();
   }, [loadEvents, portal.pollTick]);
 
