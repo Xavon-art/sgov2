@@ -171,6 +171,15 @@ export const api = {
           checklist: payload.checklist ? JSON.stringify(payload.checklist) : "",
         }).toString(),
       }),
+    requestUpdate: (id: string, reason: string) =>
+      request<{ structure: GovernmentStructure }>(
+        `/api/structures/${encodeURIComponent(id)}/request-update`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ reason }).toString(),
+        },
+      ),
     undoDecision: (id: string, reason: string) =>
       request<{ structure: GovernmentStructure }>(`/api/structures/${encodeURIComponent(id)}/undo`, {
         method: "POST",

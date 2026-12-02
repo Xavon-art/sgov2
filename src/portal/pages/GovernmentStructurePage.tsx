@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  ArrowRight,
   Camera,
   Check,
   Clock,
@@ -24,17 +23,14 @@ import { useAuth, usePortal, useScope } from '../PortalContext';
 import { SubmissionTracker, type TrackerData } from '../components/SubmissionTracker';
 
 import {
-  STRUCTURE_REVIEW_STEPS,
   type DocumentRecord,
   type GovernmentStructure,
-  type GovStructureChecklistItem,
   type GovStructureNode,
   type GovStructureStatus,
 } from '../sourceDomain';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { SummaryStrip } from '../components/ui/SummaryStrip';
 import { StatusPill } from '../components/ui/StatusPill';
-import { ProgressSteps } from '../components/ui/ProgressSteps';
 
 import { FileUploader } from '../components/ui/FileUploader';
 import { DocumentPreviewModal } from '../components/ui/DocumentPreviewModal';
@@ -149,6 +145,8 @@ export const GovernmentStructurePage: React.FC = () => {
   const [councilFilter, setCouncilFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('All');
   const [trackedStructureId, setTrackedStructureId] = useState('');
+  const [requestUpdateTarget, setRequestUpdateTarget] = useState<string | null>(null);
+  const [requestUpdateReason, setRequestUpdateReason] = useState('');
 
   // Editor State
   const [structId, setStructId] = useState(() => id || `str-${Date.now()}`);
@@ -310,7 +308,14 @@ export const GovernmentStructurePage: React.FC = () => {
     return structures.find((s) => s.councilId?.startsWith('lsg-'));
   }, [structures, isUsg, user?.councilId]);
 
-  const hasApprovedStructure = myCouncilStructure?.status === 'Approved';
+  // The USG side sees its own official chart in the same "your structure" slot
+  // the LSG side uses. The difference is the USG account can edit it in place.
+  const myUsgStructure = isUsg ? usgOfficialStructure ?? null : null;
+  const myStructure = isUsg ? myUsgStructure : myCouncilStructure;
+
+  // One open structure per account. Creating another is only possible after the
+  // existing one is deleted, which is the rule the page has to enforce.
+  const hasOpenStructure = Boolean(myStructure);
 
   // USG overview: keep the 4-step tracker on this page instead of forcing a
   // trip to the detail page. Pending reviews come first, then recent decisions.
@@ -421,7 +426,9 @@ export const GovernmentStructurePage: React.FC = () => {
           rootNode,
           supportingDocIds: docIds,
           updateNote: updateNote.trim() || undefined,
-          submitUpdate: submitNow && isLiveUpdate,
+          // USG publishes directly: saving must immediately re-approve the
+          // structure so it never sits as a draft the LSG side cannot see.
+          submitUpdate: isUsg ? true : submitNow && isLiveUpdate,
         });
         if (isUsg) {
           pushToast(
@@ -490,116 +497,80 @@ export const GovernmentStructurePage: React.FC = () => {
   };
 
   // ========== USG REVIEW HANDLERS ==========
-  const handleStartReview = async () => {
-    if (!detail) return;
-    setSubmittingAction(true);
-    try {
-      const res = await api.structures.startReview(detail.id);
-      setDetail(res.structure);
-      pushToast('Started Step 1 USG verification.', undefined, 'success');
-    } catch (err) {
-      pushToast(
-        err instanceof ApiError ? err.message : 'Unable to start review.',
-        undefined,
-        'error'
-      );
-    } finally {
-      setSubmittingAction(false);
-    }
+  const refreshStructures = async () => {
+    const sRes = await api.structures.list(isReadOnlyView ? effectiveCouncilId : undefined);
+    setStructures(sRes.structures);
+    return sRes.structures;
   };
 
-  const handleStepChange = async (
-    nextStep: 1 | 2 | 3 | 4,
-    nextChecklist?: GovStructureChecklistItem[]
+  const performDecision = async (
+    target: GovernmentStructure,
+    decision: 'Approved' | 'Rejected'
   ) => {
-    if (!detail) return;
-    setSubmittingAction(true);
-    try {
-      const res = await api.structures.advanceStep(detail.id, {
-        step: nextStep,
-        checklist: nextChecklist || detail.checklist,
-        comment: reviewComment.trim() || undefined,
-      });
-      setDetail(res.structure);
-      pushToast(
-        `Moved to Step ${nextStep}: ${STRUCTURE_REVIEW_STEPS[nextStep - 1]}`,
-        undefined,
-        'success'
-      );
-    } catch (err) {
-      pushToast(
-        err instanceof ApiError ? err.message : 'Unable to update step.',
-        undefined,
-        'error'
-      );
-    } finally {
-      setSubmittingAction(false);
-    }
-  };
-
-  const handleToggleChecklist = async (chkId: string) => {
-    if (!detail || !isUsg || isReadOnlyView) return;
-    if (
-      detail.status === 'Approved' ||
-      detail.status === 'Rejected' ||
-      detail.status === 'Revision Requested'
-    ) {
-      return;
-    }
-    const updated = detail.checklist.map((c) =>
-      c.id === chkId ? { ...c, checked: !c.checked } : c
-    );
-    setDetail({ ...detail, checklist: updated });
-    try {
-      const res = await api.structures.advanceStep(detail.id, {
-        step: detail.reviewStep || 1,
-        checklist: updated,
-      });
-      setDetail(res.structure);
-    } catch {
-      // handled silently
-    }
-  };
-
-  const handleDecision = async (decision: 'Approved' | 'Revision Requested' | 'Rejected') => {
-    if (!detail) return;
-    if (
-      (decision === 'Revision Requested' || decision === 'Rejected') &&
-      !reviewComment.trim()
-    ) {
-      pushToast(
-        'Please enter a reason or comment before declining or requesting revision.',
-        undefined,
-        'error'
-      );
-      return;
+    if (decision === 'Rejected' && !reviewComment.trim()) {
+      pushToast('Please enter a reason before denying this structure.', undefined, 'error');
+      return false;
     }
     setSubmittingAction(true);
-    // Map frontend decision labels to backend decision values
-    // 'Revision Requested' → 'returned', 'Approved' → 'approved', 'Rejected' → 'rejected'
-    const decisionMap: Record<'Approved' | 'Revision Requested' | 'Rejected', string> = {
-      Approved: 'approved',
-      'Revision Requested': 'returned',
-      Rejected: 'rejected',
-    };
     try {
-      const res = await api.structures.review(detail.id, {
-        decision: decisionMap[decision] as 'Approved' | 'Revision Requested' | 'Rejected',
+      const res = await api.structures.review(target.id, {
+        decision,
         comment: reviewComment.trim(),
-        checklist: detail.checklist,
+        checklist: target.checklist,
       });
-      setDetail(res.structure);
+      setDetail((current) => (current && current.id === res.structure.id ? res.structure : current));
+      await refreshStructures();
+      setReviewComment('');
       pushToast(
-        `Government Structure marked as ${decision}.`,
+        `Government Structure ${decision === 'Approved' ? 'approved' : 'denied'}.`,
         undefined,
         'success'
       );
-      // Refresh structures list so LSG sees the updated status
-      const sRes = await api.structures.list(effectiveCouncilId);
-      setStructures(sRes.structures);
+      return true;
     } catch (err) {
       pushToast(
         err instanceof ApiError ? err.message : 'Unable to record decision.',
+        undefined,
+        'error'
+      );
+      return false;
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
+  const handleDecision = async (decision: 'Approved' | 'Rejected') => {
+    if (!detail) return;
+    await performDecision(detail, decision);
+  };
+
+  const handleOverviewDecision = async (decision: 'Approved' | 'Rejected') => {
+    if (!trackedStructure) return;
+    await performDecision(trackedStructure, decision);
+  };
+
+  const handleRequestUpdate = async () => {
+    if (!requestUpdateTarget) return;
+    const reason = requestUpdateReason.trim();
+    if (!reason) {
+      pushToast('Please explain what needs to be updated.', undefined, 'error');
+      return;
+    }
+    setSubmittingAction(true);
+    try {
+      const res = await api.structures.requestUpdate(requestUpdateTarget, reason);
+      setDetail((current) => (current && current.id === res.structure.id ? res.structure : current));
+      await refreshStructures();
+      setRequestUpdateTarget(null);
+      setRequestUpdateReason('');
+      pushToast(
+        'Update requested',
+        'The council will see your reason and can resubmit the structure.',
+        'success'
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : 'Unable to request an update.',
         undefined,
         'error'
       );
@@ -647,7 +618,7 @@ export const GovernmentStructurePage: React.FC = () => {
     try {
       await api.structures.deleteDraft(target);
       setStructures((prev) => prev.filter((s) => s.id !== target));
-      pushToast('Structure draft deleted.', undefined, 'info');
+      pushToast('Structure deleted.', undefined, 'info');
     } catch (err) {
       pushToast(
         err instanceof ApiError ? err.message : 'Unable to delete draft.',
@@ -1131,12 +1102,10 @@ export const GovernmentStructurePage: React.FC = () => {
 
     if (!detail) return null;
 
-    const currentStep = detail.reviewStep || 1;
     const isDecided =
       detail.status === 'Approved' ||
       detail.status === 'Rejected' ||
       detail.status === 'Revision Requested';
-    const isUnderReview = detail.status === 'In Verification';
     const elapsedDuration =
       detail.status === 'Draft'
         ? 'Draft'
@@ -1152,7 +1121,8 @@ export const GovernmentStructurePage: React.FC = () => {
       !isReadOnlyView &&
       !isUsgOwnStructure &&
       Boolean(detail.createdBy) &&
-      detail.createdBy === user?.id;
+      detail.createdBy === user?.id &&
+      (detail.status === 'Draft' || detail.status === 'Revision Requested');
     const isOwnUsgEditable = isUsg && !isReadOnlyView && isUsgOwnStructure;
 
     // Header for Detail View
@@ -1225,17 +1195,6 @@ export const GovernmentStructurePage: React.FC = () => {
                 <span>Edit USG Structure</span>
               </Link>
             )}
-            {isUsg && !isReadOnlyView && !isUsgOwnStructure && detail.status === 'Received' && (
-              <button
-                type="button"
-                disabled={submittingAction}
-                onClick={handleStartReview}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[13px] font-medium hover:bg-[#0D2135] cursor-pointer"
-              >
-                <ArrowRight className="w-4 h-4" />
-                <span>Start Review</span>
-              </button>
-            )}
             {/* View Chart Board button - available for both LSG and USG when structure exists */}
             {detail.status !== 'Draft' && (
               <Link
@@ -1249,45 +1208,12 @@ export const GovernmentStructurePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Step Progress & Live Banner (Only for LSG structures that undergo USG verification) */}
-        {!isUsgOwnStructure && (
-          <ProgressSteps
-            steps={[...STRUCTURE_REVIEW_STEPS]}
-            currentStep={detail.status === 'Approved' ? 5 : currentStep}
-            onSelectStep={
-              isUsg && !isReadOnlyView && isUnderReview
-                ? (stepNum) => handleStepChange(stepNum as 1 | 2 | 3 | 4)
-                : undefined
-            }
-          />
-        )}
-
         {/* Shipment-style live tracking (mirrors the Submission tracker) */}
         {!isUsgOwnStructure && (
           <div className="bg-white rounded-[16px] hairline-border p-4 sm:p-5">
             <h3 className="text-[13px] font-semibold text-[#0D2135] mb-3">Live review tracking</h3>
             <SubmissionTracker
-              data={{
-                status:
-                  detail.status === 'Approved'
-                    ? 'approved'
-                    : detail.status === 'Rejected'
-                      ? 'denied'
-                      : detail.status === 'Revision Requested'
-                        ? 'under_decision'
-                        : detail.status === 'In Verification'
-                          ? 'under_review'
-                          : detail.status === 'Received'
-                            ? 'submitted'
-                            : 'pending',
-                postedAt: detail.createdAt,
-                submittedAt: detail.submittedAt,
-                reviewStartedAt: detail.reviewStartedAt,
-                decisionStartedAt: detail.reviewStartedAt,
-                decisionAt: detail.decidedAt,
-                closed: false,
-                note: detail.reviewerComment,
-              }}
+              data={trackerDataFor(detail)}
               perspective={isUsg && !isReadOnlyView ? 'usg' : 'lsg'}
             />
           </div>
@@ -1329,140 +1255,97 @@ export const GovernmentStructurePage: React.FC = () => {
 
         {/* Review Controls & Timeline */}
         <div className={`grid grid-cols-1 ${isUsgOwnStructure ? '' : 'lg:grid-cols-2'} gap-5`}>
-          {/* Left: Verification Checklist & USG Decision Panel (only for LSG structures) */}
+          {/* Left: USG decision panel (only for LSG structures) */}
           {!isUsgOwnStructure && (
             <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-serif-title text-[17px] font-semibold text-[#0D2135]">
-                  Verification Checklist &amp; Decision
-                </h3>
-                <span className="text-[11px] font-semibold text-[#A8822F]">
-                  Step {currentStep} of 4 · {STRUCTURE_REVIEW_STEPS[currentStep - 1]}
-                </span>
-              </div>
+              <h3 className="font-serif-title text-[17px] font-semibold text-[#0D2135]">
+                USG Decision
+              </h3>
 
-              <div className="space-y-2.5">
-                {detail.checklist.map((item) => (
-                  <label
-                    key={item.id}
-                    className={`flex items-start gap-3 p-3 rounded-[10px] hairline-border ${
-                      isUsg && !isReadOnlyView && !isDecided
-                        ? 'bg-[#FAFAF7] cursor-pointer hover:bg-[#F4F2EA]/60'
-                        : 'bg-[#FAFAF7]/60'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={item.checked}
-                      disabled={!isUsg || isReadOnlyView || isDecided}
-                      onChange={() => handleToggleChecklist(item.id)}
-                      className="mt-0.5 w-4 h-4 accent-[#16324F]"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-[#0D2135]">{item.label}</p>
-                      <p className="text-[11px] text-[#7D8EA1] mt-0.5">{item.hint}</p>
+              {isUsg && !isReadOnlyView ? (
+                isDecided ? (
+                  <div className="flex flex-col gap-3">
+                    <div className="bg-[#F4F2EA] rounded-[10px] p-3.5">
+                      <p className="text-[12px] text-[#4A6580]">
+                        Decision recorded as{' '}
+                        <strong className="text-[#0D2135]">{detail.status}</strong>
+                        {detail.decidedByName ? ` by ${detail.decidedByName}` : ''}.
+                      </p>
+                      {detail.reviewerComment && (
+                        <p className="text-[12px] text-[#16324F] mt-1">{detail.reviewerComment}</p>
+                      )}
                     </div>
-                  </label>
-                ))}
-              </div>
-
-              {isUsg && !isReadOnlyView && (
-              <div className="pt-3 border-t border-[rgba(22,50,79,0.08)] flex flex-col gap-3">
-                {isDecided ? (
-                  <div className="flex items-center justify-between gap-3 bg-[#F4F2EA] rounded-[10px] p-3.5">
-                    <div className="text-[12px] text-[#4A6580]">
-                      Decision recorded as{' '}
-                      <strong className="text-[#0D2135]">{detail.status}</strong>
-                      {detail.decidedByName ? ` by ${detail.decidedByName}` : ''}.
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {detail.status === 'Approved' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestUpdateTarget(detail.id);
+                            setRequestUpdateReason('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#F9EFE9] text-[#B8693A] text-[12px] font-semibold hover:bg-[#f2dfd3] cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Request Update</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setUndoOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[#0D2135] text-[12px] font-medium hover:bg-[#FAFAF7] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Undo Decision</span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setUndoOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[#0D2135] text-[12px] font-medium hover:bg-[#FAFAF7] cursor-pointer shrink-0"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Undo Decision</span>
-                    </button>
                   </div>
                 ) : (
                   <>
+                    <p className="text-[12px] text-[#4A6580]">
+                      Approving publishes this chart. Denying requires a reason the council will see.
+                    </p>
                     <div>
                       <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-                        USG Reviewer Note / Reason (required if declining or requesting revision)
+                        Reason (required to deny)
                       </label>
                       <textarea
-                        rows={2}
+                        rows={3}
                         value={reviewComment}
                         onChange={(e) => setReviewComment(e.target.value)}
-                        placeholder="Add verification notes, missing credential remarks, or approval remarks..."
+                        placeholder="Explain what is missing or wrong with this chart..."
                         className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
                       />
                     </div>
-
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        {currentStep > 1 && (
-                          <button
-                            type="button"
-                            disabled={submittingAction}
-                            onClick={() =>
-                              handleStepChange((currentStep - 1) as 1 | 2 | 3 | 4)
-                            }
-                            className="px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[12px] font-medium hover:bg-[#E7D3A1]/40 cursor-pointer"
-                          >
-                            Previous Step
-                          </button>
-                        )}
-                        {currentStep < 4 && (
-                          <button
-                            type="button"
-                            disabled={submittingAction}
-                            onClick={() =>
-                              handleStepChange((currentStep + 1) as 1 | 2 | 3 | 4)
-                            }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#E7D3A1]/50 text-[#0D2135] text-[12px] font-semibold hover:bg-[#E7D3A1] cursor-pointer"
-                          >
-                            <span>Advance to Step {currentStep + 1}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => handleDecision('Revision Requested')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#F9EFE9] text-[#B8693A] text-[12px] font-semibold hover:bg-[#f2dfd3] cursor-pointer"
-                        >
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          <span>Request Revision</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => handleDecision('Rejected')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-semibold hover:bg-[#f6d5d5] cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Decline</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => handleDecision('Approved')}
-                          className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[12px] font-semibold hover:bg-[#3f6448] cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Approve</span>
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-end gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={submittingAction || !reviewComment.trim()}
+                        onClick={() => handleDecision('Rejected')}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-semibold hover:bg-[#f6d5d5] disabled:opacity-50 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Deny</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingAction}
+                        onClick={() => handleDecision('Approved')}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[12px] font-semibold hover:bg-[#3f6448] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Approve</span>
+                      </button>
                     </div>
                   </>
-                )}
-              </div>
-            )}
-          </section>
+                )
+              ) : (
+                <p className="text-[12px] text-[#4A6580]">
+                  {isDecided
+                    ? `USG recorded this structure as ${detail.status}.`
+                    : 'Waiting for the USG office to approve or deny this structure.'}
+                </p>
+              )}
+            </section>
           )}
 
           {/* Right: Supporting Documents & Step Timeline */}
@@ -1559,6 +1442,44 @@ export const GovernmentStructurePage: React.FC = () => {
           </div>
         )}
 
+        {/* Request Update Modal */}
+        {requestUpdateTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/45 p-4">
+            <div className="bg-white rounded-[16px] hairline-border max-w-md w-full p-5 flex flex-col gap-4">
+              <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                Request an Update
+              </h3>
+              <p className="text-[13px] text-[#4A6580]">
+                The council will see this reason and can edit and resubmit the approved structure.
+              </p>
+              <textarea
+                rows={3}
+                value={requestUpdateReason}
+                onChange={(e) => setRequestUpdateReason(e.target.value)}
+                placeholder="What needs to be updated?"
+                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRequestUpdateTarget(null)}
+                  className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[13px] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingAction || !requestUpdateReason.trim()}
+                  onClick={handleRequestUpdate}
+                  className="px-4 py-2 rounded-[8px] bg-[#B8693A] text-white text-[13px] font-medium hover:bg-[#9d572f] disabled:opacity-50 cursor-pointer"
+                >
+                  Send Request
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
       </div>
     );
@@ -1631,7 +1552,7 @@ export const GovernmentStructurePage: React.FC = () => {
     },
     {
       key: 'step',
-      header: 'Step Progress & Duration',
+      header: 'Timeline',
       render: (row) => {
         const isUsgOwn = Boolean(row.isUsgStructure) || row.councilId === 'usg-sumacab';
         if (isUsgOwn) {
@@ -1647,14 +1568,20 @@ export const GovernmentStructurePage: React.FC = () => {
         return (
           <div className="flex flex-col">
             <span className="text-[12px] font-semibold text-[#0D2135]">
-              {row.status === 'Draft'
-                ? 'Not submitted'
-                : `Step ${row.reviewStep || 1}/4 · ${STRUCTURE_REVIEW_STEPS[(row.reviewStep || 1) - 1]}`}
+              {row.status === 'Draft' ? 'Not submitted' : row.status}
             </span>
             <span className="text-[11px] text-[#7D8EA1] tabular-nums">
               {row.status === 'Draft'
                 ? 'Draft'
-                : `Elapsed: ${formatDuration(row.reviewStartedAt || row.submittedAt || row.createdAt, row.decidedAt)}`}
+                : row.decidedAt
+                  ? `Decided in ${formatDuration(
+                      row.reviewStartedAt || row.submittedAt || row.createdAt,
+                      row.decidedAt
+                    )}`
+                  : `Submitted ${formatDuration(
+                      row.submittedAt || row.createdAt,
+                      new Date().toISOString()
+                    )} ago`}
             </span>
           </div>
         );
@@ -1674,7 +1601,10 @@ export const GovernmentStructurePage: React.FC = () => {
         const isOwnDraft = Boolean(row.createdBy) && row.createdBy === user?.id && !isUsgOwn;
         const canEditRow =
           (isUsg && !isReadOnlyView && isUsgOwn) ||
-          (isLsg && !isReadOnlyView && isOwnDraft);
+          (isLsg &&
+            !isReadOnlyView &&
+            isOwnDraft &&
+            (row.status === 'Draft' || row.status === 'Revision Requested'));
         return (
           <div className="flex items-center justify-end gap-2">
             {canEditRow && (
@@ -1686,7 +1616,7 @@ export const GovernmentStructurePage: React.FC = () => {
                 {row.status === 'Draft' ? 'Edit' : 'Edit & Update'}
               </Link>
             )}
-            {isLsg && !isReadOnlyView && isOwnDraft && row.status === 'Draft' && (
+            {isLsg && !isReadOnlyView && isOwnDraft && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -1729,7 +1659,7 @@ export const GovernmentStructurePage: React.FC = () => {
           </h2>
           <p className="text-[13px] text-[#4A6580]">
             {isUsg
-              ? 'Publish USG’s own executive structure directly and inspect LSG charts through the 4-step approval workflow.'
+              ? 'Publish USG’s own executive structure directly, then review LSG charts with approve or deny.'
               : 'Build or update your council’s hierarchical officer boxes (with branch branches & portraits) and track live USG approval steps.'}
           </p>
         </div>
@@ -1737,14 +1667,16 @@ export const GovernmentStructurePage: React.FC = () => {
           <Link
             to="/app/government-structure/new"
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] text-white text-[13px] font-medium hover:bg-[#0D2135] shrink-0 ${
-              hasApprovedStructure ? 'bg-[#CED6E0] cursor-not-allowed' : 'bg-[#16324F]'
+              hasOpenStructure ? 'bg-[#CED6E0] cursor-not-allowed' : 'bg-[#16324F]'
             }`}
             onClick={(e) => {
-              if (hasApprovedStructure) {
+              if (hasOpenStructure) {
                 e.preventDefault();
                 pushToast(
-                  'Cannot create new structure',
-                  'You already have an approved structure. Delete it first to create a new one.',
+                  'You already have a structure',
+                  isUsg
+                    ? 'Edit your USG structure instead. Delete it first if you want to start over.'
+                    : 'Delete your existing submission first before creating a new one.',
                   'error'
                 );
               }
@@ -1760,55 +1692,205 @@ export const GovernmentStructurePage: React.FC = () => {
 
       {isUsg && <SummaryStrip items={summaryItems} />}
 
-      {isUsg && approvalStructures.length > 0 && (
-        <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-            <div>
-              <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
-                Live review tracking
-              </h3>
-              <p className="text-[12px] text-[#4A6580]">
-                Watch each LSG submission move through the 4-step USG review without leaving this page.
-              </p>
-            </div>
-            <select
-              value={trackedStructure?.id ?? ''}
-              onChange={(e) => setTrackedStructureId(e.target.value)}
-              className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135] max-w-full sm:max-w-[320px]"
-              aria-label="Choose a structure to track"
-            >
-              {approvalStructures.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {councilNameMap.get(s.councilId) || s.title} — {s.status}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {trackedStructure && (
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-medium text-[#0D2135]">
-                    {trackedStructure.title}
-                  </span>
-                  <StatusPill status={trackedStructure.status} />
-                  <span className="text-[11px] text-[#7D8EA1]">
-                    {councilNameMap.get(trackedStructure.councilId) || trackedStructure.councilId}
-                  </span>
-                </div>
-                <Link
-                  to={`/app/government-structure/${trackedStructure.id}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Open review</span>
-                </Link>
+      {isUsg && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* USG's own structure: same card as LSG's, but editable. */}
+          <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#A8822F]" />
+                <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                  Your USG Structure
+                </h3>
               </div>
-              <SubmissionTracker data={trackerDataFor(trackedStructure)} />
+              {myUsgStructure ? (
+                <StatusPill status={myUsgStructure.status} />
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#EAF2EC] text-[#4F7A5A] text-[11px] font-semibold">
+                  Official
+                </span>
+              )}
             </div>
-          )}
-        </section>
+
+            {myUsgStructure ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[#0D2135]">
+                    {myUsgStructure.title}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/app/government-structure/${myUsgStructure.id}/chart-board`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[#16324F] text-[12px] font-medium hover:bg-[#F4F2EA]"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>View Board</span>
+                    </Link>
+                    {!isReadOnlyView && (
+                      <Link
+                        to={`/app/government-structure/${myUsgStructure.id}/edit`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
+                      >
+                        <span>Edit Structure</span>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+                <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden">
+                  <OrgChartTree
+                    rootNode={myUsgStructure.rootNode}
+                    editable={false}
+                    fit
+                    fitHeight={240}
+                  />
+                </div>
+                <p className="text-[11px] text-[#7D8EA1]">
+                  Published directly — no verification needed. Edits go live immediately.
+                </p>
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#FAFAF7] rounded-[12px] hairline-border border-dashed">
+                <Network className="w-10 h-10 text-[#CED6E0] mb-3" />
+                <p className="text-[13px] text-[#4A6580] mb-4">No USG government structure yet.</p>
+                {!isReadOnlyView && (
+                  <Link
+                    to="/app/government-structure/new"
+                    className="px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[13px] font-medium hover:bg-[#0D2135]"
+                  >
+                    Build USG Structure
+                  </Link>
+                )}
+              </div>
+            )}
+          </section>
+          {/* LSG submission review: chart + tracker + approve/deny inline. */}
+          <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5 text-[#16324F]" />
+              <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                LSG Submission Review
+              </h3>
+            </div>
+            {approvalStructures.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#FAFAF7] rounded-[12px] hairline-border border-dashed">
+                <Network className="w-10 h-10 text-[#CED6E0] mb-3" />
+                <p className="text-[13px] text-[#4A6580]">No LSG submissions to review yet.</p>
+              </div>
+            ) : (
+              <>
+                <select
+                  value={trackedStructure?.id ?? ''}
+                  onChange={(e) => setTrackedStructureId(e.target.value)}
+                  className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135] w-full"
+                  aria-label="Choose an LSG submission to review"
+                >
+                  {approvalStructures.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {councilNameMap.get(s.councilId) || s.title} — {s.status}
+                    </option>
+                  ))}
+                </select>
+                {trackedStructure && (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-medium text-[#0D2135]">
+                          {trackedStructure.title}
+                        </span>
+                        <StatusPill status={trackedStructure.status} />
+                        <span className="text-[11px] text-[#7D8EA1]">
+                          {councilNameMap.get(trackedStructure.councilId) ||
+                            trackedStructure.councilId}
+                        </span>
+                      </div>
+                      <Link
+                        to={`/app/government-structure/${trackedStructure.id}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Open review</span>
+                      </Link>
+                    </div>
+                    <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden">
+                      <OrgChartTree
+                        rootNode={trackedStructure.rootNode}
+                        editable={false}
+                        fit
+                        fitHeight={200}
+                      />
+                    </div>
+                    <SubmissionTracker
+                      data={trackerDataFor(trackedStructure)}
+                      perspective="usg"
+                    />
+                    {trackedStructure.status === 'Received' ||
+                    trackedStructure.status === 'In Verification' ? (
+                      <div className="flex flex-col gap-2 pt-3 border-t border-[rgba(22,50,79,0.08)]">
+                        <textarea
+                          rows={2}
+                          value={reviewComment}
+                          onChange={(e) => setReviewComment(e.target.value)}
+                          placeholder="Reason (required to deny)..."
+                          className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={submittingAction || !reviewComment.trim()}
+                            onClick={() => handleOverviewDecision('Rejected')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-semibold hover:bg-[#f6d5d5] disabled:opacity-50 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Deny</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={() => handleOverviewDecision('Approved')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[12px] font-semibold hover:bg-[#3f6448] disabled:opacity-50 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : trackedStructure.status === 'Approved' ? (
+                      <div className="flex flex-col gap-2 pt-3 border-t border-[rgba(22,50,79,0.08)]">
+                        <p className="text-[12px] text-[#4A6580]">
+                          Need changes after approval? Send the council a reason and they can resubmit.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestUpdateTarget(trackedStructure.id);
+                            setRequestUpdateReason('');
+                          }}
+                          className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#F9EFE9] text-[#B8693A] text-[12px] font-semibold hover:bg-[#f2dfd3] cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Request Update</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="pt-3 border-t border-[rgba(22,50,79,0.08)]">
+                        <p className="text-[12px] text-[#4A6580]">
+                          {trackedStructure.status === 'Revision Requested'
+                            ? 'Waiting for the council to edit and resubmit.'
+                            : 'This submission was denied.'}
+                        </p>
+                        {trackedStructure.reviewerComment && (
+                          <p className="text-[12px] text-[#16324F] mt-1">
+                            {trackedStructure.reviewerComment}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
       )}
 
       {isLsg && (
@@ -1892,6 +1974,20 @@ export const GovernmentStructurePage: React.FC = () => {
                           <span>View Chart Board</span>
                         </Link>
                       )}
+                      {(myCouncilStructure.status === 'Draft' ||
+                        myCouncilStructure.status === 'Revision Requested') &&
+                        !isReadOnlyView && (
+                          <Link
+                            to={`/app/government-structure/${myCouncilStructure.id}/edit`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135] cursor-pointer"
+                          >
+                            <span>
+                              {myCouncilStructure.status === 'Revision Requested'
+                                ? 'Edit & Resubmit'
+                                : 'Edit Draft'}
+                            </span>
+                          </Link>
+                        )}
                       <button
                         type="button"
                         onClick={() => navigate(`/app/government-structure/${myCouncilStructure.id}`)}
@@ -1902,9 +1998,33 @@ export const GovernmentStructurePage: React.FC = () => {
                     </div>
                   </div>
                   <SubmissionTracker data={trackerDataFor(myCouncilStructure)} />
+                  {myCouncilStructure.status === 'Revision Requested' && (
+                    <div className="rounded-[10px] bg-[#F9EFE9] p-3">
+                      <p className="text-[12px] font-semibold text-[#0D2135]">
+                        USG requested an update
+                      </p>
+                      {myCouncilStructure.reviewerComment && (
+                        <p className="text-[12px] text-[#16324F] mt-0.5">
+                          {myCouncilStructure.reviewerComment}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {myCouncilStructure.status === 'Rejected' && (
+                    <div className="rounded-[10px] bg-[#FBEAEA] p-3">
+                      <p className="text-[12px] font-semibold text-[#0D2135]">USG denied this structure</p>
+                      {myCouncilStructure.reviewerComment && (
+                        <p className="text-[12px] text-[#16324F] mt-0.5">
+                          {myCouncilStructure.reviewerComment}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-[#7D8EA1] mt-1">
+                        Delete this structure to start a new submission.
+                      </p>
+                    </div>
+                  )}
                 </div>
-                {/* Delete button for approved structure to allow new creation */}
-                {myCouncilStructure.status === 'Approved' && !isReadOnlyView && (
+                {!isReadOnlyView && (
                   <div className="pt-3 border-t border-[rgba(22,50,79,0.08)]">
                     <button
                       type="button"
@@ -1987,11 +2107,48 @@ export const GovernmentStructurePage: React.FC = () => {
         </>
       )}
 
+      {requestUpdateTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/45 p-4">
+          <div className="bg-white rounded-[16px] hairline-border max-w-md w-full p-5 flex flex-col gap-4">
+            <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+              Request an Update
+            </h3>
+            <p className="text-[13px] text-[#4A6580]">
+              The council will see this reason and can edit and resubmit the approved structure.
+            </p>
+            <textarea
+              rows={3}
+              value={requestUpdateReason}
+              onChange={(e) => setRequestUpdateReason(e.target.value)}
+              placeholder="What needs to be updated?"
+              className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRequestUpdateTarget(null)}
+                className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[13px] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingAction || !requestUpdateReason.trim()}
+                onClick={handleRequestUpdate}
+                className="px-4 py-2 rounded-[8px] bg-[#B8693A] text-white text-[13px] font-medium hover:bg-[#9d572f] disabled:opacity-50 cursor-pointer"
+              >
+                Send Request
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         open={Boolean(deleteDraftId)}
-        title="Delete structure draft?"
-        message="This draft organizational chart will be permanently removed."
-        confirmLabel="Delete draft"
+        title="Delete this structure?"
+        message="This organizational chart will be permanently removed. You can create a new one afterwards."
+        confirmLabel="Delete structure"
         destructive
         onConfirm={handleDeleteDraft}
         onCancel={() => setDeleteDraftId(null)}

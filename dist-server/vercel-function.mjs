@@ -8346,8 +8346,8 @@ async function resolveStructureUnitId(account) {
   return rows[0]?.id ?? null;
 }
 var STRUCTURE_ROW_SELECT = `
-  SELECT s.id, s.unit_id, s.author_kind, s.status, s.revision, s.template_key,
-         s.term_label, s.starts_on, s.ends_on, s.document, s.note,
+  SELECT s.id, s.unit_id, s.author_kind, s.created_by, s.status, s.revision,
+         s.template_key, s.term_label, s.starts_on, s.ends_on, s.document, s.note,
          s.submitted_by, s.submitted_at, s.decided_by, s.decided_at,
          s.decision_remark, s.renews_id, s.created_at, s.updated_at,
          gu.name as unit_name, gu.unit_type as unit_type,
@@ -8534,16 +8534,19 @@ function registerStructureRoutes(app) {
       }
       const isLsg = account.accountKind === "lsg";
       if (isLsg && account.unitId) {
-        const existingApproved = await query(
-          `SELECT id FROM smartgov.gov_structures
-           WHERE organization_id = $1 AND unit_id = $2 AND status = 'approved'
+        const existingActive = await query(
+          `SELECT id, status FROM smartgov.gov_structures
+           WHERE organization_id = $1 AND unit_id = $2
+             AND status in ('draft','submitted','returned','approved')
            LIMIT 1`,
           [account.organizationId, account.unitId]
         );
-        if (existingApproved.length > 0) {
+        if (existingActive.length > 0) {
+          const status = String(existingActive[0].status || "").toLowerCase();
+          const label = status === "approved" ? "an approved Government Structure" : status === "submitted" ? "a submitted Government Structure" : status === "returned" ? "a Government Structure waiting for revision" : "a Government Structure draft";
           return {
             ok: false,
-            message: "You already have an approved Government Structure. Delete it first to create a new one.",
+            message: `You already have ${label}. Delete it first to create a new one.`,
             status: 400
           };
         }
@@ -8551,6 +8554,22 @@ function registerStructureRoutes(app) {
       const unitId = await resolveStructureUnitId(account);
       if (!unitId) {
         return { ok: false, message: "No unit available for this account.", status: 400 };
+      }
+      if (!isLsg) {
+        const existingUsg = await query(
+          `SELECT id FROM smartgov.gov_structures
+           WHERE organization_id = $1 AND unit_id = $2
+             AND status in ('draft','submitted','returned','approved')
+           LIMIT 1`,
+          [account.organizationId, unitId]
+        );
+        if (existingUsg.length > 0) {
+          return {
+            ok: false,
+            message: "You already have a USG Government Structure. Edit it instead.",
+            status: 400
+          };
+        }
       }
       const { startsOn, endsOn } = parseStructureYearRange(academicYear);
       const document = buildStructureDocument(
@@ -8569,6 +8588,15 @@ function registerStructureRoutes(app) {
           p_ends_on: endsOn,
           p_document: document,
           p_note: summary || ""
+        }).catch((error) => {
+          if (error?.code === "23505") {
+            return {
+              ok: false,
+              reason: "conflict",
+              detail: "You already have a Government Structure in progress. Delete it first to create a new one."
+            };
+          }
+          throw error;
         });
         if (!result.ok) {
           return {
@@ -8635,6 +8663,63 @@ function registerStructureRoutes(app) {
       );
       const shouldSubmit = toBool(submitUpdate);
       try {
+        if (isUsgSideAccount(account, role) && isUsgStructureRow(accessRow)) {
+          const saved = await callRpc("save_structure_draft_v2", {
+            p_session_token: token,
+            p_unit_id: existingUnitId,
+            p_template_key: "",
+            p_term_label: title || "",
+            p_starts_on: startsOn,
+            p_ends_on: endsOn,
+            p_document: document,
+            p_note: updateNote || summary || "",
+            p_expected_updated_at: null
+          });
+          if (!saved.ok) {
+            return {
+              ok: false,
+              message: saved.detail || saved.reason || "Failed to update structure.",
+              status: 400
+            };
+          }
+          const savedId = String(saved.structureId ?? "");
+          if (savedId && savedId !== req.params.id) {
+            await query(
+              `UPDATE smartgov.gov_structures t
+                  SET template_key = d.template_key,
+                      term_label = d.term_label,
+                      starts_on = d.starts_on,
+                      ends_on = d.ends_on,
+                      document = d.document,
+                      note = d.note,
+                      revision = t.revision + 1,
+                      status = 'approved',
+                      updated_at = now()
+                 FROM smartgov.gov_structures d
+                WHERE t.id = $1 AND d.id = $2`,
+              [req.params.id, savedId]
+            );
+            await query(`DELETE FROM smartgov.gov_structures WHERE id = $1`, [savedId]);
+          } else {
+            const submitted = await callRpc("submit_structure", {
+              p_session_token: token,
+              p_structure_id: req.params.id,
+              p_note: ""
+            });
+            if (!submitted.ok) {
+              return {
+                ok: false,
+                message: submitted.detail || submitted.reason || "Failed to publish structure.",
+                status: 400
+              };
+            }
+          }
+          const published = await readStructure(account.organizationId, req.params.id);
+          if (!published) {
+            return { ok: false, message: "Updated but could not retrieve structure.", status: 500 };
+          }
+          return { ok: true, data: { structure: published } };
+        }
         const result = await callRpc("save_structure_draft_v2", {
           p_session_token: token,
           p_unit_id: existingUnitId,
@@ -8844,6 +8929,88 @@ function registerStructureRoutes(app) {
         return { ok: true, data: { structure: structure ?? { id: req.params.id, status: decision } } };
       } catch {
         return { ok: false, message: "Failed to review structure.", status: 500 };
+      }
+    });
+  });
+  app.post("/api/structures/:id/request-update", async (req, res) => {
+    await authedHandler(req, res, async (token, account, role) => {
+      const body = await readBody2(req);
+      const { reason } = body;
+      const remark = String(reason ?? "").trim();
+      if (!remark) {
+        return { ok: false, message: "A reason is required to request an update.", status: 400 };
+      }
+      if (!isUsgSideAccount(account, role)) {
+        return {
+          ok: false,
+          message: "Only the university office can request an update.",
+          status: 403
+        };
+      }
+      try {
+        const rows = await query(
+          `SELECT s.id, s.status, s.created_by, s.author_kind, s.unit_id, gu.unit_type
+             FROM smartgov.gov_structures s
+             LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
+            WHERE s.id = $1 AND s.organization_id = $2`,
+          [req.params.id, account.organizationId]
+        );
+        if (rows.length === 0) {
+          return { ok: false, message: "Structure not found.", status: 404 };
+        }
+        const structure = rows[0];
+        if (isUsgStructureRow(structure)) {
+          return {
+            ok: false,
+            message: "Edit the USG structure directly instead of requesting an update.",
+            status: 400
+          };
+        }
+        if (String(structure.status ?? "").toLowerCase() !== "approved") {
+          return {
+            ok: false,
+            message: "Only an approved structure can be sent back for an update.",
+            status: 400
+          };
+        }
+        if (structure.created_by === account.id) {
+          return {
+            ok: false,
+            message: "You cannot request an update on your own submission.",
+            status: 400
+          };
+        }
+        try {
+          await query(
+            `UPDATE smartgov.gov_structures
+                SET status = 'returned',
+                    decided_by = $3,
+                    decided_at = now(),
+                    decision_remark = left($4, 2000),
+                    updated_at = now()
+              WHERE id = $1 AND organization_id = $2 AND status = 'approved'`,
+            [req.params.id, account.organizationId, account.id, remark]
+          );
+        } catch (error) {
+          if (error?.code === "23505") {
+            return {
+              ok: false,
+              message: "This council already has another structure in progress. Resolve or delete that one first.",
+              status: 400
+            };
+          }
+          throw error;
+        }
+        const updated = await readStructure(account.organizationId, req.params.id);
+        return {
+          ok: true,
+          data: {
+            structure: updated ?? { id: req.params.id, status: "Revision Requested" }
+          }
+        };
+      } catch (error) {
+        console.error("[structure request-update] error:", error);
+        return { ok: false, message: "Failed to request an update.", status: 500 };
       }
     });
   });

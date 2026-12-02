@@ -183,16 +183,16 @@ export function buildUsgNodes(data: TrackerData): Node[] {
     },
     {
       key: "checking",
-      label: "Checking",
+      label: "Review",
       icon: Eye,
       state: checked ? (inDecision || decided ? "done" : "current") : "pending",
       at: data.reviewStartedAt ?? null,
       detail: checked
         ? inDecision || decided
-          ? `You checked it in ${span(data.reviewStartedAt, data.decisionStartedAt ?? data.decisionAt)}`
-          : `You have been checking for ${span(data.reviewStartedAt)}`
+          ? `Reviewed in ${span(data.reviewStartedAt, data.decisionStartedAt ?? data.decisionAt)}`
+          : `You have been reviewing for ${span(data.reviewStartedAt)}`
         : turnedIn
-          ? "You have not checked this yet"
+          ? "Waiting for your review"
           : "Not started",
     },
     {
