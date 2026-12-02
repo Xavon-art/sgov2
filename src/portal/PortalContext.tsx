@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useEffectEvent,
   useMemo,
   useState,
   type ReactNode,
@@ -123,7 +122,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [viewingCouncilId, setViewingCouncilId] = useState<string | null>(null);
   const [palette, setPaletteState] = useState<Palette>("navy");
 
-  const load = useEffectEvent(async () => {
+  const load = useCallback(async () => {
     try {
       const response = await fetch("/api/portal/session", { cache: "no-store" });
       const payload = await response.json();
@@ -140,14 +139,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  });
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void load();
     }, 0);
     return () => clearTimeout(timer);
-  }, [pollTick]);
+  }, [load, pollTick]);
 
   useEffect(() => {
     void (async () => {

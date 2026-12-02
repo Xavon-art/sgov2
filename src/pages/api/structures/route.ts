@@ -220,7 +220,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, message: messageFor(saved.reason) }, { status: 400 });
     }
 
-    if (submitNow || isUsg) {
+    // USG: auto-approve; LSG: submit for USG review (same flow as submissions page)
+    const isLsg = account.accountKind === "lsg";
+    const shouldSubmit = submitNow || isUsg || isLsg;
+
+    if (shouldSubmit) {
       const submitted = await callRpc<RpcResult>("submit_structure", {
         p_session_token: token,
         p_structure_id: saved.structureId,

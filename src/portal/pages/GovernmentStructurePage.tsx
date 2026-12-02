@@ -233,6 +233,19 @@ export const GovernmentStructurePage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [isEditorView, isDetailView, isChartBoardView, id, loadDetail, loadList]);
 
+  // Realtime: a "structure" signal means the USG advanced or decided a review
+  // (or an LSG submitted one). Reload the visible record so the tracker and
+  // the status pill reflect the new state without a manual refresh.
+  useRealtimeSignals(
+    user?.id || null,
+    ['structure'],
+    () => {
+      if (isEditorView) return;
+      if ((isDetailView || isChartBoardView) && id) void loadDetail(id);
+      else void loadList();
+    }
+  );
+
   const councilNameMap = useMemo(() => {
     const map = new Map<string, string>();
     councils.forEach((c) => map.set(c.id, c.shortName));
@@ -741,8 +754,6 @@ export const GovernmentStructurePage: React.FC = () => {
               <span>
                 {isUsg
                   ? 'Publish USG Structure'
-                  : editingStatus === 'Revision Requested'
-                  ? 'Save & Resubmit to USG'
                   : isEditingLiveLsg
                   ? 'Update & Submit for USG Approval'
                   : 'Submit to USG'}
@@ -792,13 +803,13 @@ export const GovernmentStructurePage: React.FC = () => {
           {(isEditingLiveLsg || isUsg) && isEditMode && (
             <div className="md:col-span-3">
               <label className="block text-[12px] font-semibold text-[#0D2135] mb-1.5">
-                Summary of Changes (for {isUsg ? 'Timeline Log' : 'USG Approval Notification'})
+                Summary of Changes ({isUsg ? 'Timeline Log' : 'USG Approval Notification'})
               </label>
               <input
                 type="text"
                 value={updateNote}
                 onChange={(e) => setUpdateNote(e.target.value)}
-                placeholder="e.g., Appointed new Committee Head on Student Welfare and updated term end date."
+                placeholder={isUsg ? 'e.g., Appointed new Committee Head on Student Welfare and updated term end date.' : 'e.g., Appointed new Committee Head on Student Welfare and updated term end date.'}
                 className="w-full h-10 px-3.5 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
               />
             </div>
