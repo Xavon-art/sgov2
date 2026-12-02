@@ -370,7 +370,6 @@ export const BudgetPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string>("");
-  const [filter, setFilter] = useState<"pending" | "all" | "approved" | "rejected">("pending");
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"overview" | "action">("overview");
   const [requestStep, setRequestStep] = useState(1);
@@ -450,13 +449,6 @@ export const BudgetPage: React.FC = () => {
     () => budgets.filter((item) => item.status === "under_review" || item.status === "submitted" || item.status === "returned"),
     [budgets],
   );
-
-  const visibleRequests = useMemo(() => {
-    if (filter === "all") return budgets;
-    if (filter === "pending") return pending;
-    if (filter === "approved") return budgets.filter((item) => item.status === "approved");
-    return budgets.filter((item) => item.status === "rejected" || item.status === "declined");
-  }, [budgets, filter, pending]);
 
   const sortedRequests = useMemo(() => {
     const rank = (item: BudgetRow) => {
@@ -940,7 +932,7 @@ export const BudgetPage: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div data-tour="budget-requests" className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 bg-white hairline-border rounded-[12px] p-1.5">
               <TabButton
                 active={tab === "overview"}
@@ -1134,186 +1126,6 @@ export const BudgetPage: React.FC = () => {
                 </section>
               </div>
 
-              <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-                <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
-                  <div>
-                    <h2 className="text-[15px] font-semibold text-[#0D2135]">Council allocations</h2>
-                    <p className="text-[11px] text-[#7D8EA1]">How the pool is divided across councils.</p>
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px]">
-                    <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
-                      <tr>
-                        <th className="text-left font-semibold px-5 py-2.5">Council</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Allocated</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Committed</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Spent</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Remaining</th>
-                        <th className="text-right font-semibold px-5 py-2.5">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {allocatableUnits.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="px-5 py-8 text-center text-[#7D8EA1]">
-                            No councils are available to allocate yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        allocatableUnits.map((unit) => (
-                          <tr key={unit.unitId} className="border-t border-[rgba(22,50,79,0.06)]">
-                            <td className="px-5 py-3">
-                              <p className="font-semibold text-[#0D2135]">{unit.unitName ?? unit.campusName ?? "Council"}</p>
-                              <p className="text-[11px] text-[#7D8EA1]">
-                                {[unit.campusName, unit.unitType].filter(Boolean).join(" · ") || "—"}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums text-[#0D2135]">{formatPhp(unit.allocated)}</td>
-                            <td className="px-3 py-3 text-right tabular-nums text-[#4A6580]">{formatPhp(unit.committed)}</td>
-                            <td className="px-3 py-3 text-right tabular-nums text-[#4A6580]">{formatPhp(unit.spent)}</td>
-                            <td className="px-3 py-3 text-right tabular-nums font-semibold text-[#4F7A5A]">
-                              {formatPhp(unit.remainingAllocation)}
-                            </td>
-                            <td className="px-5 py-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => openAllocation(unit)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
-                              >
-                                <Pencil className="w-3 h-3" />
-                                Allocate
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section data-tour="budget-requests" className="bg-white rounded-[16px] hairline-border overflow-hidden">
-                <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
-                  <div>
-                    <h2 className="text-[15px] font-semibold text-[#0D2135]">Budget requests</h2>
-                    <p className="text-[11px] text-[#7D8EA1]">
-                      {pending.length} waiting for your decision.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        ["pending", `Pending (${pending.length})`],
-                        ["all", `All (${budgets.length})`],
-                        ["approved", "Approved"],
-                        ["rejected", "Rejected"],
-                      ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => setFilter(value)}
-                        className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-semibold ${
-                          filter === value
-                            ? "bg-[#E7D3A1] text-[#0D2135]"
-                            : "text-[#4A6580] hover:bg-[#16324F]/5"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px]">
-                    <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
-                      <tr>
-                        <th className="text-left font-semibold px-5 py-2.5">Request</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Council</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Event</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Requested</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Status</th>
-                        <th className="text-right font-semibold px-5 py-2.5">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleRequests.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
-                            Nothing here yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        visibleRequests.map((budget) => (
-                          <tr key={budget.id} className="border-t border-[rgba(22,50,79,0.06)] align-top">
-                            <td className="px-5 py-3">
-                              <p className="font-semibold text-[#0D2135]">{budget.title}</p>
-                              <p className="text-[11px] text-[#7D8EA1]">
-                                Filed {formatDate(budget.createdAt)}
-                                {budget.decisionRemark ? ` · ${budget.decisionRemark}` : ""}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3 text-[#4A6580]">{budget.unitName ?? "—"}</td>
-                            <td className="px-3 py-3 text-[#4A6580]">
-                              {budget.eventId ? (
-                                <span title={`Event ${budget.eventId}`}>
-                                  {budget.eventTitle ?? "Linked event"}
-                                </span>
-                              ) : (
-                                "—"
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
-                            <td className="px-3 py-3 text-right tabular-nums">
-                              {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
-                            </td>
-                            <td className="px-3 py-3">
-                              <StatusPill status={pillFor(budget.status)} />
-                            </td>
-                            <td className="px-5 py-3">
-                              {budget.status === "under_review" ||
-                              budget.status === "submitted" ||
-                              budget.status === "returned" ? (
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => openDecision(budget, "approved")}
-                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[8px] bg-[#EAF2EC] text-[11px] font-semibold text-[#4F7A5A] hover:bg-[#DCEBDF]"
-                                  >
-                                    <Check className="w-3 h-3" />
-                                    Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openDecision(budget, "returned")}
-                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
-                                  >
-                                    Return
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openDecision(budget, "rejected")}
-                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[11px] font-semibold text-[#A64545] hover:bg-[#F7DADA]"
-                                  >
-                                    <X className="w-3 h-3" />
-                                    Reject
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="block text-right text-[11px] text-[#7D8EA1]">
-                                  {budget.status === "approved" ? "Decided" : "Closed"}
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
             </>
           ) : (
             <>
@@ -1374,120 +1186,6 @@ export const BudgetPage: React.FC = () => {
                 </section>
               </div>
 
-              <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-                <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
-                  <div>
-                    <h2 className="text-[15px] font-semibold text-[#0D2135]">My requests</h2>
-                    <p className="text-[11px] text-[#7D8EA1]">Everything your council has filed this period.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openRequest}
-                    disabled={!periodOpen}
-                    title={!periodOpen ? "The budget period is closed or outside its window." : undefined}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#E7D3A1] disabled:opacity-50 text-[#0D2135] text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    New request
-                  </button>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px]">
-                    <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
-                      <tr>
-                        <th className="text-left font-semibold px-5 py-2.5">Request</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Event</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Requested</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Spent</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Status</th>
-                        <th className="text-right font-semibold px-5 py-2.5">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {budgets.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
-                            No requests yet. File one to get started.
-                          </td>
-                        </tr>
-                      ) : (
-                        budgets.map((budget) => (
-                          <tr key={budget.id} className="border-t border-[rgba(22,50,79,0.06)] align-top">
-                            <td className="px-5 py-3">
-                              <p className="font-semibold text-[#0D2135]">{budget.title}</p>
-                              <p className="text-[11px] text-[#7D8EA1]">
-                                Filed {formatDate(budget.createdAt)}
-                                {budget.decisionRemark ? ` · ${budget.decisionRemark}` : ""}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3 text-[#4A6580]">
-                              {budget.eventId ? (
-                                <span title={`Event ${budget.eventId}`}>
-                                  {budget.eventTitle ?? "Linked event"}
-                                </span>
-                              ) : (
-                                "—"
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
-                            <td className="px-3 py-3 text-right tabular-nums">
-                              {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.spent ?? 0)}</td>
-                            <td className="px-3 py-3">
-                              <StatusPill status={pillFor(budget.status)} />
-                            </td>
-                            <td className="px-5 py-3 text-right">
-                              {budget.status === "approved" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openExpense(budget)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
-                                >
-                                  <Receipt className="w-3 h-3" />
-                                  Record expense
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-[#7D8EA1]">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-                <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
-                  <h2 className="text-[15px] font-semibold text-[#0D2135]">Recorded expenses</h2>
-                  <p className="text-[11px] text-[#7D8EA1]">Spending logged against approved requests.</p>
-                </div>
-                {expenses.length === 0 ? (
-                  <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">
-                    No expenses recorded yet.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
-                    {expenses.map((expense) => (
-                      <li key={expense.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-[12px] font-semibold text-[#0D2135]">{expense.description}</p>
-                          <p className="text-[11px] text-[#7D8EA1]">
-                            {formatDate(expense.recordedAt)}
-                            {expense.recordedBy ? ` · ${expense.recordedBy}` : ""}
-                          </p>
-                        </div>
-                        <span className="text-[13px] font-semibold tabular-nums text-[#A64545]">
-                          −{formatPhp(expense.amount)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
             </>
           )}
           </>
@@ -1692,7 +1390,9 @@ export const BudgetPage: React.FC = () => {
                 )}
               </section>
             </div>
-          ) : requestForm ? (
+          ) : (
+            <>
+          {requestForm ? (
             <form
               onSubmit={submitRequest}
               className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4"
@@ -1878,8 +1578,8 @@ export const BudgetPage: React.FC = () => {
                     </p>
                   </div>
                   <p className="text-[11px] text-[#7D8EA1]">
-                    Once filed, this goes to USG for review. You can follow its progress on the
-                    Budget Overview tab.
+                    Once filed, this goes to USG for review. You can follow its progress in this
+                    tab.
                   </p>
                 </div>
               )}
@@ -1950,6 +1650,111 @@ export const BudgetPage: React.FC = () => {
                 <Plus className="w-4 h-4" /> Start request
               </button>
             </section>
+          )}
+
+          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
+              <h2 className="text-[15px] font-semibold text-[#0D2135]">My requests</h2>
+              <p className="text-[11px] text-[#7D8EA1]">Everything your council has filed this period.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12px]">
+                <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
+                  <tr>
+                    <th className="text-left font-semibold px-5 py-2.5">Request</th>
+                    <th className="text-left font-semibold px-3 py-2.5">Event</th>
+                    <th className="text-right font-semibold px-3 py-2.5">Requested</th>
+                    <th className="text-right font-semibold px-3 py-2.5">Approved</th>
+                    <th className="text-right font-semibold px-3 py-2.5">Spent</th>
+                    <th className="text-left font-semibold px-3 py-2.5">Status</th>
+                    <th className="text-right font-semibold px-5 py-2.5">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {budgets.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
+                        No requests yet. File one to get started.
+                      </td>
+                    </tr>
+                  ) : (
+                    budgets.map((budget) => (
+                      <tr key={budget.id} className="border-t border-[rgba(22,50,79,0.06)] align-top">
+                        <td className="px-5 py-3">
+                          <p className="font-semibold text-[#0D2135]">{budget.title}</p>
+                          <p className="text-[11px] text-[#7D8EA1]">
+                            Filed {formatDate(budget.createdAt)}
+                            {budget.decisionRemark ? ` · ${budget.decisionRemark}` : ""}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3 text-[#4A6580]">
+                          {budget.eventId ? (
+                            <span title={`Event ${budget.eventId}`}>
+                              {budget.eventTitle ?? "Linked event"}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.spent ?? 0)}</td>
+                        <td className="px-3 py-3">
+                          <StatusPill status={pillFor(budget.status)} />
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          {budget.status === "approved" ? (
+                            <button
+                              type="button"
+                              onClick={() => openExpense(budget)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
+                            >
+                              <Receipt className="w-3 h-3" />
+                              Record expense
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-[#7D8EA1]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
+              <h2 className="text-[15px] font-semibold text-[#0D2135]">Recorded expenses</h2>
+              <p className="text-[11px] text-[#7D8EA1]">Spending logged against approved requests.</p>
+            </div>
+            {expenses.length === 0 ? (
+              <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">
+                No expenses recorded yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
+                {expenses.map((expense) => (
+                  <li key={expense.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[12px] font-semibold text-[#0D2135]">{expense.description}</p>
+                      <p className="text-[11px] text-[#7D8EA1]">
+                        {formatDate(expense.recordedAt)}
+                        {expense.recordedBy ? ` · ${expense.recordedBy}` : ""}
+                      </p>
+                    </div>
+                    <span className="text-[13px] font-semibold tabular-nums text-[#A64545]">
+                      −{formatPhp(expense.amount)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+            </>
           )}
         </>
       )}
