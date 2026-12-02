@@ -75,6 +75,7 @@ function mapStructure(entry: Json) {
     ),
     summary: text(entry.note),
     isUsgStructure: text(entry.authorKind) === "usg" || text(entry.unitType).toLowerCase() === "usg",
+    authorKind: text(entry.authorKind),
     updateCount: num(entry.revision),
     lastUpdatedNote: text(entry.note),
     status: mapStatus(entry.status),
