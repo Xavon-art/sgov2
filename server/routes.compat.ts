@@ -1087,6 +1087,7 @@ function normalizeStructureRow(entry: any): any {
     id: entry.id,
     unit_id: entry.unitId,
     author_kind: entry.authorKind,
+    created_by: entry.createdBy,
     status: entry.status,
     revision: entry.revision,
     template_key: entry.templateKey,
@@ -1288,45 +1289,40 @@ export function registerStructureRoutes(app: Express): void {
             },
           };
         } else {
-          // LSG: get their own unit's structure AND the USG official structure
-          const unitId = account.unitId;
-          if (!unitId) {
-            return { ok: true, data: { structures: [] } };
-          }
-
-          const [myResult, usgResult] = await Promise.all([
-            callRpc<any>("get_structure", {
-              p_session_token: token,
-              p_unit_id: unitId,
-            }),
-            query(
-              `${STRUCTURE_ROW_SELECT}
-               WHERE s.organization_id = $1
-                 AND (s.author_kind = 'usg' OR gu.unit_type = 'usg')
-                 AND s.status = 'approved'
-               ORDER BY s.created_at DESC
-               LIMIT 1`,
-              [account.organizationId]
-            ),
-          ]);
-
+          // LSG: use the same queue as the submission tracker so every status
+          // (draft, submitted, returned, rejected, approved) is represented.
+          // `get_structure` only exposes an open draft and one approved row,
+          // which is why an LSG submission could disappear from this page.
+          const queueResult = await callRpc<any>("list_structure_queue", {
+            p_session_token: token,
+          });
           const structures: any[] = [];
-
-          // Add my own
-          if (myResult.ok) {
-            if (myResult.draft && canListStructure(account, role, myResult.draft)) {
-              structures.push(toFrontendStructure(myResult.draft));
-            }
-            if (myResult.approved && canListStructure(account, role, myResult.approved)) {
-              structures.push(toFrontendStructure(myResult.approved));
+          if (queueResult.ok) {
+            const queued = [
+              ...(Array.isArray(queueResult.pending) ? queueResult.pending : []),
+              ...(Array.isArray(queueResult.decided) ? queueResult.decided : []),
+              ...(Array.isArray(queueResult.drafts) ? queueResult.drafts : []),
+            ].map((entry: any) => toFrontendStructure(entry));
+            for (const structure of queued) {
+              if (!structures.some((item) => item.id === structure.id)) {
+                structures.push(structure);
+              }
             }
           }
 
-          // Add USG official
+          // Also show the USG official structure on the LSG page.
+          const usgResult = await query(
+            `${STRUCTURE_ROW_SELECT}
+             WHERE s.organization_id = $1
+               AND (s.author_kind = 'usg' OR gu.unit_type = 'usg')
+               AND s.status = 'approved'
+             ORDER BY s.created_at DESC
+             LIMIT 1`,
+            [account.organizationId]
+          );
           if (usgResult.length > 0) {
             const usgFrontend = toFrontendStructure(usgResult[0]);
-            // Avoid duplicate if LSG somehow matches USG
-            if (!structures.some(s => s.id === usgFrontend.id)) {
+            if (!structures.some((item) => item.id === usgFrontend.id)) {
               structures.push(usgFrontend);
             }
           }

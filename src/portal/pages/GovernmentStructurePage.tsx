@@ -21,7 +21,7 @@ import {
 import { api, ApiError } from '../api';
 import { useRealtimeSignals } from '@/lib/realtime';
 import { useAuth, usePortal, useScope } from '../PortalContext';
-import { SubmissionTracker } from '../components/SubmissionTracker';
+import { SubmissionTracker, type TrackerData } from '../components/SubmissionTracker';
 
 import {
   STRUCTURE_REVIEW_STEPS,
@@ -95,6 +95,40 @@ function createEmptyNode(defaultPosition = 'Committee Officer'): GovStructureNod
   };
 }
 
+function trackerDataFor(structure: GovernmentStructure): TrackerData {
+  const status = structure.status;
+  const decided =
+    status === 'Approved' || status === 'Rejected' || status === 'Revision Requested';
+  const inReview = status === 'In Verification' || decided;
+  return {
+    status:
+      status === 'Approved'
+        ? 'approved'
+        : status === 'Rejected'
+          ? 'denied'
+          : status === 'Revision Requested'
+            ? 'under_decision'
+            : status === 'In Verification'
+              ? 'under_review'
+              : status === 'Received'
+                ? 'submitted'
+                : 'pending',
+    postedAt: structure.createdAt,
+    submittedAt: structure.submittedAt,
+    // `Received` means USG has not started the review yet. Do not claim a
+    // review/decision timestamp from the submission time.
+    reviewStartedAt: inReview
+      ? structure.reviewStartedAt || structure.submittedAt
+      : undefined,
+    decisionStartedAt: decided
+      ? structure.decidedAt || structure.reviewStartedAt || structure.submittedAt
+      : undefined,
+    decisionAt: decided ? structure.decidedAt : undefined,
+    closed: false,
+    note: structure.reviewerComment,
+  };
+}
+
 export const GovernmentStructurePage: React.FC = () => {
   const id = useParams<{ id: string }>().id!;
   const location = useLocation();
@@ -114,6 +148,7 @@ export const GovernmentStructurePage: React.FC = () => {
   const [loadingList, setLoadingList] = useState(true);
   const [councilFilter, setCouncilFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [trackedStructureId, setTrackedStructureId] = useState('');
 
   // Editor State
   const [structId, setStructId] = useState(() => id || `str-${Date.now()}`);
@@ -276,6 +311,26 @@ export const GovernmentStructurePage: React.FC = () => {
   }, [structures, isUsg, user?.councilId]);
 
   const hasApprovedStructure = myCouncilStructure?.status === 'Approved';
+
+  // USG overview: keep the 4-step tracker on this page instead of forcing a
+  // trip to the detail page. Pending reviews come first, then recent decisions.
+  const approvalStructures = useMemo(() => {
+    if (!isUsg) return [];
+    const rank = (s: GovernmentStructure) =>
+      s.status === 'Received' ? 0 : s.status === 'In Verification' ? 1 : s.status === 'Revision Requested' ? 2 : 3;
+    return structures
+      .filter((s) => !s.isUsgStructure && s.authorKind !== 'usg')
+      .sort((a, b) => rank(a) - rank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  }, [structures, isUsg]);
+
+  const trackedStructure = useMemo(() => {
+    if (!isUsg) return null;
+    return (
+      approvalStructures.find((s) => s.id === trackedStructureId) ||
+      approvalStructures[0] ||
+      null
+    );
+  }, [approvalStructures, trackedStructureId, isUsg]);
 
   // ========== EDITOR HANDLERS ==========
   const handleAddBranch = (parentId: string) => {
@@ -1705,6 +1760,57 @@ export const GovernmentStructurePage: React.FC = () => {
 
       {isUsg && <SummaryStrip items={summaryItems} />}
 
+      {isUsg && approvalStructures.length > 0 && (
+        <section className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div>
+              <h3 className="font-serif-title text-[18px] font-semibold text-[#0D2135]">
+                Live review tracking
+              </h3>
+              <p className="text-[12px] text-[#4A6580]">
+                Watch each LSG submission move through the 4-step USG review without leaving this page.
+              </p>
+            </div>
+            <select
+              value={trackedStructure?.id ?? ''}
+              onChange={(e) => setTrackedStructureId(e.target.value)}
+              className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135] max-w-full sm:max-w-[320px]"
+              aria-label="Choose a structure to track"
+            >
+              {approvalStructures.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {councilNameMap.get(s.councilId) || s.title} — {s.status}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {trackedStructure && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-[#0D2135]">
+                    {trackedStructure.title}
+                  </span>
+                  <StatusPill status={trackedStructure.status} />
+                  <span className="text-[11px] text-[#7D8EA1]">
+                    {councilNameMap.get(trackedStructure.councilId) || trackedStructure.councilId}
+                  </span>
+                </div>
+                <Link
+                  to={`/app/government-structure/${trackedStructure.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Open review</span>
+                </Link>
+              </div>
+              <SubmissionTracker data={trackerDataFor(trackedStructure)} />
+            </div>
+          )}
+        </section>
+      )}
+
       {isLsg && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* USG Official View (ReadOnly for LSG) */}
@@ -1793,29 +1899,7 @@ export const GovernmentStructurePage: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                  <SubmissionTracker
-                    data={{
-                      status:
-                        myCouncilStructure.status === 'Approved'
-                          ? 'approved'
-                          : myCouncilStructure.status === 'Rejected'
-                            ? 'denied'
-                            : myCouncilStructure.status === 'Revision Requested'
-                              ? 'under_decision'
-                              : myCouncilStructure.status === 'In Verification'
-                                ? 'under_review'
-                                : myCouncilStructure.status === 'Received'
-                                  ? 'submitted'
-                                  : 'pending',
-                      postedAt: myCouncilStructure.createdAt,
-                      submittedAt: myCouncilStructure.submittedAt,
-                      reviewStartedAt: myCouncilStructure.reviewStartedAt,
-                      decisionStartedAt: myCouncilStructure.reviewStartedAt,
-                      decisionAt: myCouncilStructure.decidedAt,
-                      closed: false,
-                      note: myCouncilStructure.reviewerComment,
-                    }}
-                  />
+                  <SubmissionTracker data={trackerDataFor(myCouncilStructure)} />
                 </div>
                 {/* Delete button for approved structure to allow new creation */}
                 {myCouncilStructure.status === 'Approved' && !isReadOnlyView && (

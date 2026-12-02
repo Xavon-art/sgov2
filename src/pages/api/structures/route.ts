@@ -66,6 +66,7 @@ function mapStructure(entry: Json) {
 
   return {
     id: text(entry.id),
+    createdBy: text(entry.createdBy),
     councilId: text(entry.unitId),
     refCode: `GS-${text(entry.id).slice(0, 8).toUpperCase()}`,
     title: text(document.title, text(entry.termLabel, `${text(entry.unitName, "Council")} Government Structure`)),
@@ -76,6 +77,7 @@ function mapStructure(entry: Json) {
     summary: text(entry.note),
     isUsgStructure: text(entry.authorKind) === "usg" || text(entry.unitType).toLowerCase() === "usg",
     authorKind: text(entry.authorKind),
+    unitType: text(entry.unitType),
     updateCount: num(entry.revision),
     lastUpdatedNote: text(entry.note),
     status: mapStatus(entry.status),

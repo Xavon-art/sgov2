@@ -8271,6 +8271,7 @@ function normalizeStructureRow(entry) {
     id: entry.id,
     unit_id: entry.unitId,
     author_kind: entry.authorKind,
+    created_by: entry.createdBy,
     status: entry.status,
     revision: entry.revision,
     template_key: entry.templateKey,
@@ -8296,7 +8297,9 @@ function normalizeStructureRow(entry) {
 function toFrontendStructure(entry) {
   const row = normalizeStructureRow(entry);
   const document = row.document && typeof row.document === "object" ? row.document : {};
-  const isUsgStructure = String(row.author_kind ?? "").toLowerCase() === "usg" || String(row.unit_type ?? "").toLowerCase() === "usg";
+  const authorKind = String(row.author_kind ?? "").toLowerCase();
+  const unitType = String(row.unit_type ?? "").toLowerCase();
+  const isUsgStructure = authorKind === "usg" || unitType === "usg";
   const rawStatus = String(row.status ?? "").toLowerCase();
   return {
     id: row.id,
@@ -8307,6 +8310,8 @@ function toFrontendStructure(entry) {
     academicYear: structureYearRange(row.starts_on, row.ends_on),
     summary: row.note || "",
     isUsgStructure,
+    authorKind,
+    unitType,
     updateCount: row.revision || 0,
     lastUpdatedNote: row.note || "",
     status: mapStructureStatus(row.status),
@@ -8363,23 +8368,11 @@ function isUsgStructureRow(row) {
 function canReadStructure(account, role, row) {
   if (isUsgSideAccount(account, role)) return true;
   if (row.created_by === account?.id) return true;
-  return isUsgStructureRow(row) && String(row.status ?? "").toLowerCase() === "approved";
+  return String(row.status ?? "").toLowerCase() === "approved";
 }
 function canWriteStructure(account, role, row) {
   if (isUsgSideAccount(account, role)) return isUsgStructureRow(row);
   return row.created_by === account?.id && !isUsgStructureRow(row);
-}
-function canListStructure(account, role, raw) {
-  if (isUsgSideAccount(account, role)) return true;
-  return canReadStructure(account, role, {
-    id: String(raw?.id ?? ""),
-    unit_id: String(raw?.unitId ?? raw?.unit_id ?? ""),
-    author_kind: String(raw?.authorKind ?? raw?.author_kind ?? ""),
-    status: String(raw?.status ?? ""),
-    created_by: String(raw?.createdBy ?? raw?.created_by ?? ""),
-    updated_at: String(raw?.updatedAt ?? raw?.updated_at ?? ""),
-    unit_type: String(raw?.unitType ?? raw?.unit_type ?? "")
-  });
 }
 async function loadStructureRow(organizationId, structureId) {
   const rows = await query(
@@ -8425,23 +8418,36 @@ function registerStructureRoutes(app) {
             }
           };
         } else {
-          const unitId = account.unitId;
-          if (!unitId) {
-            return { ok: true, data: { structures: [] } };
-          }
-          const structureResult = await callRpc("get_structure", {
-            p_session_token: token,
-            p_unit_id: unitId
+          const queueResult = await callRpc("list_structure_queue", {
+            p_session_token: token
           });
-          if (!structureResult.ok) {
-            return { ok: false, message: "Failed to load structure.", status: 400 };
-          }
           const structures = [];
-          if (structureResult.draft && canListStructure(account, role, structureResult.draft)) {
-            structures.push(toFrontendStructure(structureResult.draft));
+          if (queueResult.ok) {
+            const queued = [
+              ...Array.isArray(queueResult.pending) ? queueResult.pending : [],
+              ...Array.isArray(queueResult.decided) ? queueResult.decided : [],
+              ...Array.isArray(queueResult.drafts) ? queueResult.drafts : []
+            ].map((entry) => toFrontendStructure(entry));
+            for (const structure of queued) {
+              if (!structures.some((item) => item.id === structure.id)) {
+                structures.push(structure);
+              }
+            }
           }
-          if (structureResult.approved && canListStructure(account, role, structureResult.approved)) {
-            structures.push(toFrontendStructure(structureResult.approved));
+          const usgResult = await query(
+            `${STRUCTURE_ROW_SELECT}
+             WHERE s.organization_id = $1
+               AND (s.author_kind = 'usg' OR gu.unit_type = 'usg')
+               AND s.status = 'approved'
+             ORDER BY s.created_at DESC
+             LIMIT 1`,
+            [account.organizationId]
+          );
+          if (usgResult.length > 0) {
+            const usgFrontend = toFrontendStructure(usgResult[0]);
+            if (!structures.some((item) => item.id === usgFrontend.id)) {
+              structures.push(usgFrontend);
+            }
           }
           return { ok: true, data: { structures } };
         }
@@ -8525,6 +8531,22 @@ function registerStructureRoutes(app) {
       }
       if (!title || !rootNode) {
         return { ok: false, message: "Title and structure are required.", status: 400 };
+      }
+      const isLsg = account.accountKind === "lsg";
+      if (isLsg && account.unitId) {
+        const existingApproved = await query(
+          `SELECT id FROM smartgov.gov_structures
+           WHERE organization_id = $1 AND unit_id = $2 AND status = 'approved'
+           LIMIT 1`,
+          [account.organizationId, account.unitId]
+        );
+        if (existingApproved.length > 0) {
+          return {
+            ok: false,
+            message: "You already have an approved Government Structure. Delete it first to create a new one.",
+            status: 400
+          };
+        }
       }
       const unitId = await resolveStructureUnitId(account);
       if (!unitId) {
@@ -8660,7 +8682,7 @@ function registerStructureRoutes(app) {
     await authedHandler(req, res, async (token, account, role) => {
       try {
         const rows = await query(
-          `SELECT s.id, s.status, s.created_by, s.author_kind, gu.unit_type
+          `SELECT s.id, s.status, s.created_by, s.author_kind, gu.unit_type, s.unit_id
              FROM smartgov.gov_structures s
              LEFT JOIN public.governance_units gu ON gu.id = s.unit_id
             WHERE s.id = $1 AND s.organization_id = $2`,
@@ -8670,11 +8692,14 @@ function registerStructureRoutes(app) {
           return { ok: false, message: "Structure not found.", status: 404 };
         }
         const structure = rows[0];
-        if (!canWriteStructure(account, role, structure)) {
-          return { ok: false, message: "You cannot delete this structure.", status: 403 };
-        }
-        if (structure.status !== "draft" && structure.status !== "returned") {
-          return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+        const isLsg = account.accountKind === "lsg";
+        const isOwnLsgStructure = isLsg && structure.unit_id === account.unitId;
+        const isUsgStructure = structure.author_kind === "usg" || structure.unit_type === "usg";
+        if (isUsgStructure || isOwnLsgStructure) {
+        } else {
+          if (structure.status !== "draft" && structure.status !== "returned") {
+            return { ok: false, message: "Only draft or returned structures can be deleted.", status: 400 };
+          }
         }
         await query(`DELETE FROM smartgov.gov_structures WHERE id = $1`, [req.params.id]);
         return { ok: true, data: { ok: true } };
@@ -8834,7 +8859,7 @@ function registerStructureRoutes(app) {
           `UPDATE smartgov.gov_structures 
            SET status = 'draft', decision_remark = null, decided_by = null, decided_at = null,
                updated_at = now()
-           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected')
+           WHERE id = $1 AND organization_id = $2 AND status IN ('submitted', 'returned', 'rejected', 'approved')
            RETURNING id`,
           [req.params.id, account.organizationId]
         );
