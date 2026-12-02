@@ -56,8 +56,11 @@ export function createApp(): Express {
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    // API responses are session-scoped and change as reviews advance. Never let
+    // a browser reuse a stale body (a cached empty list was hiding submissions).
+    if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
     next();
   });
 

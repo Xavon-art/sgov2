@@ -9349,8 +9349,9 @@ function createApp() {
   const app = express2();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
     next();
   });
   app.use(express2.urlencoded({ extended: true, limit: "10mb" }));
