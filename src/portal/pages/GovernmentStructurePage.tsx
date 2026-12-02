@@ -264,7 +264,12 @@ export const GovernmentStructurePage: React.FC = () => {
 
   const myCouncilStructure = useMemo(() => {
     if (isUsg) return null;
-    return structures.find((s) => s.councilId === user?.councilId);
+    // Try matching by councilId first, then fall back to authorKind/unitType
+    const byCouncil = structures.find((s) => s.councilId === user?.councilId);
+    if (byCouncil) return byCouncil;
+    return structures.find(
+      (s) => s.authorKind === 'lsg' && s.unitType === 'lsg'
+    ) || structures.find((s) => s.councilId?.startsWith('lsg-'));
   }, [structures, isUsg, user?.councilId]);
 
   const hasApprovedStructure = myCouncilStructure?.status === 'Approved';
