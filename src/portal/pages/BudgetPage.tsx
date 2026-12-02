@@ -360,7 +360,10 @@ const TabButton: React.FC<{
 export const BudgetPage: React.FC = () => {
   const { pushToast } = useAuth();
   const portal = usePortal();
-  const { isUsg, councils } = useScope();
+  const { isUsg } = useScope();
+  // An LSG account only ever files for its own council — it never represents
+  // the other councils under the university umbrella.
+  const ownCouncilName = portal.ownCouncil?.name ?? "Your council";
 
   const [data, setData] = useState<Overview | null>(null);
   const [events, setEvents] = useState<UpcomingEvent[]>([]);
@@ -442,20 +445,6 @@ export const BudgetPage: React.FC = () => {
       todayKey >= period.startsOn.slice(0, 10) &&
       todayKey <= period.endsOn.slice(0, 10),
   );
-
-  const requestableUnits = useMemo(() => {
-    const fromCouncils = councils
-      .filter((council) => council.type === "lsg")
-      .map((council) => ({ unitId: council.id, unitName: council.name }));
-    const known = new Set(fromCouncils.map((unit) => unit.unitId));
-    for (const unit of units) {
-      if (unit.unitId && !known.has(unit.unitId)) {
-        known.add(unit.unitId);
-        fromCouncils.push({ unitId: unit.unitId, unitName: unit.unitName ?? unit.campusName ?? "Council" });
-      }
-    }
-    return fromCouncils;
-  }, [councils, units]);
 
   const pending = useMemo(
     () => budgets.filter((item) => item.status === "under_review" || item.status === "submitted" || item.status === "returned"),
@@ -676,7 +665,7 @@ export const BudgetPage: React.FC = () => {
     setRequestForm({
       title: "",
       justification: "",
-      unitId: requestableUnits[0]?.unitId ?? "",
+      unitId: portal.ownCouncil?.id ?? "",
       items: [{ label: "", quantity: "1", unitCost: "0" }],
     });
   };
@@ -1749,24 +1738,18 @@ export const BudgetPage: React.FC = () => {
 
               {requestStep === 1 && (
                 <div className="flex flex-col gap-3">
-                  {requestableUnits.length > 0 && (
-                    <label className="block text-[11px] font-semibold text-[#4A6580]">
-                      Request for
-                      <select
-                        value={requestForm.unitId}
-                        onChange={(event) =>
-                          setRequestForm({ ...requestForm, unitId: event.target.value })
-                        }
-                        className={inputClass}
-                      >
-                        {requestableUnits.map((unit) => (
-                          <option key={unit.unitId} value={unit.unitId}>
-                            {unit.unitName}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
+                  <div className="flex items-center gap-3 rounded-[12px] bg-[#F7EFD8] hairline-border px-4 py-3">
+                    <Wallet className="w-4 h-4 shrink-0 text-[#A8822F]" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-[#0D2135]">
+                        Filing for {ownCouncilName}
+                      </p>
+                      <p className="text-[10px] text-[#7A5B15]">
+                        This request goes straight to USG under your council. No need to pick a
+                        council — you are requesting for your own.
+                      </p>
+                    </div>
+                  </div>
                   <label className="block text-[11px] font-semibold text-[#4A6580]">
                     What is this request for?
                     <input
@@ -1883,9 +1866,8 @@ export const BudgetPage: React.FC = () => {
                       {requestForm.title || "Untitled request"}
                     </p>
                     <p className="text-[11px] text-[#7D8EA1]">
-                      {requestableUnits.find((unit) => unit.unitId === requestForm.unitId)?.unitName ??
-                        "Your council"}{" "}
-                      · {requestForm.items.filter((item) => item.label.trim()).length} line item
+                      {ownCouncilName} ·{" "}
+                      {requestForm.items.filter((item) => item.label.trim()).length} line item
                       {requestForm.items.filter((item) => item.label.trim()).length === 1 ? "" : "s"}
                     </p>
                     {requestForm.justification && (
