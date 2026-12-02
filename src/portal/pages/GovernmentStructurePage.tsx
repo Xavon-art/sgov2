@@ -28,7 +28,6 @@ import {
   type GovStructureNode,
   type GovStructureStatus,
 } from '../sourceDomain';
-import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { SummaryStrip } from '../components/ui/SummaryStrip';
 import { StatusPill } from '../components/ui/StatusPill';
 
@@ -141,9 +140,6 @@ export const GovernmentStructurePage: React.FC = () => {
   const isDetailView = Boolean(id) && !isEditMode && !isChartBoardView;
 
   const [structures, setStructures] = useState<GovernmentStructure[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
-  const [councilFilter, setCouncilFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('All');
   const [trackedStructureId, setTrackedStructureId] = useState('');
   const [requestUpdateTarget, setRequestUpdateTarget] = useState<string | null>(null);
   const [requestUpdateReason, setRequestUpdateReason] = useState('');
@@ -177,7 +173,6 @@ export const GovernmentStructurePage: React.FC = () => {
   const [undoReason, setUndoReason] = useState('');
   const [deleteDraftId, setDeleteDraftId] = useState<string | null>(null);
   const loadList = useCallback(async () => {
-    setLoadingList(true);
     try {
       // Only narrow to one council when the USG is explicitly viewing it.
       // `effectiveCouncilId` is a placeholder for USG accounts, and filtering by
@@ -190,8 +185,6 @@ export const GovernmentStructurePage: React.FC = () => {
         undefined,
         'error'
       );
-    } finally {
-      setLoadingList(false);
     }
   }, [isReadOnlyView, effectiveCouncilId, pushToast]);
 
@@ -1486,12 +1479,6 @@ export const GovernmentStructurePage: React.FC = () => {
   }
 
   // ========== LIST / OVERVIEW VIEW ==========
-  const visibleStructures = structures.filter((s) => {
-    if (isUsg && councilFilter !== 'all' && s.councilId !== councilFilter) return false;
-    if (statusFilter !== 'All' && s.status !== statusFilter) return false;
-    return true;
-  });
-
   const summaryItems = [
     {
       label: 'Total Structures',
@@ -1519,136 +1506,6 @@ export const GovernmentStructurePage: React.FC = () => {
     },
   ];
 
-  const columns: ColumnDef<GovernmentStructure>[] = [
-    {
-      key: 'refCode',
-      header: 'Reference',
-      render: (row) => (
-        <span className="font-mono text-[12px] font-semibold text-[#16324F]">
-          {row.refCode}
-        </span>
-      ),
-    },
-    {
-      key: 'title',
-      header: 'Government Structure',
-      render: (row) => (
-        <div className="flex flex-col">
-          <span className="font-medium text-[#0D2135]">{row.title}</span>
-          <span className="text-[11px] text-[#7D8EA1]">
-            A.Y. {row.academicYear} · {countNodes(row.rootNode)} officer boxes
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'council',
-      header: 'Council',
-      render: (row) => (
-        <span className="text-[12px] text-[#4A6580]">
-          {councilNameMap.get(row.councilId) || row.councilId}
-        </span>
-      ),
-    },
-    {
-      key: 'step',
-      header: 'Timeline',
-      render: (row) => {
-        const isUsgOwn = Boolean(row.isUsgStructure) || row.councilId === 'usg-sumacab';
-        if (isUsgOwn) {
-          return (
-            <div className="flex flex-col">
-              <span className="text-[12px] font-semibold text-[#4F7A5A]">
-                Direct Publish (No Verification)
-              </span>
-              <span className="text-[11px] text-[#7D8EA1]">Official USG Hierarchy</span>
-            </div>
-          );
-        }
-        return (
-          <div className="flex flex-col">
-            <span className="text-[12px] font-semibold text-[#0D2135]">
-              {row.status === 'Draft' ? 'Not submitted' : row.status}
-            </span>
-            <span className="text-[11px] text-[#7D8EA1] tabular-nums">
-              {row.status === 'Draft'
-                ? 'Draft'
-                : row.decidedAt
-                  ? `Decided in ${formatDuration(
-                      row.reviewStartedAt || row.submittedAt || row.createdAt,
-                      row.decidedAt
-                    )}`
-                  : `Submitted ${formatDuration(
-                      row.submittedAt || row.createdAt,
-                      new Date().toISOString()
-                    )} ago`}
-            </span>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (row) => <StatusPill status={row.status} />,
-    },
-    {
-      key: 'actions',
-      header: 'Action',
-      align: 'right',
-      render: (row) => {
-        const isUsgOwn = Boolean(row.isUsgStructure) || row.councilId === 'usg-sumacab';
-        const isOwnDraft = Boolean(row.createdBy) && row.createdBy === user?.id && !isUsgOwn;
-        const canEditRow =
-          (isUsg && !isReadOnlyView && isUsgOwn) ||
-          (isLsg &&
-            !isReadOnlyView &&
-            isOwnDraft &&
-            (row.status === 'Draft' || row.status === 'Revision Requested'));
-        return (
-          <div className="flex items-center justify-end gap-2">
-            {canEditRow && (
-              <Link
-                to={`/app/government-structure/${row.id}/edit`}
-                onClick={(e) => e.stopPropagation()}
-                className="px-2.5 py-1 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[12px] font-medium hover:bg-[#E7D3A1]/50"
-              >
-                {row.status === 'Draft' ? 'Edit' : 'Edit & Update'}
-              </Link>
-            )}
-            {isLsg && !isReadOnlyView && isOwnDraft && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleteDraftId(row.id);
-                }}
-                className="px-2.5 py-1 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium cursor-pointer"
-              >
-                Delete
-              </button>
-            )}
-            {isUsg && !isReadOnlyView && (
-              <button
-                type="button"
-                onClick={() => setDeleteDraftId(row.id)}
-                className="px-2.5 py-1 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium cursor-pointer"
-              >
-                Delete
-              </button>
-            )}
-            <Link
-              to={`/app/government-structure/${row.id}`}
-              onClick={(e) => e.stopPropagation()}
-              className="px-3 py-1 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
-            >
-              {isUsg && !isUsgOwn ? 'Review' : isUsgOwn ? 'View Chart' : 'Track Progress'}
-            </Link>
-          </div>
-        );
-      },
-    },
-  ];
 
   return (
     <div className="flex flex-col gap-5">
@@ -2056,57 +1913,6 @@ export const GovernmentStructurePage: React.FC = () => {
           </section>
         </div>
       )}
-
-      {isUsg && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(['All', 'Received', 'In Verification', 'Approved', 'Revision Requested', 'Rejected', 'Draft'] as const).map(
-                (st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
-                      statusFilter === st
-                        ? 'bg-[#16324F] text-white'
-                        : 'bg-white hairline-border text-[#4A6580] hover:text-[#0D2135]'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                )
-              )}
-            </div>
-
-            <select
-              value={councilFilter}
-              onChange={(e) => setCouncilFilter(e.target.value)}
-              className="h-9 px-3 rounded-[8px] bg-white hairline-border text-[13px] text-[#0D2135]"
-            >
-              <option value="all">All Local Councils</option>
-              {councils
-                .filter((c) => c.type === 'lsg')
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.shortName}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <DataTable
-            columns={columns}
-            rows={visibleStructures}
-            loading={loadingList}
-            onRowClick={(row) => navigate(`/app/government-structure/${row.id}`)}
-            emptyIcon={Network}
-            emptyTitle="No government structures found"
-            emptyDescription="No local councils match the current filter."
-          />
-        </>
-      )}
-
       {requestUpdateTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/45 p-4">
           <div className="bg-white rounded-[16px] hairline-border max-w-md w-full p-5 flex flex-col gap-4">
