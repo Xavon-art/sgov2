@@ -954,8 +954,8 @@ export const BudgetPage: React.FC = () => {
             <p className="text-[11px] text-[#7D8EA1]">
               {tab === "overview"
                 ? isUsg
-                  ? "Your pool, allocations, and every request at a glance."
-                  : "Your allocation, deadline, and request history."
+                  ? "Your pool, allocations, and spending at a glance."
+                  : "Your allocation, deadline, and spending at a glance."
                 : isUsg
                   ? "Review council requests and assign their allocations, step by step."
                   : "File a new request in three short steps and follow it to a decision."}
