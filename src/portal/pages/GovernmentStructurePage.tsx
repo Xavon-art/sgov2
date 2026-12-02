@@ -267,8 +267,13 @@ export const GovernmentStructurePage: React.FC = () => {
     // Try matching by councilId first
     const byCouncil = structures.find((s) => s.councilId === user?.councilId);
     if (byCouncil) return byCouncil;
-    // Fall back to any LSG structure authored by this user
-    return structures.find((s) => s.authorKind === 'lsg' && s.unitType === 'lsg');
+    // Fall back to LSG structures authored by this user (match authorKind + unitType)
+    const byAuthor = structures.find(
+      (s) => s.authorKind === 'lsg' && s.unitType === 'lsg'
+    );
+    if (byAuthor) return byAuthor;
+    // Fall back to any structure with councilId starting with 'lsg-'
+    return structures.find((s) => s.councilId?.startsWith('lsg-'));
   }, [structures, isUsg, user?.councilId]);
 
   const hasApprovedStructure = myCouncilStructure?.status === 'Approved';
