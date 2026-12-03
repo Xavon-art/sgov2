@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, LockKeyhole, Trash2 } from "lucide-react";
 import { useAuth } from "../PortalContext";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 
 const MAX_AVATAR_BYTES = 25 * 1024 * 1024;
 const CHUNK_BYTES = 2 * 1024 * 1024;
@@ -45,6 +46,7 @@ export function ProfilePage() {
   const [preview, setPreview] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmRemoveAvatar, setConfirmRemoveAvatar] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -254,7 +256,7 @@ export function ProfilePage() {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => void removeAvatar()}
+                onClick={() => setConfirmRemoveAvatar(true)}
                 className="ml-2 inline-flex items-center gap-1 rounded-[8px] px-2 py-2 text-[12px] font-semibold text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Remove
@@ -328,6 +330,19 @@ export function ProfilePage() {
           {saving ? "Saving…" : "Save changes"}
         </button>
       </div>
+
+      <ConfirmDialog
+        open={confirmRemoveAvatar}
+        title="Remove your profile photo?"
+        message="Your current profile photo will be deleted. You can upload a new one later."
+        confirmLabel="Remove photo"
+        destructive
+        onCancel={() => setConfirmRemoveAvatar(false)}
+        onConfirm={async () => {
+          setConfirmRemoveAvatar(false);
+          await removeAvatar();
+        }}
+      />
     </main>
   );
 }

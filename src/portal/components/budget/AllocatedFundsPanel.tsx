@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarRange, ChevronLeft, ChevronRight, Plus, Trash2, Wallet, X } from "lucide-react";
 import { ProgressSteps } from "../ui/ProgressSteps";
 import { DateSelects } from "../ui/DateSelects";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 
 type UnitOption = { unitId: string; unitName?: string; unitType?: string; campusName?: string };
 type FundEvent = {
@@ -84,6 +85,7 @@ export const AllocatedFundsPanel: React.FC<{
   const [toDate, setToDate] = useState("");
   const [note, setNote] = useState("");
   const [eventId, setEventId] = useState("");
+  const [pendingRemove, setPendingRemove] = useState<FundEntry | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -399,7 +401,7 @@ export const AllocatedFundsPanel: React.FC<{
                   </td>
                   <td className="px-5 py-3 text-right">
                     {!entry.releasedAt ? (
-                      <button type="button" onClick={() => void remove(entry)}
+                      <button type="button" onClick={() => setPendingRemove(entry)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[11px] font-semibold text-[#A64545] hover:bg-[#F7DADA]">
                         <Trash2 className="w-3 h-3" /> Remove
                       </button>
@@ -431,6 +433,25 @@ export const AllocatedFundsPanel: React.FC<{
         <AlertTriangle className="w-3 h-3 text-[#A8822F]" />
         Allocations deduct from the university pool in real time. Unspent balance from a closed spend window returns to the pool.
       </p>
+
+      <ConfirmDialog
+        open={Boolean(pendingRemove)}
+        title="Remove this allocation?"
+        message={
+          pendingRemove
+            ? `${money(pendingRemove.amount)} allocated to ${pendingRemove.unitName ?? "this council"} will return to the university pool.`
+            : ""
+        }
+        confirmLabel="Remove allocation"
+        destructive
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={async () => {
+          if (!pendingRemove) return;
+          const target = pendingRemove;
+          setPendingRemove(null);
+          await remove(target);
+        }}
+      />
     </section>
   );
 };

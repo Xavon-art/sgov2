@@ -16,6 +16,7 @@ import { initials } from "@/lib/utils";
 import { resolveNotificationHref } from "@/lib/notification-links";
 import { PALETTES, type Palette } from "../theme";
 import { TourLauncher } from "./TourOverlay";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 
 const SWATCH: Record<Palette, string> = {
   navy: "#16324f",
@@ -55,6 +56,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const handleSignOut = async () => {
     await signOut();
@@ -130,16 +132,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <button
                         type="button"
                         disabled={clearing}
-                        onClick={async () => {
-                          setClearing(true);
-                          try {
-                            await clearAllNotifications();
-                          } catch {
-                            pushToast("Could not clear notifications", "Please try again.", "error");
-                          } finally {
-                            setClearing(false);
-                          }
-                        }}
+                        onClick={() => setConfirmClear(true)}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -291,6 +284,27 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Clear all notifications?"
+        message="Every notification in your inbox will be removed. This cannot be undone."
+        confirmLabel="Clear all"
+        destructive
+        loading={clearing}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={async () => {
+          setClearing(true);
+          try {
+            await clearAllNotifications();
+          } catch {
+            pushToast("Could not clear notifications", "Please try again.", "error");
+          } finally {
+            setClearing(false);
+            setConfirmClear(false);
+          }
+        }}
+      />
     </>
   );
 };

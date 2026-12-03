@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { FileText, Plus, RefreshCw, Trash2, Wallet, X } from "lucide-react";
 import { uploadDocument } from "../../upload";
 import { DateSelects } from "../ui/DateSelects";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 
 type DepositFile = {
   id: string;
@@ -47,6 +48,7 @@ export const PoolFundsPanel: React.FC<{
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [pendingFile, setPendingFile] = useState<{ depositId: string; file: DepositFile } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -235,7 +237,7 @@ export const PoolFundsPanel: React.FC<{
                         className="text-[10px] font-semibold text-[#16324F] hover:underline max-w-[220px] truncate">
                         {doc.name}
                       </a>
-                      <button type="button" onClick={() => void removeFile(deposit.id, doc.id)}
+                      <button type="button" onClick={() => setPendingFile({ depositId: deposit.id, file: doc })}
                         className="text-[#A64545] hover:bg-[#FBEAEA] rounded-full p-0.5" title="Remove document">
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -247,6 +249,21 @@ export const PoolFundsPanel: React.FC<{
           ))}
         </ul>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingFile)}
+        title="Remove this supporting document?"
+        message={pendingFile ? `“${pendingFile.file.name}” will be removed from this fund source.` : ""}
+        confirmLabel="Remove document"
+        destructive
+        onCancel={() => setPendingFile(null)}
+        onConfirm={async () => {
+          if (!pendingFile) return;
+          const target = pendingFile;
+          setPendingFile(null);
+          await removeFile(target.depositId, target.file.id);
+        }}
+      />
     </section>
   );
 };

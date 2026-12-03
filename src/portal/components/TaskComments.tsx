@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { useAuth } from "../PortalContext";
 import { useRealtimeSignals } from "@/lib/realtime";
+import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 type CommentRow = {
   id: string;
@@ -27,6 +28,7 @@ export const TaskComments: React.FC<{ taskId: string; className?: string }> = ({
   const [draft, setDraft] = useState("");
   const [privateNote, setPrivateNote] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<CommentRow | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/comments`, { cache: "no-store" })
@@ -152,7 +154,7 @@ export const TaskComments: React.FC<{ taskId: string; className?: string }> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteComment(c.id)}
+                        onClick={() => setPendingDelete(c)}
                         className="text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer"
                       >
                         Delete
@@ -194,6 +196,21 @@ export const TaskComments: React.FC<{ taskId: string; className?: string }> = ({
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete this comment?"
+        message="The comment will be removed from this thread for everyone."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          const target = pendingDelete;
+          setPendingDelete(null);
+          await deleteComment(target.id);
+        }}
+      />
     </section>
   );
 };

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, FileText, Paperclip, Trash2 } from "lucide-react";
 import { uploadDocument } from "../upload";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const field = "w-full px-3 py-2.5 rounded-[10px] bg-white hairline-border text-[13px] text-[#0D2135]";
@@ -22,6 +23,7 @@ export const SurveyRequestFormPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  const [pendingRemove, setPendingRemove] = useState<FileRow | null>(null);
 
   const load = useCallback(async () => {
     if (!edit) return;
@@ -74,6 +76,20 @@ export const SurveyRequestFormPage: React.FC = () => {
     }
   };
 
+  const removeExisting = async (file: FileRow) => {
+    setError("");
+    const res = await fetch(`/api/survey-requests/${encodeURIComponent(id)}/files`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storagePath: file.storagePath }),
+    }).then((r) => r.json()).catch(() => ({ ok: false }));
+    if (!res.ok) {
+      setError(res.message || "Could not remove the file.");
+      return;
+    }
+    setExisting((list) => list.filter((item) => item.storagePath !== file.storagePath));
+  };
+
   return (
     <div className="max-w-[820px] mx-auto flex flex-col gap-5 pb-12">
       <Link to="/app/surveys" className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#4A6580]">
@@ -117,7 +133,14 @@ export const SurveyRequestFormPage: React.FC = () => {
               <FileText className="w-4 h-4 text-[#7D8EA1]" />
               <span className="flex-1 truncate">{f.name}</span>
               <span className="text-[11px] text-[#7D8EA1]">{(f.size / (1024 * 1024)).toFixed(1)} MB</span>
-              <button type="button" onClick={() => { if (f.path) { setExisting((l) => l.filter((x) => x.storagePath !== f.path)); void fetch(`/api/survey-requests/${encodeURIComponent(id)}/files`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: f.path }) }); } else { setPicked((l) => l.filter((_, i) => `new-${i}-${l[i].name}` !== f.key)); } }} className="text-[#A64545] cursor-pointer">
+              <button type="button" onClick={() => {
+                if (f.path) {
+                  const file = existing.find((item) => item.storagePath === f.path);
+                  if (file) setPendingRemove(file);
+                } else {
+                  setPicked((l) => l.filter((_, i) => `new-${i}-${l[i].name}` !== f.key));
+                }
+              }} className="text-[#A64545] cursor-pointer">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -134,6 +157,21 @@ export const SurveyRequestFormPage: React.FC = () => {
         </div>
 
       </section>
+
+      <ConfirmDialog
+        open={Boolean(pendingRemove)}
+        title="Remove this attachment?"
+        message={pendingRemove ? `“${pendingRemove.originalName}” will be removed from this survey request.` : ""}
+        confirmLabel="Remove file"
+        destructive
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={async () => {
+          if (!pendingRemove) return;
+          const target = pendingRemove;
+          setPendingRemove(null);
+          await removeExisting(target);
+        }}
+      />
     </div>
   );
 };

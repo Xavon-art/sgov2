@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, FileText, Paperclip, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { uploadDocument } from "../../upload";
 import { DateSelects } from "../ui/DateSelects";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 
 type UnitOption = { unitId: string; unitName?: string; unitType?: string; campusName?: string };
 
@@ -79,6 +80,7 @@ export const LiquidationPanel: React.FC<{
   const [amount, setAmount] = useState("");
   const [dueOn, setDueOn] = useState("");
   const [remark, setRemark] = useState("");
+  const [pendingFile, setPendingFile] = useState<{ row: Liquidation; file: LiqFile } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -418,7 +420,7 @@ export const LiquidationPanel: React.FC<{
                             {Math.max(1, Math.round((file.sizeBytes ?? 0) / 1024))} KB
                           </span>
                           {selected.status !== "approved" && selected.status !== "rejected" && (
-                            <button type="button" onClick={() => void removeFile(selected, file)}
+                            <button type="button" onClick={() => setPendingFile({ row: selected, file })}
                               className="p-1 text-[#A64545] hover:bg-[#FBEAEA] rounded-[6px]" title="Remove file">
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -477,6 +479,21 @@ export const LiquidationPanel: React.FC<{
           )}
         </section>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingFile)}
+        title="Remove this liquidation file?"
+        message={pendingFile ? `“${pendingFile.file.name}” will be removed from this liquidation.` : ""}
+        confirmLabel="Remove file"
+        destructive
+        onCancel={() => setPendingFile(null)}
+        onConfirm={async () => {
+          if (!pendingFile) return;
+          const target = pendingFile;
+          setPendingFile(null);
+          await removeFile(target.row, target.file);
+        }}
+      />
     </div>
   );
 };

@@ -8,6 +8,7 @@ import { DocumentPreviewModal } from "../components/ui/DocumentPreviewModal";
 import { SubmissionTracker } from "../components/SubmissionTracker";
 import { TaskComments } from "../components/TaskComments";
 import { uploadDocument } from "../upload";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 
 type FileRow = {
   unitId: string;
@@ -63,6 +64,7 @@ export const SubmissionDetailPage: React.FC = () => {
   const [editCaption, setEditCaption] = useState("");
   const [preview, setPreview] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingDeleteFile, setPendingDeleteFile] = useState<FileRow | null>(null);
 
   const load = useCallback(async () => {
     const [d, f] = await Promise.all([
@@ -384,7 +386,7 @@ export const SubmissionDetailPage: React.FC = () => {
                       />
                     </label>
                   )}
-                  <button type="button" onClick={() => removeFile(f.storagePath)} className="text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer"><Trash2 className="w-3 h-3 inline" /> Delete</button>
+                  <button type="button" onClick={() => setPendingDeleteFile(f)} className="text-[11px] font-semibold text-[#A64545] hover:underline cursor-pointer"><Trash2 className="w-3 h-3 inline" /> Delete</button>
                 </div>
               </div>
               {editingPath === f.storagePath ? (
@@ -419,6 +421,20 @@ export const SubmissionDetailPage: React.FC = () => {
         </button>
       </div>
       <TaskComments taskId={id} />
+      <ConfirmDialog
+        open={Boolean(pendingDeleteFile)}
+        title="Delete this file?"
+        message={pendingDeleteFile ? `“${pendingDeleteFile.originalName}” will be permanently removed from this assignment.` : ""}
+        confirmLabel="Delete file"
+        destructive
+        onCancel={() => setPendingDeleteFile(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteFile) return;
+          const target = pendingDeleteFile;
+          setPendingDeleteFile(null);
+          await removeFile(target.storagePath);
+        }}
+      />
       <DocumentPreviewModal doc={preview} onClose={() => setPreview(null)} />
     </div>
   );

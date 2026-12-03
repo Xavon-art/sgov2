@@ -173,6 +173,7 @@ export const GovernmentStructurePage: React.FC = () => {
   const [undoOpen, setUndoOpen] = useState(false);
   const [undoReason, setUndoReason] = useState('');
   const [deleteDraftId, setDeleteDraftId] = useState<string | null>(null);
+  const [pendingRemoveNode, setPendingRemoveNode] = useState<string | null>(null);
   const loadList = useCallback(async () => {
     try {
       // Only narrow to one council when the USG is explicitly viewing it.
@@ -348,7 +349,7 @@ export const GovernmentStructurePage: React.FC = () => {
   };
 
   const handleRemoveBox = (nodeId: string) => {
-    setRootNode((prev) => removeNodeInTree(prev, nodeId));
+    setPendingRemoveNode(nodeId);
   };
 
   const handleSaveBoxModal = (e: React.FormEvent) => {
@@ -1949,6 +1950,20 @@ export const GovernmentStructurePage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingRemoveNode)}
+        title="Remove this officer box?"
+        message="This box and every branch underneath it will be removed from the structure. Save the structure to make the change permanent."
+        confirmLabel="Remove box"
+        destructive
+        onCancel={() => setPendingRemoveNode(null)}
+        onConfirm={() => {
+          const target = pendingRemoveNode;
+          setPendingRemoveNode(null);
+          if (target) setRootNode((prev) => removeNodeInTree(prev, target));
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteDraftId)}
