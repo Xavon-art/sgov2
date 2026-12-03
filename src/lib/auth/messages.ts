@@ -93,6 +93,8 @@ const RPC_MESSAGES: Record<string, string> = {
   invalid_file: "That file has not finished uploading for this budget. Upload it again.",
   remark_required:
     "Write a short note so the officer knows what to change.",
+  files_required:
+    "Attach at least one supporting file before submitting the liquidation.",
   invalid_dates:
     "Set a start and end date. The end date cannot come before the start date.",
   pool_exceeded:

@@ -37,6 +37,12 @@ type Payload = {
 const money = (n: number | null | undefined) =>
   `₱${Number(n ?? 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
 
+/** A residual can be negative when USG adjusts the aggregate downward. */
+const signedMoney = (n: number | null | undefined) => {
+  const value = Number(n ?? 0);
+  return `${value < 0 ? "−" : ""}${money(Math.abs(value))}`;
+};
+
 const lastDay = (month: string) => {
   const [y, m] = month.split("-").map(Number);
   if (!y || !m) return "";
@@ -135,7 +141,7 @@ export const AllocatedFundsPanel: React.FC<{
   const entries = data?.entries ?? [];
   const totals = data?.unitTotals ?? [];
   const unitemized = useMemo(
-    () => totals.filter((row) => Number(row.unitemized) > 0),
+    () => totals.filter((row) => Math.abs(Number(row.unitemized)) >= 0.01),
     [totals],
   );
 
@@ -249,10 +255,18 @@ export const AllocatedFundsPanel: React.FC<{
                 <tr key={`unitemized-${row.unitId}`} className="border-t border-[rgba(22,50,79,0.06)] align-top bg-[#FAFAF7]">
                   <td className="px-5 py-3">
                     <p className="font-semibold text-[#0D2135]">{row.unitName ?? "Council"}</p>
-                    <p className="text-[11px] text-[#7D8EA1]">Other allocations (bulk / adjustment)</p>
+                    <p className="text-[11px] text-[#7D8EA1]">
+                      {Number(row.unitemized) < 0
+                        ? "Adjustment from a manual set or bulk edit"
+                        : "Other allocations (bulk / adjustment)"}
+                    </p>
                   </td>
-                  <td className="px-3 py-3 text-right tabular-nums text-[#0D2135]">{money(row.unitemized)}</td>
-                  <td className="px-3 py-3 text-[#7D8EA1]" colSpan={3}>Not itemized with a spend window</td>
+                  <td className="px-3 py-3 text-right tabular-nums text-[#0D2135]">{signedMoney(row.unitemized)}</td>
+                  <td className="px-3 py-3 text-[#7D8EA1]" colSpan={3}>
+                    {Number(row.unitemized) < 0
+                      ? "Reconciles the tranches above with the current allocation"
+                      : "Not itemized with a spend window"}
+                  </td>
                 </tr>
               ))}
             </tbody>

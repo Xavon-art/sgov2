@@ -77,6 +77,7 @@ export const LiquidationPanel: React.FC<{
   const [note, setNote] = useState("");
   const [amount, setAmount] = useState("");
   const [dueOn, setDueOn] = useState("");
+  const [remark, setRemark] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -206,27 +207,22 @@ export const LiquidationPanel: React.FC<{
   };
 
   const decide = async (row: Liquidation, decision: "approved" | "returned" | "rejected") => {
-    let remark = "";
-    if (decision !== "approved") {
-      remark = window.prompt(
-        decision === "returned" ? "Why is it returned for changes?" : "Why is it rejected?",
-        "",
-      )?.trim() ?? "";
-      if (remark.length < 2) {
-        pushToast("Remark required", "Add a short reason before saving this decision.", "warning");
-        return;
-      }
+    const note = remark.trim();
+    if (decision !== "approved" && note.length < 2) {
+      pushToast("Remark required", "Tell the council why it was returned or rejected.", "warning");
+      return;
     }
     setBusy(row.id);
     try {
       const res = await fetch(`/api/budget/liquidations/${encodeURIComponent(row.id)}/decide`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, remark }),
+        body: JSON.stringify({ decision, remark: note }),
       });
       const payload = (await res.json().catch(() => ({}))) as Payload;
       if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not save the decision.");
       pushToast("Decision saved", `Liquidation marked ${decision}.`, "success");
+      setRemark("");
       await load();
       onChanged();
     } catch (error) {
@@ -330,7 +326,7 @@ export const LiquidationPanel: React.FC<{
             <ul className="divide-y divide-[rgba(22,50,79,0.06)] max-h-[520px] overflow-y-auto">
               {rows.map((row) => (
                 <li key={row.id}>
-                  <button type="button" onClick={() => setSelectedId(row.id)}
+                  <button type="button" onClick={() => { setSelectedId(row.id); setRemark(""); }}
                     className={`w-full text-left px-4 py-3 transition-colors ${
                       selected?.id === row.id ? "bg-[#F7EFD8]" : "hover:bg-[#FAFAF7]"
                     }`}>
@@ -433,6 +429,19 @@ export const LiquidationPanel: React.FC<{
                   </ul>
                 )}
               </div>
+
+              {isUsg && selected.status === "under_review" && (
+                <label className="block text-[11px] font-semibold text-[#4A6580]">
+                  Remark (required when returning or rejecting)
+                  <textarea
+                    value={remark}
+                    onChange={(e) => setRemark(e.target.value)}
+                    rows={2}
+                    placeholder="What should the council fix or know?"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white font-normal"
+                  />
+                </label>
+              )}
 
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[rgba(22,50,79,0.08)] pt-3">
                 {!isUsg && (selected.status === "requested" || selected.status === "returned") && (
