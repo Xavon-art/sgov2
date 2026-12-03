@@ -86,6 +86,8 @@ import * as api_budget_periods_idRoute from "@/pages/api/budget/periods/[id]/rou
 import * as api_budget_requestsRoute from "@/pages/api/budget/requests/route";
 import * as api_budget_requests_id_decideRoute from "@/pages/api/budget/requests/[id]/decide/route";
 import * as api_budget_fundsRoute from "@/pages/api/budget/funds/route";
+import * as api_budget_depositsRoute from "@/pages/api/budget/deposits/route";
+import * as api_budget_deposits_id_filesRoute from "@/pages/api/budget/deposits/[id]/files/route";
 import * as api_budget_liquidationsRoute from "@/pages/api/budget/liquidations/route";
 import * as api_budget_liquidations_id_submitRoute from "@/pages/api/budget/liquidations/[id]/submit/route";
 import * as api_budget_liquidations_id_decideRoute from "@/pages/api/budget/liquidations/[id]/decide/route";
@@ -121,6 +123,8 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/budget/requests", module: api_budget_requestsRoute },
   { path: "/api/budget/requests/:id/decide", module: api_budget_requests_id_decideRoute },
   { path: "/api/budget/funds", module: api_budget_fundsRoute },
+  { path: "/api/budget/deposits", module: api_budget_depositsRoute },
+  { path: "/api/budget/deposits/:id/files", module: api_budget_deposits_id_filesRoute },
   { path: "/api/budget/liquidations", module: api_budget_liquidationsRoute },
   { path: "/api/budget/liquidations/:id/submit", module: api_budget_liquidations_id_submitRoute },
   { path: "/api/budget/liquidations/:id/decide", module: api_budget_liquidations_id_decideRoute },

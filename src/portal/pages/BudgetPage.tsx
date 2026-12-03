@@ -8,8 +8,6 @@ import {
   ClipboardCheck,
   Eye,
   FileText,
-  ListChecks,
-  Pencil,
   Plus,
   Receipt,
   RefreshCw,
@@ -26,6 +24,7 @@ import { ProgressSteps } from "../components/ui/ProgressSteps";
 import { Reveal } from "../../components/fx/Reveal";
 import { AllocatedFundsPanel } from "../components/budget/AllocatedFundsPanel";
 import { LiquidationPanel } from "../components/budget/LiquidationPanel";
+import { PoolFundsPanel } from "../components/budget/PoolFundsPanel";
 
 type Period = {
   id: string;
@@ -134,11 +133,6 @@ type RequestForm = {
   justification: string;
   unitId: string;
   items: LineItem[];
-};
-
-type BulkForm = {
-  note: string;
-  amounts: Record<string, string>;
 };
 
 type FilingState = "none" | "pending" | "approved";
@@ -375,13 +369,9 @@ export const BudgetPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"overview" | "action" | "liquidation">("overview");
   const [requestStep, setRequestStep] = useState(1);
-  const [allocStep, setAllocStep] = useState(1);
   const [reviewId, setReviewId] = useState("");
 
   const [poolForm, setPoolForm] = useState<PoolForm | null>(null);
-  const [allocTarget, setAllocTarget] = useState<{ unitId: string; unitName: string; amount: string; allocated: number } | null>(null);
-  const [allocNote, setAllocNote] = useState("");
-  const [bulkForm, setBulkForm] = useState<BulkForm | null>(null);
   const [requestForm, setRequestForm] = useState<RequestForm | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [decisionTarget, setDecisionTarget] = useState<{ budget: BudgetRow; kind: DecisionKind } | null>(null);
@@ -435,9 +425,6 @@ export const BudgetPage: React.FC = () => {
   const units = data?.units ?? [];
   const expenses = data?.expenses ?? [];
   const summary = data?.summary;
-
-  // USG is a valid allocation target too: the RPC already accepts its root unit.
-  const allocatableUnits = units;
 
   const todayKey = todayInput();
   const periodOpen = Boolean(
@@ -546,107 +533,6 @@ export const BudgetPage: React.FC = () => {
       portal.triggerRefresh();
     } catch (err) {
       pushToast("Could not save pool", err instanceof Error ? err.message : "Try again.", "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openAllocation = (unit: UnitRow) => {
-    setAllocTarget({
-      unitId: unit.unitId,
-      unitName: unit.unitName ?? unit.campusName ?? "Council",
-      amount: String(unit.allocated ?? 0),
-      allocated: unit.allocated ?? 0,
-    });
-    setAllocNote("");
-    setAllocStep(1);
-  };
-
-  const startAllocationWizard = () => {
-    const first = allocatableUnits[0];
-    setAllocTarget({
-      unitId: first?.unitId ?? "",
-      unitName: first?.unitName ?? first?.campusName ?? "Choose a council",
-      amount: String(first?.allocated ?? 0),
-      allocated: first?.allocated ?? 0,
-    });
-    setAllocNote("");
-    setAllocStep(1);
-  };
-
-  const saveAllocation = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!allocTarget || !period) return;
-    if (allocNote.trim().length < 2) {
-      pushToast("Add a note", "Write a short note explaining the change.", "error");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetch("/api/budget/allocations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          periodId: period.id,
-          unitId: allocTarget.unitId,
-          amount: Number(allocTarget.amount || 0),
-          note: allocNote.trim(),
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to save the allocation.");
-      pushToast("Allocation saved", `${allocTarget.unitName} now has ${formatPhp(Number(allocTarget.amount || 0))}.`, "success");
-      setAllocTarget(null);
-      setAllocStep(1);
-      void load(period.id);
-      portal.triggerRefresh();
-    } catch (err) {
-      pushToast("Could not save allocation", err instanceof Error ? err.message : "Try again.", "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openBulk = () => {
-    if (!period) return;
-    setBulkForm({
-      note: "",
-      amounts: Object.fromEntries(
-        allocatableUnits.map((unit) => [unit.unitId, String(unit.allocated ?? 0)]),
-      ),
-    });
-  };
-
-  const saveBulk = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!bulkForm || !period) return;
-    if (bulkForm.note.trim().length < 2) {
-      pushToast("Add a note", "Write a short note explaining the allocations.", "error");
-      return;
-    }
-    const items = allocatableUnits.map((unit) => ({
-      unitId: unit.unitId,
-      amount: Number(bulkForm.amounts[unit.unitId] ?? unit.allocated ?? 0),
-    }));
-    if (items.some((item) => !Number.isFinite(item.amount) || item.amount < 0)) {
-      pushToast("Check the amounts", "Every allocation must be zero or more.", "error");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetch("/api/budget/allocations", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ periodId: period.id, note: bulkForm.note.trim(), items }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; updated?: number };
-      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to save the allocations.");
-      pushToast("Allocations saved", `${payload.updated ?? items.length} units updated for ${period.label}.`, "success");
-      setBulkForm(null);
-      void load(period.id);
-      portal.triggerRefresh();
-    } catch (err) {
-      pushToast("Could not save allocations", err instanceof Error ? err.message : "Try again.", "error");
     } finally {
       setSaving(false);
     }
@@ -846,15 +732,6 @@ export const BudgetPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={openBulk}
-                disabled={!period}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] disabled:opacity-50 cursor-pointer"
-              >
-                <ListChecks className="w-4 h-4" />
-                <span>Bulk allocate</span>
-              </button>
-              <button
-                type="button"
                 onClick={openUsgExpense}
                 disabled={!period}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
@@ -1046,62 +923,57 @@ export const BudgetPage: React.FC = () => {
           {isUsg ? (
             <>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <section className="lg:col-span-2 bg-white rounded-[16px] hairline-border p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-[15px] font-semibold text-[#0D2135]">University pool</h2>
-                      <p className="text-[11px] text-[#7D8EA1]">
-                        {formatDate(period.startsOn)} – {formatDate(period.endsOn)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
+                <div className="lg:col-span-2 flex flex-col gap-4">
+                  <PoolFundsPanel
+                    periodId={period.id}
+                    refreshKey={portal.pollTick}
+                    pushToast={pushToast}
+                    onChanged={() => void load(period.id)}
+                  />
+                  <section className="bg-white rounded-[16px] hairline-border p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-[15px] font-semibold text-[#0D2135]">Pool distribution</h2>
+                        <p className="text-[11px] text-[#7D8EA1]">
+                          {formatDate(period.startsOn)} – {formatDate(period.endsOn)}
+                        </p>
+                      </div>
                       <StatusPill status={pillFor(period.status)} />
+                    </div>
+                    <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {[
+                        { label: "Allocated", value: formatPhp(summary?.allocatedTotal) },
+                        { label: "Committed", value: formatPhp(summary?.committedTotal) },
+                        { label: "Spent", value: formatPhp(summary?.spentTotal) },
+                        { label: "Unallocated", value: formatPhp(summary?.remaining) },
+                      ].map((item) => (
+                        <div key={item.label} className="rounded-[10px] bg-[#FAFAF7] hairline-border px-3 py-2.5">
+                          <p className="text-[10px] uppercase tracking-wider text-[#7D8EA1] font-semibold">{item.label}</p>
+                          <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums mt-0.5">{item.value}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4">
+                      <div className="flex items-center justify-between text-[11px] text-[#4A6580] mb-1.5">
+                        <span>Pool allocation</span>
+                        <span>{allocatedPct}% assigned</span>
+                      </div>
+                      <div className="w-full h-2 bg-[#F4F2EA] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${allocatedPct > 100 ? "bg-[#A64545]" : "bg-[#16324F]"}`}
+                          style={{ width: `${Math.min(100, Math.max(0, allocatedPct))}%` }}
+                        />
+                      </div>
                       <button
                         type="button"
-                        onClick={openPoolEditor}
-                        className="p-1.5 rounded-[8px] hairline-border bg-white text-[#4A6580] hover:bg-[#F4F2EA]"
-                        title="Edit pool"
+                        onClick={() => setTab("action")}
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#16324F] hover:underline"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        View allocated funds →
                       </button>
                     </div>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {[
-                      { label: "Pool", value: formatPhp(summary?.totalAmount) },
-                      { label: "Allocated", value: formatPhp(summary?.allocatedTotal) },
-                      { label: "Committed", value: formatPhp(summary?.committedTotal) },
-                      { label: "Spent", value: formatPhp(summary?.spentTotal) },
-                    ].map((item) => (
-                      <div key={item.label} className="rounded-[10px] bg-[#FAFAF7] hairline-border px-3 py-2.5">
-                        <p className="text-[10px] uppercase tracking-wider text-[#7D8EA1] font-semibold">{item.label}</p>
-                        <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums mt-0.5">{item.value}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-4">
-                    <div className="flex items-center justify-between text-[11px] text-[#4A6580] mb-1.5">
-                      <span>Pool allocation</span>
-                      <span>{allocatedPct}% assigned</span>
-                    </div>
-                    <div className="w-full h-2 bg-[#F4F2EA] rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${allocatedPct > 100 ? "bg-[#A64545]" : "bg-[#16324F]"}`}
-                        style={{ width: `${Math.min(100, Math.max(0, allocatedPct))}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-[#7D8EA1]">
-                      Unallocated: {formatPhp(summary?.remaining)}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setTab("action")}
-                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#16324F] hover:underline"
-                    >
-                      View allocated funds →
-                    </button>
-                  </div>
-                </section>
+                  </section>
+                </div>
 
                 <section className="bg-[#F7EFD8] rounded-[16px] hairline-border p-5">
                   <div className="flex items-center gap-2">
@@ -1358,70 +1230,12 @@ export const BudgetPage: React.FC = () => {
                 </section>
               </div>
 
-              <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-                <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(22,50,79,0.08)]">
-                  <div>
-                    <h2 className="text-[15px] font-semibold text-[#0D2135]">Allocate the pool</h2>
-                    <p className="text-[11px] text-[#7D8EA1]">
-                      Unallocated: {formatPhp(summary?.remaining)} of {formatPhp(summary?.totalAmount)}.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={openBulk}
-                      disabled={!period}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] disabled:opacity-50"
-                    >
-                      <ListChecks className="w-3.5 h-3.5" /> Bulk edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={startAllocationWizard}
-                      disabled={!period || allocatableUnits.length === 0}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#E7D3A1] text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484] disabled:opacity-50"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" /> Guided allocation
-                    </button>
-                  </div>
-                </div>
-                {allocatableUnits.length === 0 ? (
-                  <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">
-                    No councils are available to allocate yet.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
-                    {allocatableUnits.map((unit) => (
-                      <li
-                        key={unit.unitId}
-                        className="px-5 py-3 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[12px] font-semibold text-[#0D2135]">
-                            {unit.unitName ?? unit.campusName ?? "Council"}
-                          </p>
-                          <p className="text-[11px] text-[#7D8EA1]">
-                            Allocated {formatPhp(unit.allocated)} · Remaining {formatPhp(unit.remainingAllocation)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openAllocation(unit)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
-                        >
-                          <Pencil className="w-3 h-3" /> Adjust
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-
               <AllocatedFundsPanel
                 periodId={period.id}
                 units={units}
+                refreshKey={portal.pollTick}
                 pushToast={pushToast}
-                onChanged={() => void load(periodId || undefined)}
+                onChanged={() => void load(period.id)}
               />
             </div>
           ) : (
@@ -1801,7 +1615,10 @@ export const BudgetPage: React.FC = () => {
                 <h2 className="text-[15px] font-semibold text-[#0D2135]">
                   {poolForm.id ? "Pool settings" : "Create budget pool"}
                 </h2>
-                <p className="text-[11px] text-[#7D8EA1]">Set the total amount and the deadline for this period.</p>
+                <p className="text-[11px] text-[#7D8EA1]">
+                  Set the label and request window. Add money with “Add funds” in the pool panel —
+                  supporting documents are optional.
+                </p>
               </div>
               <button type="button" onClick={() => setPoolForm(null)} className="p-1 text-[#7D8EA1] hover:text-[#0D2135]">
                 <X className="w-4 h-4" />
@@ -1839,32 +1656,18 @@ export const BudgetPage: React.FC = () => {
                 />
               </label>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Total pool (₱)
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={poolForm.totalAmount}
-                  onChange={(event) => setPoolForm({ ...poolForm, totalAmount: event.target.value })}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Status
-                <select
-                  value={poolForm.status}
-                  onChange={(event) => setPoolForm({ ...poolForm, status: event.target.value })}
-                  className={inputClass}
-                >
-                  <option value="draft">Draft</option>
-                  <option value="open">Open</option>
-                  <option value="closed">Closed</option>
-                </select>
-              </label>
-            </div>
+            <label className="block text-[11px] font-semibold text-[#4A6580]">
+              Status
+              <select
+                value={poolForm.status}
+                onChange={(event) => setPoolForm({ ...poolForm, status: event.target.value })}
+                className={inputClass}
+              >
+                <option value="draft">Draft</option>
+                <option value="open">Open</option>
+                <option value="closed">Closed</option>
+              </select>
+            </label>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1879,227 +1682,6 @@ export const BudgetPage: React.FC = () => {
                 className="px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold"
               >
                 {saving ? "Saving…" : poolForm.id ? "Save pool" : "Create pool"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {allocTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
-          <form onSubmit={saveAllocation} className="w-full max-w-[460px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[#0D2135]">
-                  {allocStep === 1 ? "Choose a council" : `Confirm ${allocTarget.unitName}`}
-                </h2>
-                <p className="text-[11px] text-[#7D8EA1]">
-                  {allocStep === 1
-                    ? "Step 1 of 2 · Pick the council and the amount."
-                    : "Step 2 of 2 · Review the change and add a note."}
-                </p>
-              </div>
-              <button type="button" onClick={() => setAllocTarget(null)} className="p-1 text-[#7D8EA1] hover:text-[#0D2135]">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <ProgressSteps steps={["Council & amount", "Confirm & save"]} currentStep={allocStep} />
-
-            {allocStep === 1 ? (
-              <>
-                <label className="block text-[11px] font-semibold text-[#4A6580]">
-                  Council
-                  <select
-                    value={allocTarget.unitId}
-                    onChange={(event) => {
-                      const unit = allocatableUnits.find((item) => item.unitId === event.target.value);
-                      setAllocTarget({
-                        ...allocTarget,
-                        unitId: event.target.value,
-                        unitName: unit?.unitName ?? unit?.campusName ?? "Council",
-                        allocated: unit?.allocated ?? 0,
-                        amount: String(unit?.allocated ?? 0),
-                      });
-                    }}
-                    className={inputClass}
-                  >
-                    {allocatableUnits.map((unit) => (
-                      <option key={unit.unitId} value={unit.unitId}>
-                        {unit.unitName ?? unit.campusName ?? "Council"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-[11px] font-semibold text-[#4A6580]">
-                  Allocation (₱)
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={allocTarget.amount}
-                    onChange={(event) => setAllocTarget({ ...allocTarget, amount: event.target.value })}
-                    className={inputClass}
-                  />
-                </label>
-                <p className="text-[10px] text-[#7D8EA1]">
-                  Currently {formatPhp(allocTarget.allocated)}. Unallocated pool:{" "}
-                  {formatPhp(summary?.remaining)}.
-                </p>
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setAllocTarget(null)}
-                    className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const amount = Number(allocTarget.amount);
-                      if (!Number.isFinite(amount) || amount < 0) {
-                        pushToast("Check the amount", "Enter zero or more.", "error");
-                        return;
-                      }
-                      setAllocStep(2);
-                    }}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] text-[#0D2135] text-[12px] font-semibold"
-                  >
-                    Continue <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="rounded-[12px] bg-[#FAFAF7] hairline-border p-4 space-y-1.5">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-[#7D8EA1]">Council</span>
-                    <span className="font-semibold text-[#0D2135]">{allocTarget.unitName}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-[#7D8EA1]">Current allocation</span>
-                    <span className="tabular-nums text-[#4A6580]">{formatPhp(allocTarget.allocated)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-[#7D8EA1]">New allocation</span>
-                    <span className="font-semibold tabular-nums text-[#0D2135]">
-                      {formatPhp(Number(allocTarget.amount || 0))}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-[rgba(22,50,79,0.08)] pt-1.5 text-[12px]">
-                    <span className="text-[#7D8EA1]">Change</span>
-                    <span
-                      className={`font-semibold tabular-nums ${
-                        Number(allocTarget.amount || 0) >= allocTarget.allocated
-                          ? "text-[#4F7A5A]"
-                          : "text-[#A64545]"
-                      }`}
-                    >
-                      {Number(allocTarget.amount || 0) >= allocTarget.allocated ? "+" : "−"}
-                      {formatPhp(Math.abs(Number(allocTarget.amount || 0) - allocTarget.allocated))}
-                    </span>
-                  </div>
-                </div>
-                <label className="block text-[11px] font-semibold text-[#4A6580]">
-                  Note
-                  <input
-                    required
-                    value={allocNote}
-                    onChange={(event) => setAllocNote(event.target.value)}
-                    className={inputClass}
-                    placeholder="Why this amount?"
-                  />
-                </label>
-                <p className="text-[10px] text-[#7D8EA1]">
-                  The total of all allocations cannot exceed the pool of {formatPhp(summary?.totalAmount)}.
-                </p>
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setAllocStep(1)}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" /> Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold"
-                  >
-                    {saving ? "Saving…" : "Save allocation"}
-                  </button>
-                </div>
-              </>
-            )}
-          </form>
-        </div>
-      )}
-
-      {bulkForm && period && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2135]/40 p-4">
-          <form onSubmit={saveBulk} className="w-full max-w-[480px] bg-white rounded-[16px] hairline-border max-h-[90vh] overflow-y-auto p-5 space-y-3">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[#0D2135]">Bulk allocations</h2>
-                <p className="text-[11px] text-[#7D8EA1]">
-                  Set every allocation for {period.label} in one pass. Pool: {formatPhp(summary?.totalAmount)}.
-                </p>
-              </div>
-              <button type="button" onClick={() => setBulkForm(null)} className="p-1 text-[#7D8EA1] hover:text-[#0D2135]">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="max-h-64 overflow-y-auto rounded-[8px] hairline-border divide-y divide-[rgba(22,50,79,0.06)]">
-              {allocatableUnits.map((unit) => (
-                <label key={unit.unitId} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <span className="text-[12px] font-semibold text-[#0D2135]">
-                    {unit.unitName ?? unit.campusName ?? "Council"}
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={bulkForm.amounts[unit.unitId] ?? ""}
-                    onChange={(event) =>
-                      setBulkForm({
-                        ...bulkForm,
-                        amounts: { ...bulkForm.amounts, [unit.unitId]: event.target.value },
-                      })
-                    }
-                    className="w-32 px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA] text-right tabular-nums"
-                  />
-                </label>
-              ))}
-              {allocatableUnits.length === 0 && (
-                <p className="px-3 py-4 text-center text-[12px] text-[#7D8EA1]">No units are available yet.</p>
-              )}
-            </div>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Note
-              <input
-                required
-                value={bulkForm.note}
-                onChange={(event) => setBulkForm({ ...bulkForm, note: event.target.value })}
-                className={inputClass}
-                placeholder="Why these amounts?"
-              />
-            </label>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setBulkForm(null)}
-                className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
-              >
-                {saving ? "Saving…" : "Save allocations"}
               </button>
             </div>
           </form>

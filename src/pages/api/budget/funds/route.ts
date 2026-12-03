@@ -13,6 +13,7 @@ type Body = {
   spendFrom?: string | null;
   spendTo?: string | null;
   note?: string;
+  eventId?: string | null;
 };
 
 /** Lists itemized fund allocations for a period. USG only. */
@@ -26,12 +27,24 @@ export async function GET(request: Request) {
       p_period_id: periodId,
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    let events: unknown[] = [];
+    try {
+      const ev = await callRpc<RpcResult & { events?: unknown[] }>("list_budget_fund_events", {
+        p_session_token: token,
+      });
+      if (ev.ok) events = ev.events ?? [];
+    } catch {
+      // The ledger is still usable if the event lookup is temporarily down.
+    }
     return NextResponse.json({
       ok: true,
       periodId: res.periodId,
       totalPool: res.totalPool ?? 0,
       allocatedTotal: res.allocatedTotal ?? 0,
       unallocated: res.unallocated ?? 0,
+      scopeFrom: res.scopeFrom ?? null,
+      scopeTo: res.scopeTo ?? null,
+      events,
       entries: res.entries ?? [],
       unitTotals: res.unitTotals ?? [],
     });
@@ -57,7 +70,7 @@ export async function POST(request: Request) {
   }
   try {
     const res = await callRpc<RpcResult & { id?: string; allocatedTotal?: number }>(
-      "add_budget_fund_allocation",
+      "add_budget_fund_allocation_v2",
       {
         p_session_token: token,
         p_period_id: body.periodId,
@@ -66,6 +79,7 @@ export async function POST(request: Request) {
         p_spend_from: body.spendFrom || null,
         p_spend_to: body.spendTo || null,
         p_note: (body.note ?? "").trim(),
+        p_event_id: body.eventId || null,
       },
     );
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });

@@ -99,6 +99,16 @@ const RPC_MESSAGES: Record<string, string> = {
     "Set a start and end date. The end date cannot come before the start date.",
   pool_exceeded:
     "That allocation would push the total above the pool. Raise the pool or lower another council.",
+  pool_empty:
+    "The university pool is empty. Add funds to the pool before allocating to a council.",
+  scope_outside:
+    "That spend window falls outside this period's scope. Pick months inside the period.",
+  event_past: "That event has already passed. Link an upcoming or ongoing event.",
+  event_outside_scope:
+    "That event happens outside the spend window. Widen the window or choose another event.",
+  event_scope:
+    "That event is not scoped to this council. Choose an event that covers the council.",
+  invalid_event: "Choose an upcoming event from the events page.",
   pool_below_allocations:
     "The pool cannot be smaller than what is already allocated to councils.",
   past_deadline:
