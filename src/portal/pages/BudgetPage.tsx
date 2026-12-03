@@ -1051,6 +1051,7 @@ export const BudgetPage: React.FC = () => {
                 pushToast={pushToast}
                 onChanged={() => void load(periodId || undefined)}
                 selfUnitName={isUsg ? "USG office" : ownCouncilName}
+                refreshKey={portal.pollTick}
               />
             </>
           ) : isUsg ? (
