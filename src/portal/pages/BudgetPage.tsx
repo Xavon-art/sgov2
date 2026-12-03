@@ -814,7 +814,7 @@ export const BudgetPage: React.FC = () => {
                 active={tab === "liquidation"}
                 onClick={() => setTab("liquidation")}
                 icon={<FileText className="w-4 h-4" />}
-                label="Liquidation"
+                label="Spend"
               />
             </div>
             <p className="text-[11px] text-[#7D8EA1]">
@@ -824,8 +824,8 @@ export const BudgetPage: React.FC = () => {
                   : "Your allocation, deadline, and spending at a glance."
                 : tab === "liquidation"
                   ? isUsg
-                    ? "Request liquidations and review what councils submit."
-                    : "Upload supporting files and follow USG's liquidation decision."
+                    ? "Track spend against allocations, request council reports, and file your own liquidation."
+                    : "Track spend against your allocation and file your liquidation."
                   : isUsg
                     ? "Review council requests and assign their allocations, step by step."
                     : "File a new request in three short steps and follow it to a decision."}
@@ -1062,13 +1062,47 @@ export const BudgetPage: React.FC = () => {
           )}
           </>
           ) : tab === "liquidation" ? (
-            <LiquidationPanel
-              isUsg={isUsg}
-              periodId={period.id}
-              units={units}
-              pushToast={pushToast}
-              onChanged={() => void load(periodId || undefined)}
-            />
+            <>
+              <Reveal delay={0.05}>
+                <SummaryStrip
+                  items={[
+                    {
+                      label: isUsg ? "Allocated" : "Allocation",
+                      value: formatPhp(summary?.allocatedTotal),
+                      sublabel: isUsg ? "Assigned to councils this period" : `${period.label} allocation`,
+                      accent: "brass",
+                    },
+                    {
+                      label: "Spent",
+                      value: formatPhp(summary?.spentTotal),
+                      sublabel: "Approved liquidations",
+                      progressPct: spentPct,
+                      accent: spentPct > 90 ? "danger" : "default",
+                    },
+                    {
+                      label: "Unspent",
+                      value: formatPhp(Math.max(0, (summary?.allocatedTotal ?? 0) - (summary?.spentTotal ?? 0))),
+                      sublabel: "Still available from allocations",
+                      accent: (summary?.allocatedTotal ?? 0) - (summary?.spentTotal ?? 0) <= 0 ? "danger" : "success",
+                    },
+                    {
+                      label: "Utilization",
+                      value: `${spentPct}%`,
+                      sublabel: isUsg ? "Of allocations liquidated" : "Of your allocation liquidated",
+                    },
+                  ]}
+                  caption="Spent increases only when a liquidation is approved. USG's own filing auto-approves on submit."
+                />
+              </Reveal>
+              <LiquidationPanel
+                isUsg={isUsg}
+                periodId={period.id}
+                units={units}
+                pushToast={pushToast}
+                onChanged={() => void load(periodId || undefined)}
+                selfUnitName={isUsg ? "USG office" : ownCouncilName}
+              />
+            </>
           ) : isUsg ? (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
@@ -1494,7 +1528,7 @@ export const BudgetPage: React.FC = () => {
                     <th className="text-left font-semibold px-3 py-2.5">Event</th>
                     <th className="text-right font-semibold px-3 py-2.5">Requested</th>
                     <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                    <th className="text-right font-semibold px-3 py-2.5">Spent</th>
+                    <th className="text-right font-semibold px-3 py-2.5">Logged</th>
                     <th className="text-left font-semibold px-3 py-2.5">Status</th>
                     <th className="text-right font-semibold px-5 py-2.5">Action</th>
                   </tr>
@@ -1558,7 +1592,9 @@ export const BudgetPage: React.FC = () => {
           <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
             <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
               <h2 className="text-[15px] font-semibold text-[#0D2135]">Recorded expenses</h2>
-              <p className="text-[11px] text-[#7D8EA1]">Spending logged against approved requests.</p>
+              <p className="text-[11px] text-[#7D8EA1]">
+                Manual logs for approved requests. The Spend tab counts approved liquidations.
+              </p>
             </div>
             {expenses.length === 0 ? (
               <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">

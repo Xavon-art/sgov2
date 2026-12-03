@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 type Body = {
   periodId?: string;
   unitId?: string;
+  self?: boolean;
   title?: string;
   note?: string;
   amount?: number | string;
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
   }
 }
 
-/** USG requests a liquidation from a council (or auto-approves its own). */
+/** A council/USG files its own liquidation, or USG requests one from a council. */
 export async function POST(request: Request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -49,7 +50,8 @@ export async function POST(request: Request) {
     body = {};
   }
   const title = (body.title ?? "").trim();
-  if (!body.unitId || title.length < 4) {
+  const self = body.self === true;
+  if ((!self && !body.unitId) || title.length < 4) {
     return NextResponse.json({ ok: false, message: messageFor("invalid_title") }, { status: 400 });
   }
   const amount = Number(body.amount ?? 0);
@@ -57,15 +59,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, message: messageFor("invalid_amount") }, { status: 400 });
   }
   try {
-    const res = await callRpc<RpcResult & { id?: string; status?: string }>("create_budget_liquidation", {
-      p_session_token: token,
-      p_period_id: body.periodId || null,
-      p_unit_id: body.unitId,
-      p_title: title,
-      p_note: (body.note ?? "").trim(),
-      p_amount: amount,
-      p_due_on: body.dueOn || null,
-    });
+    const res = await callRpc<RpcResult & { id?: string; status?: string }>(
+      self ? "create_self_budget_liquidation" : "create_budget_liquidation",
+      {
+        p_session_token: token,
+        p_period_id: body.periodId || null,
+        p_unit_id: body.unitId ?? null,
+        p_title: title,
+        p_note: (body.note ?? "").trim(),
+        p_amount: amount,
+        p_due_on: body.dueOn || null,
+      },
+    );
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, id: res.id, status: res.status });
   } catch (error) {

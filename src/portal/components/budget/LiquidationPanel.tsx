@@ -29,6 +29,7 @@ type Liquidation = {
   decisionRemark?: string;
   dueOn?: string | null;
   autoApproved?: boolean;
+  isOwn?: boolean;
   createdAt?: string;
   submittedAt?: string | null;
   decidedAt?: string | null;
@@ -58,8 +59,12 @@ const statusTone = (status: string) => {
   return "bg-[#F4F2EA] text-[#7D8EA1]";
 };
 
-const statusText = (status: string) =>
-  status === "under_review" ? "Under review" : status.charAt(0).toUpperCase() + status.slice(1);
+const statusText = (status: string, autoApproved?: boolean) =>
+  status === "under_review"
+    ? "Under review"
+    : status === "approved" && autoApproved
+      ? "Approved (self)"
+      : status.charAt(0).toUpperCase() + status.slice(1);
 
 export const LiquidationPanel: React.FC<{
   isUsg: boolean;
@@ -67,11 +72,12 @@ export const LiquidationPanel: React.FC<{
   units: UnitOption[];
   pushToast: (title: string, body?: string, tone?: "success" | "error" | "warning") => void;
   onChanged: () => void;
-}> = ({ isUsg, periodId, units, pushToast, onChanged }) => {
+  selfUnitName?: string;
+}> = ({ isUsg, periodId, units, pushToast, onChanged, selfUnitName }) => {
   const [rows, setRows] = useState<Liquidation[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
-  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState<"request" | "self" | null>(null);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState("");
   const [unitId, setUnitId] = useState("");
@@ -106,34 +112,48 @@ export const LiquidationPanel: React.FC<{
     if (!selectedId && rows.length > 0) setSelectedId(rows[0].id);
   }, [rows, selectedId]);
 
+  const openForm = (mode: "request" | "self") => {
+    setFormMode((current) => (current === mode ? null : mode));
+    setUnitId(""); setTitle(""); setNote(""); setAmount(""); setDueOn("");
+  };
+
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!unitId || title.trim().length < 4) {
-      pushToast("Complete the request", "Pick a council and give the liquidation a title.", "warning");
+    if (!formMode) return;
+    if ((formMode === "request" && !unitId) || title.trim().length < 4) {
+      pushToast(
+        "Complete the liquidation",
+        formMode === "request" ? "Pick a council and give the report a title." : "Give the liquidation a title.",
+        "warning",
+      );
       return;
     }
     setSaving(true);
     try {
+      const self = formMode === "self";
       const res = await fetch("/api/budget/liquidations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          periodId, unitId, title, note,
+          periodId,
+          self,
+          unitId: self ? undefined : unitId,
+          title, note,
           amount: Number(amount || 0),
-          dueOn: dueOn || null,
+          dueOn: self ? null : dueOn || null,
         }),
       });
       const payload = (await res.json().catch(() => ({}))) as Payload & { status?: string };
-      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not create the request.");
+      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not create the liquidation.");
       pushToast(
-        payload.status === "approved" ? "Liquidation recorded" : "Liquidation requested",
-        payload.status === "approved"
-          ? "USG liquidations are auto-approved and visible to councils."
+        self ? "Liquidation created" : "Liquidation requested",
+        self
+          ? "Attach your supporting files, then submit. USG filings approve on submit."
           : "The council can now upload supporting files.",
         "success",
       );
       setUnitId(""); setTitle(""); setNote(""); setAmount(""); setDueOn("");
-      setFormOpen(false);
+      setFormMode(null);
       await load();
       onChanged();
     } catch (error) {
@@ -245,11 +265,11 @@ export const LiquidationPanel: React.FC<{
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-[#0D2135]">Liquidation</h2>
+          <h2 className="text-[15px] font-semibold text-[#0D2135]">Liquidation reports</h2>
           <p className="text-[11px] text-[#7D8EA1]">
             {isUsg
-              ? "Request liquidations, review council submissions, and keep every report visible."
-              : "Upload supporting files for requested liquidations and follow USG's decision."}
+              ? "Request a report from a council, file your own, and review what councils submit."
+              : "File your own liquidation, upload supporting files, and follow USG's decision."}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -258,39 +278,62 @@ export const LiquidationPanel: React.FC<{
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
           {isUsg && (
-            <button type="button" onClick={() => setFormOpen((open) => !open)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#E7D3A1] text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]">
-              {formOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {formOpen ? "Cancel" : "Request liquidation"}
+            <button type="button" onClick={() => openForm("request")}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]">
+              {formMode === "request" ? <X className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+              {formMode === "request" ? "Cancel" : "Request report"}
             </button>
           )}
+          <button type="button" onClick={() => openForm("self")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#E7D3A1] text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]">
+            {formMode === "self" ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {formMode === "self" ? "Cancel" : isUsg ? "File my liquidation" : "File liquidation"}
+          </button>
         </div>
       </div>
 
-      {isUsg && formOpen && (
+      {formMode && (
         <form onSubmit={create} className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Council
-              <select value={unitId} onChange={(e) => setUnitId(e.target.value)}
-                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white">
-                <option value="">Select a council</option>
-                {units.map((unit) => (
-                  <option key={unit.unitId} value={unit.unitId}>
-                    {unit.unitName ?? unit.campusName ?? "Council"}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {formMode === "request" ? (
+              <label className="block text-[11px] font-semibold text-[#4A6580]">
+                Council
+                <select value={unitId} onChange={(e) => setUnitId(e.target.value)}
+                  className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white">
+                  <option value="">Select a council</option>
+                  {units.map((unit) => (
+                    <option key={unit.unitId} value={unit.unitId}>
+                      {unit.unitName ?? unit.campusName ?? "Council"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <div className="block text-[11px] font-semibold text-[#4A6580]">
+                Filing for
+                <p className="mt-1 px-2.5 py-1.5 rounded-[6px] bg-[#FAFAF7] hairline-border text-[12px] font-normal text-[#0D2135] truncate">
+                  {selfUnitName ?? (isUsg ? "USG office" : "Your council")}
+                </p>
+              </div>
+            )}
             <label className="block text-[11px] font-semibold text-[#4A6580]">
               Expected amount (₱)
               <input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" min="0" step="0.01"
                 className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
             </label>
-            <div>
-              <p className="text-[11px] font-semibold text-[#4A6580]">Due on (optional)</p>
-              <DateSelects label="Liquidation due date" value={dueOn} onChange={setDueOn} className="mt-1" />
-            </div>
+            {formMode === "request" ? (
+              <div>
+                <p className="text-[11px] font-semibold text-[#4A6580]">Due on (optional)</p>
+                <DateSelects label="Liquidation due date" value={dueOn} onChange={setDueOn} className="mt-1" />
+              </div>
+            ) : (
+              <div className="block text-[11px] font-semibold text-[#4A6580]">
+                Files
+                <p className="mt-1 px-2.5 py-1.5 rounded-[6px] bg-[#FAFAF7] hairline-border text-[12px] font-normal text-[#4A6580]">
+                  Create the report, then attach supporting files below.
+                </p>
+              </div>
+            )}
             <label className="block text-[11px] font-semibold text-[#4A6580]">
               Title
               <input value={title} onChange={(e) => setTitle(e.target.value)}
@@ -335,7 +378,7 @@ export const LiquidationPanel: React.FC<{
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-[12px] font-semibold text-[#0D2135] leading-snug">{row.title}</p>
                       <span className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${statusTone(row.status)}`}>
-                        {statusText(row.status)}
+                        {statusText(row.status, row.autoApproved)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-[#7D8EA1]">
@@ -373,7 +416,7 @@ export const LiquidationPanel: React.FC<{
                   </p>
                 </div>
                 <span className={`shrink-0 px-2 py-1 rounded-full text-[10px] font-semibold ${statusTone(selected.status)}`}>
-                  {statusText(selected.status)}
+                  {statusText(selected.status, selected.autoApproved)}
                 </span>
               </div>
 
@@ -446,14 +489,14 @@ export const LiquidationPanel: React.FC<{
               )}
 
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[rgba(22,50,79,0.08)] pt-3">
-                {!isUsg && (selected.status === "requested" || selected.status === "returned") && (
+                {selected.isOwn && (selected.status === "requested" || selected.status === "returned") && (
                   <button type="button" onClick={() => void submit(selected)} disabled={busy === selected.id}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484] disabled:opacity-50">
                     <Send className="w-3.5 h-3.5" />
-                    {busy === selected.id ? "Submitting…" : "Submit for review"}
+                    {busy === selected.id ? "Submitting…" : isUsg ? "Submit & auto-approve" : "Submit for review"}
                   </button>
                 )}
-                {isUsg && selected.status === "under_review" && (
+                {isUsg && !selected.isOwn && selected.status === "under_review" && (
                   <>
                     <button type="button" onClick={() => void decide(selected, "rejected")}
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-[#FBEAEA] text-[11px] font-semibold text-[#A64545] hover:bg-[#F7DADA]">
@@ -471,7 +514,8 @@ export const LiquidationPanel: React.FC<{
                 )}
                 {selected.status === "approved" && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4F7A5A]">
-                    <Check className="w-3.5 h-3.5" /> Approved
+                    <Check className="w-3.5 h-3.5" />
+                    {selected.autoApproved ? "Approved — visible to all" : "Approved"}
                   </span>
                 )}
               </div>
