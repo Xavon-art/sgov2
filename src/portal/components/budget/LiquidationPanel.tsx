@@ -217,9 +217,13 @@ export const LiquidationPanel: React.FC<{
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ note: row.note ?? "" }),
       });
-      const payload = (await res.json().catch(() => ({}))) as Payload;
+      const payload = (await res.json().catch(() => ({}))) as Payload & { autoApproved?: boolean };
       if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not submit the liquidation.");
-      pushToast("Liquidation submitted", "USG will review the supporting files.", "success");
+      if (payload.autoApproved) {
+        pushToast("Liquidation approved", "Your filing is auto-approved and visible to all councils.", "success");
+      } else {
+        pushToast("Liquidation submitted", "USG will review the supporting files.", "success");
+      }
       await load();
       onChanged();
     } catch (error) {
