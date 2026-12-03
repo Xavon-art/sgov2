@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Calendar as CalendarIcon, MapPin, Plus, RefreshCw } from "lucide-react";
 import { useAuth } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
+import { DateSelects } from "../components/ui/DateSelects";
 
 type EventItem = {
   id: string;
@@ -170,15 +171,10 @@ export const UnitaryEventsPage: React.FC = () => {
                 className="mt-1 h-11 w-full rounded-[8px] hairline-border px-3 text-[12px]"
               />
             </label>
-            <label className="block">
+            <div className="block">
               <span className="text-[11px] font-semibold text-[var(--color-ink-soft)]">Date</span>
-              <input
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className="mt-1 h-11 w-full rounded-[8px] hairline-border px-3 text-[12px]"
-              />
-            </label>
+              <DateSelects label="Event date" value={date} onChange={setDate} className="mt-1" />
+            </div>
             <label className="block">
               <span className="text-[11px] font-semibold text-[var(--color-ink-soft)]">Venue</span>
               <input

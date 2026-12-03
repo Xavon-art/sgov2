@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { DateSelects } from '../components/ui/DateSelects';
 import { useRealtimeSignals } from '@/lib/realtime';
 import { useAuth, usePortal, useScope } from '../PortalContext';
 import { SubmissionTracker, type TrackerData } from '../components/SubmissionTracker';
@@ -1029,32 +1030,31 @@ export const GovernmentStructurePage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                  <p className="block text-[12px] font-semibold text-[#0D2135] mb-1">
                     Date Appointed *
-                  </label>
-                  <input
-                    type="date"
-                    required
+                  </p>
+                  <DateSelects
+                    label="Date appointed"
                     value={modalNode.dateAppointed}
-                    onChange={(e) =>
-                      setModalNode((p) => (p ? { ...p, dateAppointed: e.target.value } : null))
+                    onChange={(dateAppointed) =>
+                      setModalNode((p) => (p ? { ...p, dateAppointed } : null))
                     }
-                    className="w-full h-9 px-3 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
+                    min="1900-01-01"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                  <p className="block text-[12px] font-semibold text-[#0D2135] mb-1">
                     Term End Date (Panunungkulan) *
-                  </label>
-                  <input
-                    type="date"
-                    required
+                  </p>
+                  <DateSelects
+                    label="Term end date"
                     value={modalNode.termEndDate}
-                    onChange={(e) =>
-                      setModalNode((p) => (p ? { ...p, termEndDate: e.target.value } : null))
+                    onChange={(termEndDate) =>
+                      setModalNode((p) => (p ? { ...p, termEndDate } : null))
                     }
-                    className="w-full h-9 px-3 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] text-[#0D2135]"
+                    min={modalNode.dateAppointed || '1900-01-01'}
+                    max="2040-12-31"
                   />
                 </div>
               </div>

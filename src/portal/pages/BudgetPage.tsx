@@ -21,6 +21,7 @@ import { useAuth, usePortal, useScope } from "../PortalContext";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { ProgressSteps } from "../components/ui/ProgressSteps";
+import { DateSelects } from "../components/ui/DateSelects";
 import { Reveal } from "../../components/fx/Reveal";
 import { AllocatedFundsPanel } from "../components/budget/AllocatedFundsPanel";
 import { LiquidationPanel } from "../components/budget/LiquidationPanel";
@@ -1634,27 +1635,27 @@ export const BudgetPage: React.FC = () => {
                 placeholder="A.Y. 2026–2027"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Starts
-                <input
-                  required
-                  type="date"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <p className="text-[11px] font-semibold text-[#4A6580]">Starts</p>
+                <DateSelects
+                  label="Budget starts"
                   value={poolForm.startsOn}
-                  onChange={(event) => setPoolForm({ ...poolForm, startsOn: event.target.value })}
-                  className={inputClass}
+                  onChange={(startsOn) => setPoolForm({ ...poolForm, startsOn })}
+                  min={poolForm.id ? "2000-01-01" : undefined}
+                  className="mt-1"
                 />
-              </label>
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Deadline
-                <input
-                  required
-                  type="date"
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold text-[#4A6580]">Deadline</p>
+                <DateSelects
+                  label="Budget deadline"
                   value={poolForm.endsOn}
-                  onChange={(event) => setPoolForm({ ...poolForm, endsOn: event.target.value })}
-                  className={inputClass}
+                  onChange={(endsOn) => setPoolForm({ ...poolForm, endsOn })}
+                  min={poolForm.startsOn || undefined}
+                  className="mt-1"
                 />
-              </label>
+              </div>
             </div>
             <label className="block text-[11px] font-semibold text-[#4A6580]">
               Status

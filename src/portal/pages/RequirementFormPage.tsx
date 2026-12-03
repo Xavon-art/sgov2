@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
+import { DateSelects } from "../components/ui/DateSelects";
 
 export const RequirementFormPage = () => {
   const navigate = useNavigate();
@@ -93,9 +94,8 @@ export const RequirementFormPage = () => {
               className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]" />
           </div>
           <div>
-            <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Deadline</label>
-            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]" />
+            <p className="text-[12px] font-semibold text-[#0D2135] mb-1">Deadline</p>
+            <DateSelects label="Requirement deadline" value={dueDate} onChange={setDueDate} />
           </div>
           <div>
             <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">Announcement / description</label>

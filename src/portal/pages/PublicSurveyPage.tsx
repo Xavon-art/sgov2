@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { DateSelects } from "../components/ui/DateSelects";
 
 type Question = {
   id: string;
@@ -288,7 +289,12 @@ export const PublicSurveyPage: React.FC = () => {
         <textarea rows={5} value={String(answers[q.id] ?? "")} onChange={(e) => setAnswer(q.id, e.target.value)} className={field} />
       )}
       {q.type === "date" && (
-        <input type="date" value={String(answers[q.id] ?? "")} onChange={(e) => setAnswer(q.id, e.target.value)} className={field} />
+        <DateSelects
+          label={q.title}
+          value={String(answers[q.id] ?? "")}
+          onChange={(value) => setAnswer(q.id, value)}
+          min="1900-01-01"
+        />
       )}
       {q.type === "time" && (
         <input type="time" value={String(answers[q.id] ?? "")} onChange={(e) => setAnswer(q.id, e.target.value)} className={field} />

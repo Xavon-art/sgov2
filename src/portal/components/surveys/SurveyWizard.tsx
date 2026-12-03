@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Plus, Trash2 } from "lucide-react";
+import { DateSelects } from "../ui/DateSelects";
 
 export type DraftQuestion = {
   key: string;
@@ -251,7 +252,12 @@ export const SurveyWizard: React.FC<{
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className={label}>Deadline (optional)</label>
-                  <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} className={field} />
+                  <DateSelects
+                    label="Survey deadline"
+                    value={deadline}
+                    onChange={setDeadline}
+                    withTime
+                  />
                 </div>
                 <div>
                   <label className={label}>Response limit (optional)</label>

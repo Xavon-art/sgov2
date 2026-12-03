@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, FileText, Paperclip, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { uploadDocument } from "../../upload";
+import { DateSelects } from "../ui/DateSelects";
 
 type UnitOption = { unitId: string; unitName?: string; unitType?: string; campusName?: string };
 
@@ -284,11 +285,10 @@ export const LiquidationPanel: React.FC<{
               <input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" min="0" step="0.01"
                 className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
             </label>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Due on (optional)
-              <input value={dueOn} onChange={(e) => setDueOn(e.target.value)} type="date"
-                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
-            </label>
+            <div>
+              <p className="text-[11px] font-semibold text-[#4A6580]">Due on (optional)</p>
+              <DateSelects label="Liquidation due date" value={dueOn} onChange={setDueOn} className="mt-1" />
+            </div>
             <label className="block text-[11px] font-semibold text-[#4A6580]">
               Title
               <input value={title} onChange={(e) => setTitle(e.target.value)}

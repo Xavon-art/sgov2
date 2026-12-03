@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { FileText, Plus, RefreshCw, Trash2, Wallet, X } from "lucide-react";
 import { uploadDocument } from "../../upload";
+import { DateSelects } from "../ui/DateSelects";
 
 type DepositFile = {
   id: string;
@@ -43,8 +44,8 @@ export const PoolFundsPanel: React.FC<{
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
-  const [fromMonth, setFromMonth] = useState("");
-  const [toMonth, setToMonth] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [file, setFile] = useState<File | null>(null);
 
   const load = useCallback(async () => {
@@ -72,6 +73,10 @@ export const PoolFundsPanel: React.FC<{
       pushToast("Enter an amount", "The fund source must be greater than zero.", "warning");
       return;
     }
+    if (fromDate && toDate && toDate < fromDate) {
+      pushToast("Invalid scope", "The end date cannot come before the start date.", "warning");
+      return;
+    }
     if (file && file.size > MAX_BYTES) {
       pushToast("File too large", "Supporting documents are limited to 25 MB each.", "error");
       return;
@@ -83,10 +88,8 @@ export const PoolFundsPanel: React.FC<{
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           periodId, amount: value, note,
-          spendFrom: fromMonth ? `${fromMonth}-01` : null,
-          spendTo: toMonth
-            ? `${toMonth}-${String(new Date(Number(toMonth.slice(0, 4)), Number(toMonth.slice(5, 7)), 0).getDate()).padStart(2, "0")}`
-            : null,
+          spendFrom: fromDate || null,
+          spendTo: toDate || null,
         }),
       });
       const payload = (await res.json().catch(() => ({}))) as Payload & { id?: string };
@@ -106,7 +109,7 @@ export const PoolFundsPanel: React.FC<{
         if (!attached.ok || !attachedPayload.ok) throw new Error(attachedPayload.message ?? "Funds saved, but the document failed to attach.");
       }
       pushToast("Funds added", `${money(value)} is now available in the university pool.`, "success");
-      setAmount(""); setNote(""); setFromMonth(""); setToMonth(""); setFile(null); setOpen(false);
+      setAmount(""); setNote(""); setFromDate(""); setToDate(""); setFile(null); setOpen(false);
       await load();
       onChanged();
     } catch (error) {
@@ -164,16 +167,25 @@ export const PoolFundsPanel: React.FC<{
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="University fund, grant, donation..."
                 className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
             </label>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Scope from (optional)
-              <input value={fromMonth} onChange={(e) => setFromMonth(e.target.value)} type="month"
-                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
-            </label>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Scope until (optional)
-              <input value={toMonth} onChange={(e) => setToMonth(e.target.value)} type="month"
-                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
-            </label>
+            <div>
+              <p className="text-[11px] font-semibold text-[#4A6580]">Scope from (optional)</p>
+              <DateSelects
+                label="Scope from"
+                value={fromDate}
+                onChange={setFromDate}
+                className="mt-1"
+              />
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-[#4A6580]">Scope until (optional)</p>
+              <DateSelects
+                label="Scope until"
+                value={toDate}
+                onChange={setToDate}
+                min={fromDate || undefined}
+                className="mt-1"
+              />
+            </div>
           </div>
           <label className="block text-[11px] font-semibold text-[#4A6580]">
             Supporting document (optional, 25 MB max)

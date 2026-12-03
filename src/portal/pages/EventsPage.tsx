@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
+import { DateSelects } from "../components/ui/DateSelects";
 import { Reveal } from "../../components/fx/Reveal";
 
 type EventScope = "university" | "unit_type" | "units" | "unit" | "org";
@@ -905,15 +906,15 @@ export const EventsPage: React.FC = () => {
                 />
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block">
+                <div className="block">
                   <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Date</span>
-                  <input
-                    type="date"
+                  <DateSelects
+                    label="Event date"
                     value={form.eventDate}
-                    onChange={(e) => setForm({ ...form, eventDate: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                    onChange={(eventDate) => setForm({ ...form, eventDate })}
+                    className="mt-1"
                   />
-                </label>
+                </div>
                 <label className="block">
                   <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Time</span>
                   <input

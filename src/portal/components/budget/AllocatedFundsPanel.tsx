@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarRange, ChevronLeft, ChevronRight, Plus, Trash2, Wallet, X } from "lucide-react";
 import { ProgressSteps } from "../ui/ProgressSteps";
+import { DateSelects } from "../ui/DateSelects";
 
 type UnitOption = { unitId: string; unitName?: string; unitType?: string; campusName?: string };
 type FundEvent = {
@@ -43,19 +44,20 @@ type Payload = {
 
 const money = (n: number | null | undefined) =>
   `₱${Number(n ?? 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
+const todayIso = () => new Date().toISOString().slice(0, 10);
 const signedMoney = (n: number | null | undefined) => {
   const value = Number(n ?? 0);
   return `${value < 0 ? "−" : ""}${money(Math.abs(value))}`;
 };
-const lastDay = (month: string) => {
-  const [y, m] = month.split("-").map(Number);
-  if (!y || !m) return "";
-  return `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
-};
 const monthLabel = (from?: string | null, to?: string | null) => {
   if (!from && !to) return "No spend window";
-  const fmt = (v?: string | null) =>
-    v ? new Date(`${v}T00:00:00`).toLocaleDateString("en-PH", { month: "short", year: "numeric" }) : "—";
+  const fmt = (v?: string | null) => {
+    if (!v) return "—";
+    const d = new Date(`${v.slice(0, 10)}T00:00:00`);
+    return Number.isNaN(d.getTime())
+      ? v
+      : d.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+  };
   return `${fmt(from)} → ${fmt(to)}`;
 };
 const dayLabel = (v?: string | null) => {
@@ -78,8 +80,8 @@ export const AllocatedFundsPanel: React.FC<{
   const [saving, setSaving] = useState(false);
   const [unitId, setUnitId] = useState("");
   const [amount, setAmount] = useState("");
-  const [fromMonth, setFromMonth] = useState("");
-  const [toMonth, setToMonth] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [note, setNote] = useState("");
   const [eventId, setEventId] = useState("");
 
@@ -104,7 +106,7 @@ export const AllocatedFundsPanel: React.FC<{
   }, [load, refreshKey]);
 
   const reset = () => {
-    setUnitId(""); setAmount(""); setFromMonth(""); setToMonth(""); setNote(""); setEventId(""); setStep(0);
+    setUnitId(""); setAmount(""); setFromDate(""); setToDate(""); setNote(""); setEventId(""); setStep(0);
   };
   const close = () => {
     setFormOpen(false);
@@ -115,9 +117,9 @@ export const AllocatedFundsPanel: React.FC<{
     setEventId(id);
     const event = (data?.events ?? []).find((item) => item.id === id);
     if (!event) return;
-    const month = event.eventDate.slice(0, 7);
-    setFromMonth(month);
-    setToMonth(month);
+    const day = event.eventDate.slice(0, 10);
+    setFromDate(day);
+    setToDate(day);
     if (!note.trim()) setNote(event.title);
   };
 
@@ -127,25 +129,24 @@ export const AllocatedFundsPanel: React.FC<{
       pushToast("Complete the allocation", "Choose a council and enter an amount above zero.", "warning");
       return false;
     }
-    if (fromMonth && toMonth && toMonth < fromMonth) {
-      pushToast("Invalid spend window", "The end month cannot come before the start month.", "warning");
+    if (fromDate && toDate && toDate < fromDate) {
+      pushToast("Invalid spend window", "The end date cannot come before the start date.", "warning");
       return false;
     }
     const scopeFrom = data?.scopeFrom;
     const scopeTo = data?.scopeTo;
-    if (scopeFrom && fromMonth && fromMonth.slice(0, 7) < scopeFrom.slice(0, 7)) {
+    if (scopeFrom && fromDate && fromDate < scopeFrom.slice(0, 10)) {
       pushToast("Outside the scope", `The window must start no earlier than ${dayLabel(scopeFrom)}.`, "warning");
       return false;
     }
-    if (scopeTo && toMonth && toMonth.slice(0, 7) > scopeTo.slice(0, 7)) {
+    if (scopeTo && toDate && toDate > scopeTo.slice(0, 10)) {
       pushToast("Outside the scope", `The window must end no later than ${dayLabel(scopeTo)}.`, "warning");
       return false;
     }
     const event = (data?.events ?? []).find((item) => item.id === eventId);
     if (event) {
-      const from = fromMonth ? `${fromMonth}-01` : "";
-      const to = toMonth ? lastDay(toMonth) : "";
-      if ((from && event.eventDate < from) || (to && event.eventDate > to)) {
+      const day = event.eventDate.slice(0, 10);
+      if ((fromDate && day < fromDate) || (toDate && day > toDate)) {
         pushToast("Event outside the scope", "This event does not fall inside the spend window.", "warning");
         return false;
       }
@@ -162,8 +163,8 @@ export const AllocatedFundsPanel: React.FC<{
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           periodId, unitId, amount: Number(amount),
-          spendFrom: fromMonth ? `${fromMonth}-01` : null,
-          spendTo: toMonth ? lastDay(toMonth) : null,
+          spendFrom: fromDate || null,
+          spendTo: toDate || null,
           note, eventId: eventId || null,
         }),
       });
@@ -201,6 +202,8 @@ export const AllocatedFundsPanel: React.FC<{
   );
   const poolEmpty = Number(data?.totalPool ?? 0) <= 0;
   const selectedEvent = (data?.events ?? []).find((item) => item.id === eventId);
+  const scopeStart = data?.scopeFrom?.slice(0, 10) ?? "";
+  const scopeFloor = scopeStart && scopeStart > todayIso() ? scopeStart : undefined;
 
   return (
     <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
@@ -281,19 +284,29 @@ export const AllocatedFundsPanel: React.FC<{
                       </option>
                     ))}
                   </select>
-                  <p className="mt-1 text-[10px] font-normal text-[#7D8EA1]">Picking an event fills the spend window to that event month.</p>
+                  <p className="mt-1 text-[10px] font-normal text-[#7D8EA1]">Picking an event fills the spend window to that event day.</p>
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="block text-[11px] font-semibold text-[#4A6580]">
-                    Spend from (optional)
-                    <input value={fromMonth} onChange={(e) => setFromMonth(e.target.value)} type="month"
-                      className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-[#4A6580]">
-                    Spend until (optional)
-                    <input value={toMonth} onChange={(e) => setToMonth(e.target.value)} type="month"
-                      className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white" />
-                  </label>
+                  <div>
+                    <p className="text-[11px] font-semibold text-[#4A6580]">Spend from (optional)</p>
+                    <DateSelects
+                      label="Spend from"
+                      value={fromDate}
+                      onChange={setFromDate}
+                      min={scopeFloor}
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-[#4A6580]">Spend until (optional)</p>
+                    <DateSelects
+                      label="Spend until"
+                      value={toDate}
+                      onChange={setToDate}
+                      min={fromDate || scopeFloor}
+                      className="mt-1"
+                    />
+                  </div>
                 </div>
                 <label className="block text-[11px] font-semibold text-[#4A6580]">
                   What is this allocation for? (optional)
@@ -308,7 +321,7 @@ export const AllocatedFundsPanel: React.FC<{
                 <div className="rounded-[10px] bg-[#FAFAF7] hairline-border p-4 text-[12px] text-[#4A6580] space-y-1.5">
                   <p><span className="font-semibold text-[#0D2135]">Council:</span> {units.find((u) => u.unitId === unitId)?.unitName ?? "—"}</p>
                   <p><span className="font-semibold text-[#0D2135]">Amount:</span> {money(Number(amount || 0))}</p>
-                  <p><span className="font-semibold text-[#0D2135]">Spend window:</span> {monthLabel(fromMonth ? `${fromMonth}-01` : null, toMonth ? lastDay(toMonth) : null)}</p>
+                  <p><span className="font-semibold text-[#0D2135]">Spend window:</span> {monthLabel(fromDate, toDate)}</p>
                   <p><span className="font-semibold text-[#0D2135]">Linked event:</span> {selectedEvent ? `${selectedEvent.title} · ${dayLabel(selectedEvent.eventDate)}` : "None"}</p>
                   <p><span className="font-semibold text-[#0D2135]">Purpose:</span> {note || "—"}</p>
                   <p className="pt-1 text-[11px] text-[#7D8EA1]">

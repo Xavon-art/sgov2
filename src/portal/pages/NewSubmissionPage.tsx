@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { DocumentType } from "../types";
+import { DateSelects } from "../components/ui/DateSelects";
 import type {
   RequiredSlot,
   Submission as SourceSubmission,
@@ -438,12 +439,7 @@ export const NewSubmissionPage: React.FC = () => {
             <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
               Deadline
             </label>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px]"
-            />
+            <DateSelects label="Submission deadline" value={dueDate} onChange={setDueDate} />
             <p className="text-[11px] text-[#7D8EA1] mt-1">
               LSG councils see this deadline on the assignment. Leave blank if none.
             </p>
