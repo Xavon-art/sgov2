@@ -24,6 +24,8 @@ import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { ProgressSteps } from "../components/ui/ProgressSteps";
 import { Reveal } from "../../components/fx/Reveal";
+import { AllocatedFundsPanel } from "../components/budget/AllocatedFundsPanel";
+import { LiquidationPanel } from "../components/budget/LiquidationPanel";
 
 type Period = {
   id: string;
@@ -371,7 +373,7 @@ export const BudgetPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string>("");
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<"overview" | "action">("overview");
+  const [tab, setTab] = useState<"overview" | "action" | "liquidation">("overview");
   const [requestStep, setRequestStep] = useState(1);
   const [allocStep, setAllocStep] = useState(1);
   const [reviewId, setReviewId] = useState("");
@@ -950,15 +952,25 @@ export const BudgetPage: React.FC = () => {
                 label={isUsg ? "Check / Allocate" : "Request Budget"}
                 badge={isUsg ? pending.length : undefined}
               />
+              <TabButton
+                active={tab === "liquidation"}
+                onClick={() => setTab("liquidation")}
+                icon={<FileText className="w-4 h-4" />}
+                label="Liquidation"
+              />
             </div>
             <p className="text-[11px] text-[#7D8EA1]">
               {tab === "overview"
                 ? isUsg
                   ? "Your pool, allocations, and spending at a glance."
                   : "Your allocation, deadline, and spending at a glance."
-                : isUsg
-                  ? "Review council requests and assign their allocations, step by step."
-                  : "File a new request in three short steps and follow it to a decision."}
+                : tab === "liquidation"
+                  ? isUsg
+                    ? "Request liquidations and review what councils submit."
+                    : "Upload supporting files and follow USG's liquidation decision."
+                  : isUsg
+                    ? "Review council requests and assign their allocations, step by step."
+                    : "File a new request in three short steps and follow it to a decision."}
             </p>
           </div>
 
@@ -1081,6 +1093,13 @@ export const BudgetPage: React.FC = () => {
                     <p className="mt-1.5 text-[11px] text-[#7D8EA1]">
                       Unallocated: {formatPhp(summary?.remaining)}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setTab("action")}
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#16324F] hover:underline"
+                    >
+                      View allocated funds →
+                    </button>
                   </div>
                 </section>
 
@@ -1189,6 +1208,14 @@ export const BudgetPage: React.FC = () => {
             </>
           )}
           </>
+          ) : tab === "liquidation" ? (
+            <LiquidationPanel
+              isUsg={isUsg}
+              periodId={period.id}
+              units={units}
+              pushToast={pushToast}
+              onChanged={() => void load(periodId || undefined)}
+            />
           ) : isUsg ? (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
@@ -1389,6 +1416,13 @@ export const BudgetPage: React.FC = () => {
                   </ul>
                 )}
               </section>
+
+              <AllocatedFundsPanel
+                periodId={period.id}
+                units={units}
+                pushToast={pushToast}
+                onChanged={() => void load(periodId || undefined)}
+              />
             </div>
           ) : (
             <>
