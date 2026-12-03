@@ -9,7 +9,6 @@ import {
   Eye,
   FileText,
   Plus,
-  Receipt,
   RefreshCw,
   Send,
   SlidersHorizontal,
@@ -86,16 +85,6 @@ type UpcomingEvent = {
   status?: string;
 };
 
-type ExpenseRow = {
-  id: string;
-  requestId?: string | null;
-  amount: number;
-  description: string;
-  receiptFile?: string | null;
-  recordedBy?: string;
-  recordedAt: string;
-};
-
 type Summary = {
   totalAmount: number;
   allocatedTotal: number;
@@ -114,7 +103,6 @@ type Overview = {
   period: Period | null;
   units: UnitRow[];
   budgets: BudgetRow[];
-  expenses?: ExpenseRow[];
   summary: Summary;
 };
 
@@ -378,9 +366,6 @@ export const BudgetPage: React.FC = () => {
   const [decisionTarget, setDecisionTarget] = useState<{ budget: BudgetRow; kind: DecisionKind } | null>(null);
   const [decisionAmount, setDecisionAmount] = useState("");
   const [decisionRemark, setDecisionRemark] = useState("");
-  const [expenseTarget, setExpenseTarget] = useState<BudgetRow | null>(null);
-  const [expenseAmount, setExpenseAmount] = useState("");
-  const [expenseDescription, setExpenseDescription] = useState("");
 
   const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
@@ -423,7 +408,6 @@ export const BudgetPage: React.FC = () => {
   const periods = data?.periods ?? [];
   const budgets = data?.budgets ?? [];
   const units = data?.units ?? [];
-  const expenses = data?.expenses ?? [];
   const summary = data?.summary;
 
   const todayKey = todayInput();
@@ -658,40 +642,6 @@ export const BudgetPage: React.FC = () => {
     }
   };
 
-  const openExpense = (budget: BudgetRow) => {
-    setExpenseTarget(budget);
-    setExpenseAmount("");
-    setExpenseDescription("");
-  };
-
-  const submitExpense = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!period) return;
-    setSaving(true);
-    try {
-      const res = await fetch("/api/budget/expenses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestId: expenseTarget?.id,
-          periodId: period.id,
-          amount: Number(expenseAmount || 0),
-          description: expenseDescription.trim(),
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to record the expense.");
-      pushToast("Expense recorded", `${formatPhp(Number(expenseAmount || 0))} logged against the budget.`, "success");
-      setExpenseTarget(null);
-      void load(period.id);
-      portal.triggerRefresh();
-    } catch (err) {
-      pushToast("Could not record expense", err instanceof Error ? err.message : "Try again.", "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div className="flex flex-col gap-6">
       <Reveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -700,7 +650,7 @@ export const BudgetPage: React.FC = () => {
           <p className="text-[13px] text-[#4A6580] mt-1">
             {isUsg
               ? "Set the university pool, allocate it to councils, and review requests."
-              : "Track your council allocation, file requests, and record spending."}
+              : "Track your council allocation, file requests, and liquidate spending."}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -1528,15 +1478,13 @@ export const BudgetPage: React.FC = () => {
                     <th className="text-left font-semibold px-3 py-2.5">Event</th>
                     <th className="text-right font-semibold px-3 py-2.5">Requested</th>
                     <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                    <th className="text-right font-semibold px-3 py-2.5">Logged</th>
                     <th className="text-left font-semibold px-3 py-2.5">Status</th>
-                    <th className="text-right font-semibold px-5 py-2.5">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {budgets.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-5 py-8 text-center text-[#7D8EA1]">
+                      <td colSpan={5} className="px-5 py-8 text-center text-[#7D8EA1]">
                         No requests yet. File one to get started.
                       </td>
                     </tr>
@@ -1563,23 +1511,8 @@ export const BudgetPage: React.FC = () => {
                         <td className="px-3 py-3 text-right tabular-nums">
                           {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
                         </td>
-                        <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.spent ?? 0)}</td>
                         <td className="px-3 py-3">
                           <StatusPill status={pillFor(budget.status)} />
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          {budget.status === "approved" ? (
-                            <button
-                              type="button"
-                              onClick={() => openExpense(budget)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
-                            >
-                              <Receipt className="w-3 h-3" />
-                              Record expense
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-[#7D8EA1]">—</span>
-                          )}
                         </td>
                       </tr>
                     ))
@@ -1587,37 +1520,6 @@ export const BudgetPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          </section>
-
-          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-            <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
-              <h2 className="text-[15px] font-semibold text-[#0D2135]">Recorded expenses</h2>
-              <p className="text-[11px] text-[#7D8EA1]">
-                Manual logs for approved requests. The Spend tab counts approved liquidations.
-              </p>
-            </div>
-            {expenses.length === 0 ? (
-              <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">
-                No expenses recorded yet.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
-                {expenses.map((expense) => (
-                  <li key={expense.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-[12px] font-semibold text-[#0D2135]">{expense.description}</p>
-                      <p className="text-[11px] text-[#7D8EA1]">
-                        {formatDate(expense.recordedAt)}
-                        {expense.recordedBy ? ` · ${expense.recordedBy}` : ""}
-                      </p>
-                    </div>
-                    <span className="text-[13px] font-semibold tabular-nums text-[#A64545]">
-                      −{formatPhp(expense.amount)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
           </section>
             </>
           )}
@@ -1782,66 +1684,6 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
-      {expenseTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
-          <form onSubmit={submitExpense} className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[#0D2135]">Record expense</h2>
-                <p className="text-[11px] text-[#7D8EA1]">Against: {expenseTarget.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExpenseTarget(null)}
-                className="p-1 text-[#7D8EA1] hover:text-[#0D2135]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Amount (₱)
-              <input
-                required
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={expenseAmount}
-                onChange={(event) => setExpenseAmount(event.target.value)}
-                className={inputClass}
-              />
-            </label>
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Description
-              <input
-                required
-                value={expenseDescription}
-                onChange={(event) => setExpenseDescription(event.target.value)}
-                className={inputClass}
-                placeholder="Venue rental, printing, etc."
-              />
-            </label>
-            <p className="text-[10px] text-[#7D8EA1]">
-              Approved {formatPhp(expenseTarget.approvedTotal)} · already spent {formatPhp(expenseTarget.spent ?? 0)}.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setExpenseTarget(null)}
-                className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold"
-              >
-                {saving ? "Saving…" : "Record expense"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };
