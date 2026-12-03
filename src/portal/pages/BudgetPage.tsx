@@ -381,7 +381,6 @@ export const BudgetPage: React.FC = () => {
   const [expenseTarget, setExpenseTarget] = useState<BudgetRow | null>(null);
   const [expenseAmount, setExpenseAmount] = useState("");
   const [expenseDescription, setExpenseDescription] = useState("");
-  const [usgExpenseOpen, setUsgExpenseOpen] = useState(false);
 
   const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
@@ -684,7 +683,6 @@ export const BudgetPage: React.FC = () => {
       if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to record the expense.");
       pushToast("Expense recorded", `${formatPhp(Number(expenseAmount || 0))} logged against the budget.`, "success");
       setExpenseTarget(null);
-      setUsgExpenseOpen(false);
       void load(period.id);
       portal.triggerRefresh();
     } catch (err) {
@@ -692,13 +690,6 @@ export const BudgetPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  };
-
-  const openUsgExpense = () => {
-    setExpenseTarget(null);
-    setExpenseAmount("");
-    setExpenseDescription("");
-    setUsgExpenseOpen(true);
   };
 
   return (
@@ -722,25 +713,14 @@ export const BudgetPage: React.FC = () => {
             <span>Refresh</span>
           </button>
           {isUsg ? (
-            <>
-              <button
-                type="button"
-                onClick={openPoolEditor}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-                <span>{period ? "Pool settings" : "Create pool"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={openUsgExpense}
-                disabled={!period}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
-              >
-                <Receipt className="w-4 h-4" />
-                <span>Record expense</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={openPoolEditor}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#16324F] hover:bg-[#F4F2EA] cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>{period ? "Pool settings" : "Create pool"}</span>
+            </button>
           ) : (
             <button
               type="button"
@@ -1766,24 +1746,17 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
-      {(expenseTarget || usgExpenseOpen) && (
+      {expenseTarget && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
           <form onSubmit={submitExpense} className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-[15px] font-semibold text-[#0D2135]">Record expense</h2>
-                <p className="text-[11px] text-[#7D8EA1]">
-                  {expenseTarget
-                    ? `Against: ${expenseTarget.title}`
-                    : "A direct expense from the university pool."}
-                </p>
+                <p className="text-[11px] text-[#7D8EA1]">Against: {expenseTarget.title}</p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setExpenseTarget(null);
-                  setUsgExpenseOpen(false);
-                }}
+                onClick={() => setExpenseTarget(null)}
                 className="p-1 text-[#7D8EA1] hover:text-[#0D2135]"
               >
                 <X className="w-4 h-4" />
@@ -1811,18 +1784,13 @@ export const BudgetPage: React.FC = () => {
                 placeholder="Venue rental, printing, etc."
               />
             </label>
-            {expenseTarget && (
-              <p className="text-[10px] text-[#7D8EA1]">
-                Approved {formatPhp(expenseTarget.approvedTotal)} · already spent {formatPhp(expenseTarget.spent ?? 0)}.
-              </p>
-            )}
+            <p className="text-[10px] text-[#7D8EA1]">
+              Approved {formatPhp(expenseTarget.approvedTotal)} · already spent {formatPhp(expenseTarget.spent ?? 0)}.
+            </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => {
-                  setExpenseTarget(null);
-                  setUsgExpenseOpen(false);
-                }}
+                onClick={() => setExpenseTarget(null)}
                 className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
               >
                 Cancel
