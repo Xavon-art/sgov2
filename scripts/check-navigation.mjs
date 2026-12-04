@@ -50,7 +50,21 @@ const routes = [...new Set([...pageRoutes, ...routerRoutes])];
 const apiRoutes = walk(appDir)
   .filter((file) => file.endsWith(`${sep}route.ts`))
   .map((file) => routeFromFile(file, "route\\.ts"));
-const patterns = [...new Set([...routes, ...apiRoutes])].map((route) => ({ route, re: routePattern(route) }));
+// The Express compatibility server (bundled into the Netlify function) also
+// serves API routes that are not represented as files under src/pages/api.
+const serverDir = join(root, "server");
+const serverRoutes = walk(serverDir)
+  .filter((file) => file.endsWith(".ts"))
+  .flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/\bapp\.(?:get|post|put|patch|delete)\(\s*["'`]([^"'`]+)["'`]/g)].map(
+      (match) => match[1],
+    ),
+  )
+  .filter((route) => route.startsWith("/"));
+const patterns = [...new Set([...routes, ...apiRoutes, ...serverRoutes])].map((route) => ({
+  route,
+  re: routePattern(route),
+}));
 
 function matchesRoute(path) {
   return patterns.some(({ re }) => re.test(path));

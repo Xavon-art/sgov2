@@ -10,6 +10,7 @@ export default defineConfig([
     ignores: [
       "dist/**",
       "dist-server/**",
+      "netlify/functions/**",
       "node_modules/**",
       ".next/**",
       ".worktrees/**",
