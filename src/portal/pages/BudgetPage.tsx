@@ -1,30 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
-  AlertTriangle,
   CalendarClock,
-  Check,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCheck,
   Eye,
   FileText,
   Plus,
   RefreshCw,
-  Send,
   SlidersHorizontal,
-  Trash2,
   Wallet,
   X,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
-import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
+import { StatusPill } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
-import { ProgressSteps } from "../components/ui/ProgressSteps";
 import { DateSelects } from "../components/ui/DateSelects";
 import { Reveal } from "../../components/fx/Reveal";
 import { AllocatedFundsPanel } from "../components/budget/AllocatedFundsPanel";
 import { LiquidationPanel } from "../components/budget/LiquidationPanel";
 import { PoolFundsPanel } from "../components/budget/PoolFundsPanel";
+import { BudgetTrackerCompact } from "../components/budget/BudgetTracker";
+import {
+  budgetIsOpen,
+  budgetPill,
+  formatDate,
+  formatPhp,
+} from "../components/budget/budgetUtils";
 
 type Period = {
   id: string;
@@ -115,36 +116,7 @@ type PoolForm = {
   status: string;
 };
 
-type LineItem = { label: string; quantity: string; unitCost: string };
-
-type RequestForm = {
-  title: string;
-  justification: string;
-  unitId: string;
-  items: LineItem[];
-};
-
 type FilingState = "none" | "pending" | "approved";
-
-type DecisionKind = "approved" | "returned" | "rejected";
-
-function formatPhp(n: number | null | undefined): string {
-  const value = Number(n ?? 0);
-  return `₱${value.toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
-}
-
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString("en-PH", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 function toDateInput(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -153,49 +125,6 @@ function toDateInput(date: Date): string {
 function todayInput(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case "under_review":
-    case "submitted":
-      return "In Review";
-    case "returned":
-      return "Revision Requested";
-    case "approved":
-      return "Approved";
-    case "rejected":
-    case "declined":
-      return "Rejected";
-    case "draft":
-      return "Draft";
-    case "open":
-      return "Open";
-    case "closed":
-      return "Closed";
-    default:
-      return status;
-  }
-}
-
-function pillFor(status: string): PillVariant {
-  const label = statusLabel(status);
-  const known: PillVariant[] = [
-    "Draft",
-    "Received",
-    "In Verification",
-    "Approved",
-    "Revision Requested",
-    "Rejected",
-    "Overdue",
-    "On track",
-    "Needs follow-up",
-    "At risk",
-    "Pending",
-    "In Review",
-    "Declined",
-  ];
-  return known.includes(label as PillVariant) ? (label as PillVariant) : "Received";
 }
 
 /** Mirrors the event page: only honored, non-cancelled events are upcoming. */
@@ -215,104 +144,6 @@ function filingLabel(state: FilingState): string {
 
 const inputClass =
   "mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40";
-
-type TrackerState = "done" | "current" | "pending" | "failed";
-
-function budgetTrackerSteps(budget: BudgetRow): Array<{
-  label: string;
-  detail: string;
-  at?: string;
-  state: TrackerState;
-}> {
-  const status = budget.status;
-  const approved = status === "approved";
-  const returned = status === "returned";
-  const rejected = status === "rejected" || status === "declined";
-  const decided = approved || returned || rejected;
-
-  return [
-    {
-      label: "Filed",
-      detail: "Request sent to USG",
-      at: budget.createdAt,
-      state: "done",
-    },
-    {
-      label: "USG review",
-      detail: decided ? "Reviewed by the university office" : "Waiting for USG to review",
-      state: decided ? "done" : "current",
-    },
-    {
-      label: "Decision",
-      detail: decided ? "Decision recorded" : "Not yet decided",
-      state: decided ? "done" : "pending",
-    },
-    {
-      label: approved ? "Approved" : returned ? "Revision requested" : rejected ? "Rejected" : "Result",
-      detail: approved
-        ? `Approved ${formatPhp(budget.approvedTotal ?? budget.requestedTotal)}`
-        : returned
-          ? "USG asked for changes — file a new request"
-          : rejected
-            ? "This request was not approved"
-            : "Waiting for the decision",
-      state: approved ? "done" : rejected ? "failed" : returned ? "current" : "pending",
-    },
-  ];
-}
-
-const BudgetTracker: React.FC<{ budget: BudgetRow }> = ({ budget }) => {
-  const icons = [FileText, Eye, ClipboardCheck, Check];
-  return (
-    <ol className="relative">
-      {budgetTrackerSteps(budget).map((node, index, all) => {
-        const Icon = node.state === "failed" ? X : icons[index] ?? Check;
-        const dot =
-          node.state === "done"
-            ? "bg-[#16324F] border-[#16324F] text-white"
-            : node.state === "current"
-              ? "bg-[#FBF3DE] border-[#A8822F] text-[#A8822F] ring-4 ring-[#F1E4C3]"
-              : node.state === "failed"
-                ? "bg-[#A64545] border-[#A64545] text-white"
-                : "bg-white border-[rgba(22,50,79,0.2)] text-[#9AA8B6]";
-        const line =
-          node.state === "done"
-            ? "bg-[#16324F]"
-            : node.state === "failed"
-              ? "bg-[#A64545]"
-              : "bg-[rgba(22,50,79,0.15)]";
-        const isLast = index === all.length - 1;
-        return (
-          <li key={node.label} className="relative flex gap-3 pb-4 last:pb-0">
-            {!isLast && (
-              <span aria-hidden className={`absolute left-[13px] top-7 bottom-0 w-[2px] ${line}`} />
-            )}
-            <span
-              className={`relative z-10 shrink-0 w-7 h-7 rounded-full border flex items-center justify-center ${dot} ${
-                node.state === "current" ? "animate-pulse" : ""
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-            </span>
-            <span className="min-w-0 pt-0.5">
-              <span
-                className={`block text-[12px] font-semibold ${
-                  node.state === "failed" ? "text-[#A64545]" : "text-[#0D2135]"
-                }`}
-              >
-                {node.label}
-              </span>
-              <span className="block text-[11px] text-[#7D8EA1]">
-                {node.detail}
-                {node.at ? ` · ${formatDate(node.at)}` : ""}
-              </span>
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-};
 
 const TabButton: React.FC<{
   active: boolean;
@@ -346,6 +177,7 @@ export const BudgetPage: React.FC = () => {
   const { pushToast } = useAuth();
   const portal = usePortal();
   const { isUsg } = useScope();
+  const navigate = useNavigate();
   // An LSG account only ever files for its own council — it never represents
   // the other councils under the university umbrella.
   const ownCouncilName = portal.ownCouncil?.name ?? "Your council";
@@ -357,15 +189,8 @@ export const BudgetPage: React.FC = () => {
   const [periodId, setPeriodId] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"overview" | "action" | "liquidation">("overview");
-  const [requestStep, setRequestStep] = useState(1);
-  const [reviewId, setReviewId] = useState("");
 
   const [poolForm, setPoolForm] = useState<PoolForm | null>(null);
-  const [requestForm, setRequestForm] = useState<RequestForm | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [decisionTarget, setDecisionTarget] = useState<{ budget: BudgetRow; kind: DecisionKind } | null>(null);
-  const [decisionAmount, setDecisionAmount] = useState("");
-  const [decisionRemark, setDecisionRemark] = useState("");
 
   const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
@@ -434,8 +259,12 @@ export const BudgetPage: React.FC = () => {
     );
   }, [budgets]);
 
-  const reviewBudget =
-    sortedRequests.find((item) => item.id === reviewId) ?? sortedRequests[0] ?? null;
+  const periodQuery = period ? `?periodId=${encodeURIComponent(period.id)}` : "";
+  const newRequestHref = `/app/budget/requests/new${periodQuery}`;
+  const requestHref = (budget: BudgetRow) =>
+    `/app/budget/requests/${encodeURIComponent(budget.id)}${periodQuery}`;
+  const reviewRequestHref = (budget: BudgetRow) =>
+    `/app/budget/requests/${encodeURIComponent(budget.id)}/review${periodQuery}`;
 
   const filingByEvent = useMemo(() => {
     const map = new Map<string, FilingState>();
@@ -522,126 +351,6 @@ export const BudgetPage: React.FC = () => {
     }
   };
 
-  const openRequest = () => {
-    setFormError(null);
-    setRequestStep(1);
-    setTab("action");
-    setRequestForm({
-      title: "",
-      justification: "",
-      unitId: portal.ownCouncil?.id ?? "",
-      items: [{ label: "", quantity: "1", unitCost: "0" }],
-    });
-  };
-
-  const nextRequestStep = () => {
-    if (!requestForm) return;
-    if (requestStep === 1 && !requestForm.title.trim()) {
-      setFormError("Give this request a title so USG knows what it is for.");
-      return;
-    }
-    if (requestStep === 2 && !requestForm.items.some((item) => item.label.trim())) {
-      setFormError("Add at least one line item.");
-      return;
-    }
-    setFormError(null);
-    setRequestStep((step) => Math.min(3, step + 1));
-  };
-
-  const requestTotal = requestForm
-    ? requestForm.items.reduce(
-        (sum, item) => sum + Math.max(0, Number(item.quantity || 0)) * Math.max(0, Number(item.unitCost || 0)),
-        0,
-      )
-    : 0;
-
-  const submitRequest = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!requestForm || !period) return;
-    const items = requestForm.items
-      .filter((item) => item.label.trim())
-      .map((item) => ({
-        label: item.label.trim(),
-        quantity: Number(item.quantity || 0),
-        unitCost: Number(item.unitCost || 0),
-      }));
-    if (!items.length) {
-      pushToast("Add a line item", "Every request needs at least one line.", "error");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetch("/api/budget/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          unitId: requestForm.unitId || undefined,
-          periodId: period.id,
-          title: requestForm.title,
-          justification: requestForm.justification,
-          items,
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to file the request.");
-      pushToast("Request filed", `${formatPhp(requestTotal)} is now waiting for USG review.`, "success");
-      setRequestForm(null);
-      setFormError(null);
-      setRequestStep(1);
-      setTab("overview");
-      void load(period.id);
-      portal.triggerRefresh();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Try again.";
-      setFormError(message);
-      pushToast("Could not file request", message, "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openDecision = (budget: BudgetRow, kind: DecisionKind) => {
-    setDecisionTarget({ budget, kind });
-    setDecisionAmount(String(budget.requestedTotal ?? 0));
-    setDecisionRemark("");
-  };
-
-  const submitDecision = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!decisionTarget || !period) return;
-    const { budget, kind } = decisionTarget;
-    if (kind !== "approved" && decisionRemark.trim().length < 2) {
-      pushToast("Add a remark", "Tell the council why it was returned or rejected.", "error");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/budget/requests/${encodeURIComponent(budget.id)}/decide`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          decision: kind,
-          approvedTotal: kind === "approved" ? Number(decisionAmount || 0) : null,
-          remark: decisionRemark.trim(),
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-      if (!res.ok || !payload.ok) throw new Error(payload.message || "Unable to save the decision.");
-      pushToast(
-        kind === "approved" ? "Request approved" : kind === "returned" ? "Request returned" : "Request rejected",
-        budget.title,
-        "success",
-      );
-      setDecisionTarget(null);
-      void load(period.id);
-      portal.triggerRefresh();
-    } catch (err) {
-      pushToast("Could not save decision", err instanceof Error ? err.message : "Try again.", "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div className="flex flex-col gap-6">
       <Reveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -674,7 +383,7 @@ export const BudgetPage: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={openRequest}
+              onClick={() => navigate(newRequestHref)}
               disabled={!periodOpen}
               title={period && !periodOpen ? "The budget period is closed or outside its window." : undefined}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold cursor-pointer"
@@ -752,12 +461,9 @@ export const BudgetPage: React.FC = () => {
               />
               <TabButton
                 active={tab === "action"}
-                onClick={() => {
-                  if (!isUsg) openRequest();
-                  else setTab("action");
-                }}
-                icon={isUsg ? <ClipboardCheck className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                label={isUsg ? "Check / Allocate" : "Request Budget"}
+                onClick={() => setTab("action")}
+                icon={isUsg ? <ClipboardCheck className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
+                label={isUsg ? "Review Requests" : "My Requests"}
                 badge={isUsg ? pending.length : undefined}
               />
               <TabButton
@@ -778,7 +484,7 @@ export const BudgetPage: React.FC = () => {
                     : "Track spend against your allocation and file your liquidation."
                   : isUsg
                     ? "Review council requests and assign their allocations, step by step."
-                    : "File a new request in three short steps and follow it to a decision."}
+                    : "Everything your council filed, with the latest decision."}
             </p>
           </div>
 
@@ -869,7 +575,7 @@ export const BudgetPage: React.FC = () => {
                           {formatDate(period.startsOn)} – {formatDate(period.endsOn)}
                         </p>
                       </div>
-                      <StatusPill status={pillFor(period.status)} />
+                      <StatusPill status={budgetPill(period.status)} />
                     </div>
                     <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {[
@@ -960,7 +666,7 @@ export const BudgetPage: React.FC = () => {
                       </h2>
                       <p className="text-[11px] text-[#7D8EA1]">{period.label}</p>
                     </div>
-                    <StatusPill status={pillFor(period.status)} />
+                    <StatusPill status={budgetPill(period.status)} />
                   </div>
                   <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {[
@@ -1056,145 +762,94 @@ export const BudgetPage: React.FC = () => {
             </>
           ) : isUsg ? (
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-                <section className="lg:col-span-2 bg-white rounded-[16px] hairline-border overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
-                    <h2 className="text-[15px] font-semibold text-[#0D2135]">Requests to check</h2>
-                    <p className="text-[11px] text-[#7D8EA1]">
+              <section className="flex flex-col gap-3" data-tour="budget-requests">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+                      Requests to check
+                    </h2>
+                    <p className="text-[12px] text-[#4A6580]">
                       {pending.length === 0
-                        ? "Nothing is waiting for a decision."
+                        ? "Nothing is waiting for a decision. Everything filed this period is below."
                         : `${pending.length} request${pending.length === 1 ? "" : "s"} waiting for your decision.`}
                     </p>
                   </div>
-                  {sortedRequests.length === 0 ? (
-                    <p className="px-5 py-8 text-center text-[12px] text-[#7D8EA1]">
+                  <button
+                    type="button"
+                    onClick={() => void load(periodId || undefined)}
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {sortedRequests.length === 0 ? (
+                  <div className="rounded-[16px] bg-white p-10 text-center hairline-border">
+                    <ClipboardCheck className="mx-auto h-8 w-8 text-[#CED6E0]" />
+                    <p className="mt-3 text-[13px] text-[#7D8EA1]">
                       No council requests have been filed this period.
                     </p>
-                  ) : (
-                    <ul className="divide-y divide-[rgba(22,50,79,0.06)] max-h-[420px] overflow-y-auto">
-                      {sortedRequests.map((budget) => {
-                        const active = reviewBudget?.id === budget.id;
-                        return (
-                          <li key={budget.id}>
-                            <button
-                              type="button"
-                              onClick={() => setReviewId(budget.id)}
-                              className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
-                                active ? "bg-[#F7EFD8]" : "hover:bg-[#FAFAF7]"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <p className="text-[12px] font-semibold text-[#0D2135] leading-snug">
-                                  {budget.title}
-                                </p>
-                                <StatusPill status={pillFor(budget.status)} />
-                              </div>
-                              <p className="mt-0.5 text-[11px] text-[#7D8EA1]">
-                                {budget.unitName ?? "Council"} · {formatPhp(budget.requestedTotal)}
-                              </p>
-                              <p className="text-[10px] text-[#7D8EA1]">
-                                Filed {formatDate(budget.createdAt)}
-                              </p>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
-
-                <section className="lg:col-span-3 bg-white rounded-[16px] hairline-border p-5">
-                  {reviewBudget ? (
-                    <div className="flex flex-col gap-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h2 className="text-[15px] font-semibold text-[#0D2135]">{reviewBudget.title}</h2>
-                          <p className="text-[11px] text-[#7D8EA1]">
-                            {reviewBudget.unitName ?? "Council"} · filed {formatDate(reviewBudget.createdAt)}
-                            {reviewBudget.eventTitle ? ` · ${reviewBudget.eventTitle}` : ""}
-                          </p>
-                        </div>
-                        <StatusPill status={pillFor(reviewBudget.status)} />
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-3">
-                        {[
-                          { label: "Requested", value: formatPhp(reviewBudget.requestedTotal) },
-                          {
-                            label: "Approved",
-                            value:
-                              reviewBudget.approvedTotal == null
-                                ? "—"
-                                : formatPhp(reviewBudget.approvedTotal),
-                          },
-                          { label: "Spent", value: formatPhp(reviewBudget.spent ?? 0) },
-                        ].map((item) => (
-                          <div key={item.label} className="rounded-[10px] bg-[#FAFAF7] hairline-border px-3 py-2.5">
-                            <p className="text-[10px] uppercase tracking-wider text-[#7D8EA1] font-semibold">
-                              {item.label}
+                  </div>
+                ) : (
+                  sortedRequests.map((budget) => {
+                    const open = budgetIsOpen(budget.status);
+                    return (
+                      <article
+                        key={budget.id}
+                        className="rounded-[16px] bg-white p-4 sm:p-5 hairline-border"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#A8822F]">
+                              Budget request
                             </p>
-                            <p className="text-[14px] font-semibold text-[#0D2135] tabular-nums mt-0.5">
-                              {item.value}
+                            <h3 className="font-serif-title text-[17px] leading-snug font-semibold text-[#0D2135]">
+                              {budget.title}
+                            </h3>
+                            <p className="mt-0.5 text-[11px] text-[#7D8EA1]">
+                              {budget.unitName ?? "Council"}
+                              {budget.campusName ? ` · ${budget.campusName}` : ""} · Filed{" "}
+                              {formatDate(budget.createdAt)}
                             </p>
                           </div>
-                        ))}
-                      </div>
-
-                      <div className="rounded-[12px] bg-[#FAFAF7] hairline-border p-3">
-                        <p className="text-[11px] font-semibold text-[#4A6580] mb-2">Progress</p>
-                        <BudgetTracker budget={reviewBudget} />
-                      </div>
-
-                      {reviewBudget.decisionRemark && (
-                        <div className="rounded-[8px] bg-[#F7EFD8] px-3 py-2 text-[11px] text-[#7A5B15]">
-                          <span className="font-semibold">Your remark: </span>
-                          {reviewBudget.decisionRemark}
+                          <div className="flex flex-col items-end gap-1">
+                            <StatusPill status={budgetPill(budget.status)} />
+                            <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums">
+                              {formatPhp(budget.requestedTotal)}
+                            </p>
+                            <p className="text-[10px] text-[#7D8EA1]">requested</p>
+                          </div>
                         </div>
-                      )}
 
-                      {reviewBudget.status === "under_review" ||
-                      reviewBudget.status === "submitted" ||
-                      reviewBudget.status === "returned" ? (
-                        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[rgba(22,50,79,0.08)] pt-3">
-                          <button
-                            type="button"
-                            onClick={() => openDecision(reviewBudget, "rejected")}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-[#FBEAEA] text-[11px] font-semibold text-[#A64545] hover:bg-[#F7DADA]"
+                        {budget.decisionRemark && (
+                          <p className="mt-2 rounded-[8px] bg-[#F7EFD8] px-3 py-2 text-[11px] text-[#7A5B15]">
+                            <span className="font-semibold">Remark: </span>
+                            {budget.decisionRemark}
+                          </p>
+                        )}
+
+                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                          <div className="rounded-[12px] bg-[#FAFAF7] hairline-border p-3.5">
+                            <BudgetTrackerCompact budget={budget} />
+                          </div>
+                          <Link
+                            to={open ? reviewRequestHref(budget) : requestHref(budget)}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-[8px] px-3.5 py-2 text-[11px] font-semibold ${
+                              open
+                                ? "bg-[#16324F] text-white hover:bg-[#0D2135]"
+                                : "bg-white hairline-border text-[#4A6580] hover:bg-[#F4F2EA]"
+                            }`}
                           >
-                            <X className="w-3.5 h-3.5" /> Reject
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDecision(reviewBudget, "returned")}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
-                          >
-                            Return for changes
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDecision(reviewBudget, "approved")}
-                            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]"
-                          >
-                            <Check className="w-3.5 h-3.5" /> Approve
-                          </button>
+                            <ClipboardCheck className="h-3.5 w-3.5" />
+                            {open ? "Review request" : "View request"}
+                          </Link>
                         </div>
-                      ) : (
-                        <p className="border-t border-[rgba(22,50,79,0.08)] pt-3 text-right text-[11px] text-[#7D8EA1]">
-                          This request is already decided. No action needed.
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-                      <ClipboardCheck className="w-8 h-8 text-[#CED6E0]" />
-                      <p className="mt-3 text-[13px] font-semibold text-[#0D2135]">Choose a request</p>
-                      <p className="mt-1 text-[11px] text-[#7D8EA1]">
-                        Pick a request on the left to see its details and decide.
-                      </p>
-                    </div>
-                  )}
-                </section>
-              </div>
+                      </article>
+                    );
+                  })
+                )}
+              </section>
 
               <AllocatedFundsPanel
                 periodId={period.id}
@@ -1204,325 +859,100 @@ export const BudgetPage: React.FC = () => {
                 onChanged={() => void load(period.id)}
               />
             </div>
-          ) : (
-            <>
-          {requestForm ? (
-            <form
-              onSubmit={submitRequest}
-              className="bg-white rounded-[16px] hairline-border p-5 flex flex-col gap-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
+                  ) : (
+            <div className="flex flex-col gap-4">
+              <section className="rounded-[16px] bg-[#F7EFD8] p-5 hairline-border">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+                      File a budget request
+                    </h2>
+                    <p className="mt-1 max-w-[540px] text-[12px] text-[#7A5B15]">
+                      Tell USG what your council needs, break it down into line items, then review
+                      the total before filing — the same three steps as an assignment. You follow
+                      every decision here.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(newRequestHref)}
+                    disabled={!periodOpen}
+                    title={!periodOpen ? "The budget period is closed or outside its window." : undefined}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#E7D3A1] px-4 py-2 text-[12px] font-semibold text-[#0D2135] hover:bg-[#DFC484] disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" /> New request
+                  </button>
+                </div>
+              </section>
+
+              <section className="flex flex-col gap-3">
                 <div>
-                  <h2 className="text-[15px] font-semibold text-[#0D2135]">New budget request</h2>
-                  <p className="text-[11px] text-[#7D8EA1]">
-                    Available to request: {formatPhp(summary?.remaining)} · {period.label}
+                  <h2 className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+                    My requests
+                  </h2>
+                  <p className="text-[12px] text-[#4A6580]">
+                    Everything your council has filed this period, with the latest decision.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRequestForm(null);
-                    setFormError(null);
-                    setRequestStep(1);
-                    setTab("overview");
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7D8EA1] hover:text-[#0D2135]"
-                >
-                  <X className="w-3.5 h-3.5" /> Cancel
-                </button>
-              </div>
 
-              <ProgressSteps
-                steps={["Purpose", "Line items", "Review & submit"]}
-                currentStep={requestStep}
-                onSelectStep={(step) => {
-                  if (step < requestStep) {
-                    setFormError(null);
-                    setRequestStep(step);
-                  }
-                }}
-              />
-
-              {formError && (
-                <div className="flex items-start gap-2 rounded-[8px] bg-[#FBEAEA] px-3 py-2 text-[11px] text-[#A64545]">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{formError}</span>
-                </div>
-              )}
-
-              {requestStep === 1 && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-3 rounded-[12px] bg-[#F7EFD8] hairline-border px-4 py-3">
-                    <Wallet className="w-4 h-4 shrink-0 text-[#A8822F]" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-[#0D2135]">
-                        Filing for {ownCouncilName}
-                      </p>
-                      <p className="text-[10px] text-[#7A5B15]">
-                        This request goes straight to USG under your council. No need to pick a
-                        council — you are requesting for your own.
-                      </p>
-                    </div>
-                  </div>
-                  <label className="block text-[11px] font-semibold text-[#4A6580]">
-                    What is this request for?
-                    <input
-                      value={requestForm.title}
-                      onChange={(event) =>
-                        setRequestForm({ ...requestForm, title: event.target.value })
-                      }
-                      className={inputClass}
-                      placeholder="Leadership summit materials"
-                    />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-[#4A6580]">
-                    Why does your council need it?
-                    <textarea
-                      rows={3}
-                      value={requestForm.justification}
-                      onChange={(event) =>
-                        setRequestForm({ ...requestForm, justification: event.target.value })
-                      }
-                      className={inputClass}
-                      placeholder="Explain the purpose so USG can decide quickly."
-                    />
-                  </label>
-                </div>
-              )}
-
-              {requestStep === 2 && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[12px] font-semibold text-[#0D2135]">What will the budget cover?</p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRequestForm({
-                          ...requestForm,
-                          items: [...requestForm.items, { label: "", quantity: "1", unitCost: "0" }],
-                        })
-                      }
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16324F]"
-                    >
-                      <Plus className="w-3 h-3" /> Add line
-                    </button>
-                  </div>
-                  <div className="space-y-2">
-                    {requestForm.items.map((item, index) => (
-                      <div
-                        key={index}
-                        className="grid grid-cols-[1fr_64px_96px_28px] gap-1.5 items-center"
-                      >
-                        <input
-                          value={item.label}
-                          onChange={(event) => {
-                            const items = [...requestForm.items];
-                            items[index] = { ...item, label: event.target.value };
-                            setRequestForm({ ...requestForm, items });
-                          }}
-                          placeholder="Item or service"
-                          className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
-                        />
-                        <input
-                          type="number"
-                          min="1"
-                          value={item.quantity}
-                          onChange={(event) => {
-                            const items = [...requestForm.items];
-                            items[index] = { ...item, quantity: event.target.value };
-                            setRequestForm({ ...requestForm, items });
-                          }}
-                          placeholder="Qty"
-                          className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={item.unitCost}
-                          onChange={(event) => {
-                            const items = [...requestForm.items];
-                            items[index] = { ...item, unitCost: event.target.value };
-                            setRequestForm({ ...requestForm, items });
-                          }}
-                          placeholder="Unit cost"
-                          className="px-2 py-1.5 rounded-[6px] hairline-border text-[12px] bg-[#FCFCFA]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRequestForm({
-                              ...requestForm,
-                              items: requestForm.items.filter((_, i) => i !== index),
-                            })
-                          }
-                          className="p-1 text-[#A64545] hover:bg-[#FBEAEA] rounded-[6px]"
-                          title="Remove line"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-right text-[12px] font-semibold text-[#0D2135]">
-                    Total: {formatPhp(requestTotal)}
-                  </p>
-                </div>
-              )}
-
-              {requestStep === 3 && (
-                <div className="flex flex-col gap-3">
-                  <div className="rounded-[12px] bg-[#FAFAF7] hairline-border p-4">
-                    <p className="text-[10px] uppercase tracking-wider text-[#7D8EA1] font-semibold">
-                      Request
-                    </p>
-                    <p className="text-[14px] font-semibold text-[#0D2135] mt-0.5">
-                      {requestForm.title || "Untitled request"}
-                    </p>
-                    <p className="text-[11px] text-[#7D8EA1]">
-                      {ownCouncilName} ·{" "}
-                      {requestForm.items.filter((item) => item.label.trim()).length} line item
-                      {requestForm.items.filter((item) => item.label.trim()).length === 1 ? "" : "s"}
-                    </p>
-                    {requestForm.justification && (
-                      <p className="mt-2 text-[12px] text-[#4A6580]">{requestForm.justification}</p>
-                    )}
-                    <p className="mt-3 font-serif-title text-[22px] font-semibold text-[#0D2135]">
-                      {formatPhp(requestTotal)}
+                {budgets.length === 0 ? (
+                  <div className="rounded-[16px] bg-white p-10 text-center hairline-border">
+                    <FileText className="mx-auto h-8 w-8 text-[#C9A24B]" />
+                    <p className="mt-3 text-[13px] text-[#7D8EA1]">
+                      No requests yet. File one to get started.
                     </p>
                   </div>
-                  <p className="text-[11px] text-[#7D8EA1]">
-                    Once filed, this goes to USG for review. You can follow its progress in this
-                    tab.
-                  </p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(22,50,79,0.08)] pt-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRequestForm(null);
-                    setFormError(null);
-                    setRequestStep(1);
-                    setTab("overview");
-                  }}
-                  className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
-                >
-                  Cancel
-                </button>
-                <div className="flex items-center gap-2">
-                  {requestStep > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormError(null);
-                        setRequestStep((step) => Math.max(1, step - 1));
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
+                ) : (
+                  budgets.map((budget) => (
+                    <article
+                      key={budget.id}
+                      className="rounded-[16px] bg-white p-4 sm:p-5 hairline-border"
                     >
-                      <ChevronLeft className="w-3.5 h-3.5" /> Back
-                    </button>
-                  )}
-                  {requestStep < 3 ? (
-                    <button
-                      type="button"
-                      onClick={nextRequestStep}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] text-[#0D2135] text-[12px] font-semibold"
-                    >
-                      Continue <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={saving || !periodOpen}
-                      title={!periodOpen ? "The budget period is closed or outside its window." : undefined}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      {saving ? "Filing…" : "File request"}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </form>
-          ) : (
-            <section className="bg-white rounded-[16px] hairline-border p-8 text-center">
-              <Plus className="w-8 h-8 mx-auto text-[#C9A24B]" />
-              <h2 className="mt-3 text-[15px] font-semibold text-[#0D2135]">Start a budget request</h2>
-              <p className="mt-1 max-w-[520px] mx-auto text-[12px] text-[#7D8EA1]">
-                Tell USG what your council needs, break it down into line items, then review the total
-                before filing. You will see every step of the decision here.
-              </p>
-              <button
-                type="button"
-                onClick={openRequest}
-                disabled={!periodOpen}
-                title={!periodOpen ? "The budget period is closed or outside its window." : undefined}
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#E7D3A1] hover:bg-[#DFC484] disabled:opacity-50 text-[#0D2135] text-[12px] font-semibold"
-              >
-                <Plus className="w-4 h-4" /> Start request
-              </button>
-            </section>
-          )}
-
-          <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-            <div className="px-5 py-4 border-b border-[rgba(22,50,79,0.08)]">
-              <h2 className="text-[15px] font-semibold text-[#0D2135]">My requests</h2>
-              <p className="text-[11px] text-[#7D8EA1]">Everything your council has filed this period.</p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-[12px]">
-                <thead className="bg-[#FAFAF7] text-[#7D8EA1]">
-                  <tr>
-                    <th className="text-left font-semibold px-5 py-2.5">Request</th>
-                    <th className="text-left font-semibold px-3 py-2.5">Event</th>
-                    <th className="text-right font-semibold px-3 py-2.5">Requested</th>
-                    <th className="text-right font-semibold px-3 py-2.5">Approved</th>
-                    <th className="text-left font-semibold px-3 py-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {budgets.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-5 py-8 text-center text-[#7D8EA1]">
-                        No requests yet. File one to get started.
-                      </td>
-                    </tr>
-                  ) : (
-                    budgets.map((budget) => (
-                      <tr key={budget.id} className="border-t border-[rgba(22,50,79,0.06)] align-top">
-                        <td className="px-5 py-3">
-                          <p className="font-semibold text-[#0D2135]">{budget.title}</p>
-                          <p className="text-[11px] text-[#7D8EA1]">
-                            Filed {formatDate(budget.createdAt)}
-                            {budget.decisionRemark ? ` · ${budget.decisionRemark}` : ""}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#A8822F]">
+                            Budget request
                           </p>
-                        </td>
-                        <td className="px-3 py-3 text-[#4A6580]">
-                          {budget.eventId ? (
-                            <span title={`Event ${budget.eventId}`}>
-                              {budget.eventTitle ?? "Linked event"}
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className="px-3 py-3 text-right tabular-nums">{formatPhp(budget.requestedTotal)}</td>
-                        <td className="px-3 py-3 text-right tabular-nums">
-                          {budget.approvedTotal == null ? "—" : formatPhp(budget.approvedTotal)}
-                        </td>
-                        <td className="px-3 py-3">
-                          <StatusPill status={pillFor(budget.status)} />
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                          <h3 className="font-serif-title text-[17px] leading-snug font-semibold text-[#0D2135]">
+                            {budget.title}
+                          </h3>
+                          <p className="mt-0.5 text-[11px] text-[#7D8EA1]">
+                            Filed {formatDate(budget.createdAt)}
+                            {budget.eventTitle ? ` · ${budget.eventTitle}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                          <StatusPill status={budgetPill(budget.status)} />
+                          <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums">
+                            {formatPhp(budget.requestedTotal)}
+                          </p>
+                          <p className="text-[10px] text-[#7D8EA1]">requested</p>
+                        </div>
+                      </div>
+
+                      {budget.decisionRemark && (
+                        <p className="mt-2 rounded-[8px] bg-[#F7EFD8] px-3 py-2 text-[11px] text-[#7A5B15]">
+                          <span className="font-semibold">USG remark: </span>
+                          {budget.decisionRemark}
+                        </p>
+                      )}
+
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                        <div className="rounded-[12px] bg-[#FAFAF7] hairline-border p-3.5">
+                          <BudgetTrackerCompact budget={budget} />
+                        </div>
+                        <Link
+                          to={requestHref(budget)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-[8px] bg-white hairline-border px-3.5 py-2 text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View request
+                        </Link>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </section>
             </div>
-          </section>
-            </>
           )}
         </>
       )}
@@ -1608,82 +1038,6 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
-      {decisionTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
-          <form onSubmit={submitDecision} className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[#0D2135]">
-                  {decisionTarget.kind === "approved"
-                    ? "Approve request"
-                    : decisionTarget.kind === "returned"
-                      ? "Return for revision"
-                      : "Reject request"}
-                </h2>
-                <p className="text-[11px] text-[#7D8EA1]">{decisionTarget.budget.title}</p>
-              </div>
-              <button type="button" onClick={() => setDecisionTarget(null)} className="p-1 text-[#7D8EA1] hover:text-[#0D2135]">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {decisionTarget.kind === "approved" && (
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Approved amount (₱)
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  max={decisionTarget.budget.requestedTotal}
-                  value={decisionAmount}
-                  onChange={(event) => setDecisionAmount(event.target.value)}
-                  className={inputClass}
-                />
-              </label>
-            )}
-            <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Remark {decisionTarget.kind === "approved" ? "(optional)" : ""}
-              <textarea
-                rows={2}
-                value={decisionRemark}
-                onChange={(event) => setDecisionRemark(event.target.value)}
-                className={inputClass}
-                placeholder={
-                  decisionTarget.kind === "approved"
-                    ? "Any note for the council."
-                    : "Tell the council what to change."
-                }
-              />
-            </label>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setDecisionTarget(null)}
-                className="px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className={`px-3.5 py-2 rounded-[8px] disabled:opacity-50 text-[12px] font-semibold ${
-                  decisionTarget.kind === "rejected"
-                    ? "bg-[#FBEAEA] text-[#A64545] hover:bg-[#F7DADA]"
-                    : "bg-[#E7D3A1] text-[#0D2135] hover:bg-[#DFC484]"
-                }`}
-              >
-                {saving
-                  ? "Saving…"
-                  : decisionTarget.kind === "approved"
-                    ? "Approve"
-                    : decisionTarget.kind === "returned"
-                      ? "Return"
-                      : "Reject"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
     </div>
   );

@@ -34,6 +34,8 @@ import { PublicSurveyPage } from "@/portal/pages/PublicSurveyPage";
 import { SurveyRequestFormPage } from "@/portal/pages/SurveyRequestFormPage";
 import { SurveyRequestDetailPage } from "@/portal/pages/SurveyRequestDetailPage";
 import { BudgetPage } from "@/portal/pages/BudgetPage";
+import { BudgetRequestPage } from "@/portal/pages/BudgetRequestPage";
+import { BudgetRequestDetailPage } from "@/portal/pages/BudgetRequestDetailPage";
 import { LiquidationRequestPage } from "@/portal/pages/LiquidationRequestPage";
 import { SubmissionDetailPage } from "@/portal/pages/SubmissionDetailPage";
 import { TaskReviewPage } from "@/portal/pages/TaskReviewPage";
@@ -123,7 +125,9 @@ export default function App() {
         <Route path="/app/reports" element={<ReportsPage />} />
         <Route path="/app/budget" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
         <Route path="/app/budget/liquidations/request" element={<LiquidationRequestPage />} />
-        <Route path="/app/budget/requests/:id" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
+        <Route path="/app/budget/requests/new" element={<BudgetRequestPage />} />
+        <Route path="/app/budget/requests/:id/review" element={<BudgetRequestDetailPage />} />
+        <Route path="/app/budget/requests/:id" element={<BudgetRequestDetailPage />} />
         <Route path="/app/events" element={<UnitaryRouteSwitch><EventsPage /></UnitaryRouteSwitch>} />
         <Route path="/app/admin/compliance" element={<CompliancePage />} />
         <Route path="/app/admin/alerts" element={<AlertsPage />} />
