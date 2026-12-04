@@ -10,6 +10,8 @@
     "build": "npm run typecheck && vite build",
     "build:vercel-function": "node scripts/build-vercel-function.mjs",
     "build:vercel": "npm run build && npm run build:vercel-function",
+    "build:netlify-function": "node scripts/build-netlify-function.mjs",
+    "build:netlify": "npm run build && npm run build:netlify-function",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "start": "tsx server/server.ts",
     "lint": "eslint",
@@ -39,6 +41,7 @@
     "react-dom": "19.2.8",
     "react-router-dom": "^7.18.7",
     "read-excel-file": "^9.3.12",
+    "serverless-http": "^4.0.0",
     "zod": "^4.6.7",
     "zustand": "^5.0.15"
   },

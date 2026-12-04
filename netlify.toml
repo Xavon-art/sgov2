@@ -1,0 +1,26 @@
+[build]
+  command = "npm run build:netlify"
+  publish = "dist/client"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Express API + activation links run as a single bundled Netlify Function.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/activate"
+  to = "/.netlify/functions/api/activate"
+  status = 200
+  force = true
+
+# Client-side routing: any other path falls back to the SPA shell.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

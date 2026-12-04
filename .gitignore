@@ -42,6 +42,10 @@ yarn-error.log*
 # vercel
 .vercel
 
+# netlify (CLI state + generated function bundle)
+.netlify
+/netlify/functions/api.js
+
 # git worktrees (isolated feature workspaces)
 /.worktrees
 
