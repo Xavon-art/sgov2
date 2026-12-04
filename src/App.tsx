@@ -34,6 +34,7 @@ import { PublicSurveyPage } from "@/portal/pages/PublicSurveyPage";
 import { SurveyRequestFormPage } from "@/portal/pages/SurveyRequestFormPage";
 import { SurveyRequestDetailPage } from "@/portal/pages/SurveyRequestDetailPage";
 import { BudgetPage } from "@/portal/pages/BudgetPage";
+import { LiquidationRequestPage } from "@/portal/pages/LiquidationRequestPage";
 import { SubmissionDetailPage } from "@/portal/pages/SubmissionDetailPage";
 import { TaskReviewPage } from "@/portal/pages/TaskReviewPage";
 import { StatusTrackingPage } from "@/portal/pages/StatusTrackingPage";
@@ -121,6 +122,7 @@ export default function App() {
         <Route path="/app/status-tracking" element={<StatusTrackingPage />} />
         <Route path="/app/reports" element={<ReportsPage />} />
         <Route path="/app/budget" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
+        <Route path="/app/budget/liquidations/request" element={<LiquidationRequestPage />} />
         <Route path="/app/budget/requests/:id" element={<UnitaryRouteSwitch><BudgetPage /></UnitaryRouteSwitch>} />
         <Route path="/app/events" element={<UnitaryRouteSwitch><EventsPage /></UnitaryRouteSwitch>} />
         <Route path="/app/admin/compliance" element={<CompliancePage />} />

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   Check,
@@ -531,14 +532,13 @@ export const LiquidationPanel: React.FC<{
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
           {isUsg && (
-            <button
-              type="button"
-              onClick={() => openWizard("request")}
+            <Link
+              to={`/app/budget/liquidations/request${periodId ? `?periodId=${encodeURIComponent(periodId)}` : ""}`}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
             >
-              {wizard?.mode === "request" ? <X className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
-              {wizard?.mode === "request" ? "Close" : "Request report"}
-            </button>
+              <FileText className="w-3.5 h-3.5" />
+              Request report
+            </Link>
           )}
           <button
             type="button"
@@ -877,13 +877,12 @@ export const LiquidationPanel: React.FC<{
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             {isUsg && (
-              <button
-                type="button"
-                onClick={() => openWizard("request")}
+              <Link
+                to={`/app/budget/liquidations/request${periodId ? `?periodId=${encodeURIComponent(periodId)}` : ""}`}
                 className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-2 hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
               >
                 <FileText className="h-3.5 w-3.5" /> Request report
-              </button>
+              </Link>
             )}
             <button
               type="button"
