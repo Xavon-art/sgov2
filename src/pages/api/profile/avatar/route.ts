@@ -107,10 +107,13 @@ export async function GET() {
     const detected = detectImageMime(bytes);
     const ext = avatarPath.split(".").pop() ?? "png";
     const mime = detected ?? (Object.entries(MIME_EXT).find(([, value]) => value === ext)?.[0] ?? "application/octet-stream");
+    // Path is unique per upload (userId_timestamp_rand.ext), so immutable caching is safe.
+    // Client busts cache on new uploads via ?v=<path>.
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         "Content-Type": mime,
-        "Cache-Control": "private, no-store, max-age=0, must-revalidate",
+        "Content-Length": String(bytes.length),
+        "Cache-Control": "private, max-age=31536000, immutable",
       },
     });
   } catch (error) {

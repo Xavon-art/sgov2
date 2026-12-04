@@ -4,7 +4,9 @@ import { Camera, Check, Moon, Sun, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useAuth } from "../PortalContext";
 
-const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10MB original limit
+const AVATAR_TARGET_SIZE = 512; // px (square, center-crop)
+const AVATAR_WEBP_QUALITY = 0.85;
 const ACCEPTED: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -18,6 +20,67 @@ const ACCEPTED: Record<string, string> = {
   "image/x-icon": "ico",
   "image/vnd.microsoft.icon": "ico",
 };
+
+/**
+ * Resize/crop to a square WEBP (or JPEG fallback) for small, fast avatars.
+ * GIFs are returned as-is to preserve animation.
+ * On any error (e.g. unsupported decode like HEIC in some browsers), falls back to original.
+ */
+async function optimizeAvatarFile(file: File): Promise<File> {
+  const type = (file.type || "").toLowerCase();
+  // Preserve animated GIFs (canvas would flatten animation).
+  if (type === "image/gif") return file;
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not read image."));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return file;
+
+    const side = Math.min(srcW, srcH);
+    const sx = Math.floor((srcW - side) / 2);
+    const sy = Math.floor((srcH - side) / 2);
+    const target = Math.min(AVATAR_TARGET_SIZE, side);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = target;
+    canvas.height = target;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, target, target);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+
+    const blob: Blob | null = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/webp", AVATAR_WEBP_QUALITY),
+    );
+    const outBlob = blob && blob.type === "image/webp"
+      ? blob
+      : await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), "image/jpeg", AVATAR_WEBP_QUALITY),
+        );
+
+    if (!outBlob || outBlob.size < 1) return file;
+    // If optimization somehow made it bigger, keep original.
+    if (outBlob.size >= file.size) return file;
+
+    const ext = outBlob.type === "image/webp" ? "webp" : "jpg";
+    const baseName = (file.name.replace(/\.[^.]+$/, "") || "avatar").slice(0, 100);
+    return new File([outBlob], `${baseName}.${ext}`, { type: outBlob.type, lastModified: Date.now() });
+  } catch {
+    // Unsupported decode/encode path (e.g. HEIC on some browsers) — upload original.
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 const PRESET_COLORS = [
   { name: "Default", value: "#16324f" },
@@ -185,15 +248,18 @@ export function ProfilePage() {
     setUploadingPhoto(true);
     setNotice(null);
     try {
-      const mime = (pendingFile.type || "image/jpeg").toLowerCase();
+      // Optimize client-side (resize/crop to 512x512, WEBP). GIFs keep animation.
+      const uploadFile = await optimizeAvatarFile(pendingFile);
+      const mime = (uploadFile.type || "image/jpeg").toLowerCase();
+
       const claimRes = await fetch("/api/profile/avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "claim",
-          fileName: pendingFile.name,
+          fileName: uploadFile.name,
           mimeType: mime,
-          sizeBytes: pendingFile.size,
+          sizeBytes: uploadFile.size,
         }),
       });
       const claim = await claimRes.json().catch(() => ({}));
@@ -203,14 +269,14 @@ export function ProfilePage() {
 
       const chunkSize = 2 * 1024 * 1024;
       let offset = 0;
-      while (offset < pendingFile.size) {
-        const chunk = pendingFile.slice(offset, Math.min(offset + chunkSize, pendingFile.size));
+      while (offset < uploadFile.size) {
+        const chunk = uploadFile.slice(offset, Math.min(offset + chunkSize, uploadFile.size));
         const putRes = await fetch("/api/profile/avatar", {
           method: "PUT",
           headers: {
             "x-smartgov-path": String(claim.storagePath),
             "x-smartgov-offset": String(offset),
-            "x-smartgov-total": String(pendingFile.size),
+            "x-smartgov-total": String(uploadFile.size),
             "Content-Type": "application/octet-stream",
           },
           body: chunk,
@@ -229,7 +295,7 @@ export function ProfilePage() {
           action: "commit",
           storagePath: claim.storagePath,
           mimeType: mime,
-          sizeBytes: pendingFile.size,
+          sizeBytes: uploadFile.size,
         }),
       });
       const commit = await commitRes.json().catch(() => ({}));
