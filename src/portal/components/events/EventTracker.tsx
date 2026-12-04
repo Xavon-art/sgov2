@@ -73,6 +73,37 @@ export function eventWhen(value?: string | null): string {
   return new Date(value).toLocaleDateString("en-PH", { month: "short", day: "numeric" });
 }
 
+export type EventSchedule = {
+  eventDate?: string | null;
+  endDate?: string | null;
+};
+
+/** Every calendar day the event covers, as YYYY-MM-DD keys. */
+export function eventDateKeys(event: EventSchedule): string[] {
+  const start = (event.eventDate || "").slice(0, 10);
+  const end = (event.endDate || start).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return [start];
+
+  const keys: string[] = [];
+  const [year, month, day] = start.split("-").map(Number);
+  const cursor = new Date(year, month - 1, day);
+  const [lastYear, lastMonth, lastDay] = end.split("-").map(Number);
+  const last = new Date(lastYear, lastMonth - 1, lastDay);
+  // Cap the walk so a bad row cannot spin the tab.
+  while (cursor <= last && keys.length < 366) {
+    keys.push(
+      `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`,
+    );
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return keys;
+}
+
+export function eventIsMultiDay(event: EventSchedule): boolean {
+  return eventDateKeys(event).length > 1;
+}
+
 type Node = {
   key: string;
   label: string;

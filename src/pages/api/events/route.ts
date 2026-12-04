@@ -12,7 +12,10 @@ type CreateBody = {
   title?: string;
   description?: string;
   eventDate?: string;
+  eventEndDate?: string | null;
   eventTime?: string | null;
+  eventEndTime?: string | null;
+  dayTimes?: Array<{ date?: string; start?: string; end?: string | null }>;
   timezone?: string | null;
   venue?: string | null;
   scope?: string;
@@ -28,7 +31,7 @@ export async function GET() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
-    const res = await callRpc<EventList>("list_events", { p_session_token: token });
+    const res = await callRpc<EventList>("list_events_v3", { p_session_token: token });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, events: res.events ?? [] });
   } catch (error) {
@@ -59,14 +62,32 @@ export async function POST(request: Request) {
   if (!body.eventDate) {
     return NextResponse.json({ ok: false, message: "Pick a date for the event." }, { status: 400 });
   }
+  if (body.eventEndDate && body.eventEndDate < body.eventDate) {
+    return NextResponse.json(
+      { ok: false, message: "The end date cannot be before the start date." },
+      { status: 400 },
+    );
+  }
+  const dayTimes = Array.isArray(body.dayTimes)
+    ? body.dayTimes
+        .filter((entry) => entry && entry.date && entry.start)
+        .map((entry) => ({
+          date: String(entry.date),
+          start: String(entry.start),
+          end: entry.end ? String(entry.end) : null,
+        }))
+    : [];
 
   try {
-    const res = await callRpc<RpcResult & { id?: string }>("create_event_v2", {
+    const res = await callRpc<RpcResult & { id?: string }>("create_event_v3", {
       p_session_token: token,
       p_title: title,
       p_description: typeof body.description === "string" ? body.description.trim() : "",
       p_event_date: body.eventDate,
+      p_event_end_date: body.eventEndDate || null,
       p_event_time: body.eventTime || null,
+      p_event_end_time: body.eventEndTime || null,
+      p_day_times: dayTimes,
       p_timezone: body.timezone || "Asia/Manila",
       p_venue: typeof body.venue === "string" ? body.venue.trim() : "",
       p_scope: body.scope || "university",

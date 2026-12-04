@@ -22,6 +22,8 @@ import { DateSelects } from "../components/ui/DateSelects";
 import { EventTracker } from "../components/events/EventTracker";
 import {
   EventTrackerFull,
+  eventDateKeys,
+  eventIsMultiDay,
   eventIsOnCalendar as isOnCalendar,
   eventIsPending as isPendingClaim,
   eventStage,
@@ -37,7 +39,10 @@ type EventItem = {
   title: string;
   description?: string | null;
   eventDate: string;
+  endDate?: string | null;
   eventTime?: string | null;
+  endTime?: string | null;
+  dayTimes?: Array<{ date?: string | null; start?: string | null; end?: string | null }>;
   timezone?: string | null;
   venue?: string | null;
   scope?: EventScope | string;
@@ -98,6 +103,52 @@ function formatTime(value?: string | null): string {
   return `${hour}:${String(m || 0).padStart(2, "0")} ${suffix}`;
 }
 
+function eventDateLabel(event: EventItem): string {
+  const start = event.eventDate;
+  if (!start) return "No date";
+  const end = event.endDate || start;
+  if (end.slice(0, 10) === start.slice(0, 10)) return formatDate(start);
+  return `${formatDate(start)} – ${formatDate(end)}`;
+}
+
+/** Default start/end times may sit on the event row or on the first day row. */
+function eventTimeLabel(event: EventItem): string {
+  const firstDay = event.dayTimes?.[0];
+  const start = event.eventTime || firstDay?.start || null;
+  const end = event.endTime || firstDay?.end || null;
+  if (start && end) return `${formatTime(start)} – ${formatTime(end)}`;
+  if (start) return formatTime(start);
+  return "";
+}
+
+function daySchedule(
+  event: EventItem,
+): Array<{ date: string; start?: string | null; end?: string | null; custom: boolean }> {
+  const keys = eventDateKeys(event);
+  if (!event.dayTimes?.length) {
+    return keys.map((date) => ({
+      date,
+      start: event.eventTime,
+      end: event.endTime,
+      custom: false,
+    }));
+  }
+  const byDate = new Map(
+    event.dayTimes
+      .filter((entry) => entry.date)
+      .map((entry) => [String(entry.date).slice(0, 10), entry]),
+  );
+  return keys.map((date) => {
+    const entry = byDate.get(date);
+    return {
+      date,
+      start: entry?.start ?? event.eventTime,
+      end: entry?.end ?? event.endTime,
+      custom: Boolean(entry),
+    };
+  });
+}
+
 function monthLabel(year: number, month: number): string {
   return new Date(year, month, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" });
 }
@@ -156,7 +207,11 @@ export const EventsPage: React.FC = () => {
     title: "",
     description: "",
     eventDate: new Date().toISOString().slice(0, 10),
+    eventEndDate: "",
     eventTime: "09:00",
+    eventEndTime: "10:00",
+    timeMode: "same" as "same" | "custom",
+    customTimes: {} as Record<string, { start: string; end: string }>,
     venue: "",
     scope: "university" as EventScope,
     unitIds: [] as string[],
@@ -244,12 +299,18 @@ export const EventsPage: React.FC = () => {
   const lsgCouncils = councils.filter((council) => council.type === "lsg");
   const usgCouncils = councils.filter((council) => council.type === "usg");
 
+  const formDays = eventDateKeys({
+    eventDate: form.eventDate,
+    endDate: form.eventEndDate || form.eventDate,
+  });
+  const formMultiDay = formDays.length > 1;
+
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const upcoming = useMemo(
     () =>
       onCalendar
-        .filter((event) => (event.eventDate || "") >= todayKey)
+        .filter((event) => eventDateKeys(event).some((key) => key >= todayKey))
         .sort((a, b) => (a.eventDate || "").localeCompare(b.eventDate || ""))
         .slice(0, 6),
     [onCalendar, todayKey],
@@ -281,9 +342,10 @@ export const EventsPage: React.FC = () => {
   const eventsByDay = useMemo(() => {
     const map = new Map<string, EventItem[]>();
     for (const event of onCalendar) {
-      const key = (event.eventDate || "").slice(0, 10);
-      if (!key) continue;
-      map.set(key, [...(map.get(key) || []), event]);
+      // A multi-day event belongs on every day it covers.
+      for (const key of eventDateKeys(event)) {
+        map.set(key, [...(map.get(key) || []), event]);
+      }
     }
     return map;
   }, [onCalendar]);
@@ -303,6 +365,41 @@ export const EventsPage: React.FC = () => {
     }
     if (!form.eventDate) {
       pushToast("Missing date", "Pick the event date.", "error");
+      return;
+    }
+    if (form.eventEndDate && form.eventEndDate < form.eventDate) {
+      pushToast("Check the dates", "The end date cannot be before the start date.", "error");
+      return;
+    }
+    if (
+      !formMultiDay &&
+      form.eventTime &&
+      form.eventEndTime &&
+      form.eventEndTime <= form.eventTime
+    ) {
+      pushToast("Check the times", "The end time must be after the start time.", "error");
+      return;
+    }
+    const customDayTimes =
+      formMultiDay && form.timeMode === "custom"
+        ? formDays.map((date) => {
+            const slot = form.customTimes[date];
+            return {
+              date,
+              start: slot?.start || form.eventTime,
+              end: slot?.end || form.eventEndTime || null,
+            };
+          })
+        : [];
+    const invalidDay = customDayTimes.find(
+      (slot) => slot.start && slot.end && slot.end <= slot.start,
+    );
+    if (invalidDay) {
+      pushToast(
+        "Check the daily times",
+        `${formatDate(invalidDay.date)} ends before it starts.`,
+        "error",
+      );
       return;
     }
     const audience = isUsg ? form.scope : "unit";
@@ -328,7 +425,10 @@ export const EventsPage: React.FC = () => {
           title: form.title.trim(),
           description: form.description.trim(),
           eventDate: form.eventDate,
+          eventEndDate: form.eventEndDate || null,
           eventTime: form.eventTime || null,
+          eventEndTime: form.eventEndTime || null,
+          dayTimes: customDayTimes,
           venue: form.venue.trim(),
           // "USG office only" is the same scoped event as a selected-unit post,
           // just restricted to the USG units. LSG never matches that scope.
@@ -627,8 +727,8 @@ export const EventsPage: React.FC = () => {
                         )}
                       </div>
                       <p className="mt-1 text-[11px] text-[#4A6580]">
-                        {formatDate(event.eventDate)}
-                        {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
+                        {eventDateLabel(event)}
+                        {eventTimeLabel(event) ? ` · ${eventTimeLabel(event)}` : ""}
                         {event.venue ? ` · ${event.venue}` : ""}
                         {` · ${scopeLabel(event, councils)}`}
                       </p>
@@ -775,8 +875,8 @@ export const EventsPage: React.FC = () => {
                   >
                     <p className="text-[12px] font-semibold text-[#0D2135] truncate">{event.title}</p>
                     <p className="text-[11px] text-[#4A6580] mt-0.5">
-                      {formatDate(event.eventDate)}
-                      {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
+                      {eventDateLabel(event)}
+                      {eventTimeLabel(event) ? ` · ${eventTimeLabel(event)}` : ""}
                     </p>
                     <p className="text-[10px] text-[#7D8EA1] mt-0.5 truncate">
                       {event.venue || scopeLabel(event, councils)}
@@ -833,14 +933,19 @@ export const EventsPage: React.FC = () => {
                   <CalendarIcon className="w-4 h-4 text-[#A8822F] mt-0.5" />
                   <div>
                     <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Date</p>
-                    <p className="text-[12px] text-[#0D2135]">{formatDate(selected.eventDate)}</p>
+                    <p className="text-[12px] text-[#0D2135]">{eventDateLabel(selected)}</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-2">
                   <Clock className="w-4 h-4 text-[#A8822F] mt-0.5" />
                   <div>
                     <p className="text-[11px] text-[#7D8EA1] uppercase font-semibold">Time</p>
-                    <p className="text-[12px] text-[#0D2135]">{formatTime(selected.eventTime) || "All day"}</p>
+                    <p className="text-[12px] text-[#0D2135]">
+                      {eventTimeLabel(selected) || "All day"}
+                      {eventIsMultiDay(selected) && !selected.dayTimes?.length
+                        ? " each day"
+                        : ""}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-2">
@@ -861,6 +966,32 @@ export const EventsPage: React.FC = () => {
 
               {selected.description && (
                 <p className="text-[12px] text-[#4A6580] leading-relaxed">{selected.description}</p>
+              )}
+
+              {eventIsMultiDay(selected) && (
+                <div className="rounded-[10px] bg-[#FAFAF7] hairline-border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] uppercase font-semibold text-[#7D8EA1]">Daily schedule</p>
+                    {!selected.dayTimes?.length && (
+                      <span className="text-[10px] text-[#7D8EA1]">Same time each day</span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 space-y-1">
+                    {daySchedule(selected).map((day) => (
+                      <div
+                        key={day.date}
+                        className="flex items-center justify-between gap-3 text-[12px] text-[#0D2135]"
+                      >
+                        <span>{formatDate(day.date)}</span>
+                        <span className="text-[#4A6580]">
+                          {day.start
+                            ? `${formatTime(day.start)}${day.end ? ` – ${formatTime(day.end)}` : ""}`
+                            : "All day"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
 
               {selected.honorReason && (
@@ -965,16 +1096,46 @@ export const EventsPage: React.FC = () => {
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="block">
-                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Date</span>
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Starts</span>
                   <DateSelects
-                    label="Event date"
+                    label="Start date"
                     value={form.eventDate}
-                    onChange={(eventDate) => setForm({ ...form, eventDate })}
+                    onChange={(eventDate) =>
+                      setForm((current) => ({
+                        ...current,
+                        eventDate,
+                        eventEndDate:
+                          current.eventEndDate && current.eventEndDate < eventDate
+                            ? eventDate
+                            : current.eventEndDate,
+                        customTimes: {},
+                      }))
+                    }
                     className="mt-1"
                   />
                 </div>
+                <div className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Ends</span>
+                  <DateSelects
+                    label="End date"
+                    value={form.eventEndDate || form.eventDate}
+                    min={form.eventDate}
+                    onChange={(eventEndDate) =>
+                      setForm((current) => ({
+                        ...current,
+                        eventEndDate: eventEndDate === current.eventDate ? "" : eventEndDate,
+                      }))
+                    }
+                    className="mt-1"
+                  />
+                  <p className="mt-1 text-[10px] text-[#7D8EA1]">
+                    Leave on the start date for a one-day event.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Time</span>
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Start time</span>
                   <input
                     type="time"
                     value={form.eventTime}
@@ -982,7 +1143,103 @@ export const EventsPage: React.FC = () => {
                     className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
                   />
                 </label>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-[#4A6580] uppercase">End time</span>
+                  <input
+                    type="time"
+                    value={form.eventEndTime}
+                    onChange={(e) => setForm({ ...form, eventEndTime: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
+                  />
+                </label>
               </div>
+              {formMultiDay && (
+                <div className="rounded-[10px] bg-[#FAFAF7] hairline-border p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase text-[#4A6580]">
+                      {formDays.length}-day event
+                    </span>
+                    <div className="inline-flex rounded-[8px] hairline-border overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, timeMode: "same" }))}
+                        className={`px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                          form.timeMode === "same"
+                            ? "bg-[#16324F] text-white"
+                            : "bg-white text-[#4A6580]"
+                        }`}
+                      >
+                        Same time each day
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, timeMode: "custom" }))}
+                        className={`px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                          form.timeMode === "custom"
+                            ? "bg-[#16324F] text-white"
+                            : "bg-white text-[#4A6580]"
+                        }`}
+                      >
+                        Custom times
+                      </button>
+                    </div>
+                  </div>
+                  {form.timeMode === "same" ? (
+                    <p className="text-[11px] text-[#4A6580]">
+                      Every day runs {formatTime(form.eventTime)}
+                      {form.eventEndTime ? ` – ${formatTime(form.eventEndTime)}` : ""}.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {formDays.map((day) => {
+                        const slot = form.customTimes[day];
+                        return (
+                          <div key={day} className="flex flex-wrap items-center gap-2">
+                            <span className="w-[132px] text-[11px] font-medium text-[#0D2135]">
+                              {formatDate(day)}
+                            </span>
+                            <input
+                              type="time"
+                              value={slot?.start ?? form.eventTime}
+                              onChange={(e) =>
+                                setForm((current) => ({
+                                  ...current,
+                                  customTimes: {
+                                    ...current.customTimes,
+                                    [day]: {
+                                      start: e.target.value,
+                                      end: current.customTimes[day]?.end ?? current.eventEndTime,
+                                    },
+                                  },
+                                }))
+                              }
+                              className="px-2 py-1 rounded-[6px] hairline-border text-[12px] bg-white text-[#0D2135]"
+                            />
+                            <span className="text-[11px] text-[#7D8EA1]">to</span>
+                            <input
+                              type="time"
+                              value={slot?.end ?? form.eventEndTime}
+                              onChange={(e) =>
+                                setForm((current) => ({
+                                  ...current,
+                                  customTimes: {
+                                    ...current.customTimes,
+                                    [day]: {
+                                      start: current.customTimes[day]?.start ?? current.eventTime,
+                                      end: e.target.value,
+                                    },
+                                  },
+                                }))
+                              }
+                              className="px-2 py-1 rounded-[6px] hairline-border text-[12px] bg-white text-[#0D2135]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
               <label className="block">
                 <span className="text-[11px] font-semibold text-[#4A6580] uppercase">Venue</span>
                 <input
