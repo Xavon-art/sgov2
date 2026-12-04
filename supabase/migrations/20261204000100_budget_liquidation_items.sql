@@ -405,28 +405,27 @@ security definer
 set search_path = public, extensions, smartgov, pg_temp
 as $$
 declare
-  r record;
+  v_row record;
 begin
   perform smartgov.sgov_broadcast_budget_signal(p_organization_id, p_kind);
 
-  for r in
+  for v_row in
     select a.id
       from smartgov.accounts a
      where a.organization_id = p_organization_id
        and a.status = 'active'
-       and coalesce(a.is_unit_account, false)
        and a.unit_id = p_unit_id
     union
-    select r.account_id as id
-      from smartgov.roster r
-      join smartgov.unit_memberships m on m.roster_id = r.id and m.end_date is null
-      join smartgov.accounts a on a.id = r.account_id
-     where r.organization_id = p_organization_id
-       and m.unit_id = p_unit_id
+    select ro.account_id as id
+      from smartgov.roster ro
+      join smartgov.unit_memberships mem on mem.roster_id = ro.id and mem.end_date is null
+      join smartgov.accounts a on a.id = ro.account_id
+     where ro.organization_id = p_organization_id
+       and mem.unit_id = p_unit_id
        and a.status = 'active'
   loop
     begin
-      perform public.sgov_broadcast_signal(r.id, p_kind);
+      perform public.sgov_broadcast_signal(v_row.id, p_kind);
     exception when others then
       null;
     end;
