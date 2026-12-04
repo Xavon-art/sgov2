@@ -1,0 +1,7 @@
+name = "smartgov-portal"
+pages_build_output_dir = "dist/client"
+compatibility_date = "2026-03-01"
+
+# SPA routing is handled by not_found_handling for Pages.
+# API routes (/api/*, /activate) are handled by Cloudflare Pages Functions in /functions,
+# which proxy to the existing Netlify deployment to keep Netlify/Supabase untouched.
