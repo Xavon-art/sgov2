@@ -64,7 +64,7 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
     />
     <path
       d="M18 5.4L7.5 9.9V17.4C7.5 23.9 12 29.4 18 31C24 29.4 28.5 23.9 28.5 17.4V9.9L18 5.4Z"
-      stroke="#C9A24B"
+      stroke="var(--color-brass)"
       strokeWidth="1.4"
     />
     <path
@@ -79,7 +79,7 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
   const { isUsg, isUnitary, scopeLabel, roleBadge } = useScope();
-  const { unreadCount } = useAuth();
+  const { unreadCount, user } = useAuth();
   const adminLinks = ADMIN_LINKS.filter(
     (item) => !(isUnitary && item.to === "/app/admin/councils"),
   );
@@ -182,7 +182,28 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
         </nav>
       </div>
 
-      <div className="p-3.5 hairline-t bg-[#EAE7DC]/60">
+      <div className="p-3.5 hairline-t bg-[var(--color-canvas-sunk)]/60">
+        <NavLink
+          to="/app/profile"
+          onClick={onCloseMobile}
+          className="mb-3 flex items-center gap-2.5 rounded-[10px] px-1 py-1 hover:bg-[var(--color-ink)]/5 transition-colors"
+        >
+          <div className="relative h-8 w-8 rounded-full bg-[var(--color-ink)] text-[var(--color-brass-soft)] flex items-center justify-center text-[10px] font-semibold overflow-hidden ring-1 ring-[var(--primary-color)]/30 shrink-0">
+            <span>{(user?.name ?? "U").trim().slice(0, 2).toUpperCase()}</span>
+            {(user?.profilePicture || user?.avatarPath) ? (
+              <img
+                src={`/api/profile/avatar?v=${encodeURIComponent((user.profilePicture || user.avatarPath) as string)}`}
+                alt={user?.name ?? "Profile"}
+                className="absolute inset-0 h-full w-full object-cover"
+                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+              />
+            ) : null}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[12px] font-semibold text-[var(--color-ink-deep)] truncate">{user?.name ?? "Profile"}</p>
+            <p className="text-[10px] text-[var(--color-ink-muted)] truncate">{user?.title ?? ""}</p>
+          </div>
+        </NavLink>
         <div className="flex items-center justify-between text-[11px] text-[var(--color-ink-soft)]">
           <span className="font-medium">SmartGov Portal</span>
           <span className="text-[var(--color-ink-muted)]">

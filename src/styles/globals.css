@@ -205,6 +205,111 @@ html[data-palette="navy"] {
   --color-line-strong: #d5d0c0;
 }
 
+/* ------------------------------------------------------------
+   Per-user appearance settings (shared by USG + LSG dashboards)
+   - --primary-color is the user-selected accent color
+   - data-theme="dark" switches the dashboard to dark mode
+   ------------------------------------------------------------ */
+:root {
+  --primary-color: #16324f;
+  --primary-foreground: #ffffff;
+  --surface-bg: #ffffff;
+  --surface-muted: #f9fafb;
+  --surface-text: #111827;
+  --surface-border: #e5e7eb;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #111827;
+  --color-canvas-sunk: #0f172a;
+  --color-paper: #1f2937;
+  --color-ink: #e5eef8;
+  --color-ink-deep: #f9fafb;
+  --color-ink-soft: #c7d2de;
+  --color-ink-muted: #9aa8b7;
+  --color-body: #d7e1eb;
+  --color-muted: #b6c2cf;
+  --color-faint: #8fa0b2;
+  --color-line: #374151;
+  --color-line-strong: #4b5563;
+  --surface-bg: #111827;
+  --surface-muted: #1f2937;
+  --surface-text: #f9fafb;
+  --surface-border: #374151;
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 32px -12px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 2px 4px rgba(0, 0, 0, 0.28), 0 18px 44px -18px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* When a user picks a custom accent, map it into the existing brass/primary tokens. */
+:root[style*="--primary-color"] {
+  --color-brass: var(--primary-color);
+  --color-brass-deep: var(--primary-color);
+}
+
+/* Smooth theme transitions */
+html,
+body,
+main,
+aside,
+header,
+section,
+article,
+nav,
+div,
+button,
+input,
+select,
+textarea,
+table,
+th,
+td {
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+/* Map primary action color to the user-selected accent. Default is navy so no visual change by default. */
+.bg-\[\#16324F\] { background-color: var(--primary-color) !important; }
+.hover\:bg-\[\#0D2135\]:hover { background-color: color-mix(in srgb, var(--primary-color) 85%, black) !important; }
+.text-\[\#16324F\].link-accent, a.text-\[\#16324F\] { color: var(--primary-color) !important; }
+
+/* Dark-mode safety net for common hardcoded utility colors used across portal pages */
+html[data-theme="dark"] body {
+  background-color: var(--color-canvas);
+  color: var(--color-body);
+}
+html[data-theme="dark"] .bg-white { background-color: #1f2937 !important; }
+html[data-theme="dark"] .bg-\[\#F4F2EA\],
+html[data-theme="dark"] .bg-\[\#FAFAF7\],
+html[data-theme="dark"] .bg-\[\#fafaf7\] { background-color: #273244 !important; }
+html[data-theme="dark"] .text-\[\#0D2135\],
+html[data-theme="dark"] .text-\[\#16324F\],
+html[data-theme="dark"] .text-\[\#16324f\] { color: #f3f7fb !important; }
+html[data-theme="dark"] .text-\[\#4A6580\],
+html[data-theme="dark"] .text-\[\#4b4b47\],
+html[data-theme="dark"] .text-\[\#7D8EA1\],
+html[data-theme="dark"] .text-\[\#7c7a72\] { color: #c3cfda !important; }
+html[data-theme="dark"] .border-\[rgba\(22\,50\,79\,0\.1\)\],
+html[data-theme="dark"] .border-\[rgba\(22\,50\,79\,0\.08\)\],
+html[data-theme="dark"] .hairline-border,
+html[data-theme="dark"] .hairline-b,
+html[data-theme="dark"] .hairline-t,
+html[data-theme="dark"] .hairline-r { border-color: #374151 !important; }
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background-color: #111827;
+  color: #f9fafb;
+  border-color: #4b5563;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder { color: #9aa8b7; }
+html[data-theme="dark"] .shadow-sm,
+html[data-theme="dark"] .shadow { box-shadow: 0 1px 2px rgba(0,0,0,0.35) !important; }
+
 @layer base {
   * {
     border-color: var(--color-line);
@@ -807,8 +912,27 @@ body:has([data-tour-help-slot]) .tour-floating-help {
   }
 }
 
-/* Dark mode: applied when <html> carries the .dark class. */
-html.dark {
+/* Light mode: applied when <html> carries the [data-theme="light"] attribute. */
+[data-theme="light"] {
+  --color-canvas: #fafaf7;
+  --color-canvas-sunk: #f4f2ea;
+  --color-paper: #ffffff;
+  --color-ink: #16324f;
+  --color-ink-deep: #0d2135;
+  --color-ink-soft: #4a6580;
+  --color-ink-muted: #7d8ea1;
+  --color-body: #4b4b47;
+  --color-muted: #7c7a72;
+  --color-faint: #a3a096;
+  --color-line: #e5e1d6;
+  --color-line-strong: #d5d0c0;
+  --color-brass: #c9a24b;
+  --color-brass-deep: #a8822f;
+  --color-brass-soft: #e7d3a1;
+}
+
+/* Dark mode: applied when <html> carries the [data-theme="dark"] attribute. */
+[data-theme="dark"] {
   --color-canvas: #0f1419;
   --color-canvas-sunk: #161b22;
   --color-paper: #1c2128;

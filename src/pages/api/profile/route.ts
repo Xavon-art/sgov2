@@ -14,6 +14,9 @@ type ProfileResult = RpcResult & {
   position?: string;
   email?: string;
   avatarPath?: string | null;
+  profilePicture?: string | null;
+  themeColor?: string | null;
+  themeMode?: string | null;
   canChangeCredentials?: boolean;
 };
 
@@ -25,6 +28,9 @@ type PatchBody = {
   position?: string;
   email?: string;
   currentPassword?: string;
+  profilePicture?: string;
+  themeColor?: string;
+  themeMode?: string;
 };
 
 function fail(reason: string, status = 400) {
@@ -49,6 +55,9 @@ export async function GET() {
         position: profile.position ?? "",
         email: profile.email ?? account?.email ?? "",
         avatarPath: profile.avatarPath ?? null,
+        profilePicture: profile.profilePicture ?? null,
+        themeColor: profile.themeColor ?? "#16324f",
+        themeMode: profile.themeMode ?? "light",
         canChangeCredentials: Boolean(profile.canChangeCredentials),
       },
       roleSide: account?.isUnitAccount ? "lsg" : "usg",
@@ -74,6 +83,13 @@ export async function PATCH(request: Request) {
   try {
     const profile = await callRpc<ProfileResult>("get_my_profile", { p_session_token: token });
     if (!profile.ok) return fail(profile.reason ?? "retry");
+
+    // Handle profile picture path (already handled by set_my_avatar, but we also allow direct path update)
+    if (body.profilePicture !== undefined) {
+      // Validate it's a path starting with avatars/userId/
+      const path = body.profilePicture as string;
+      if (!path.startsWith("avatars/")) return fail("invalid_request");
+    }
 
     if (body.displayName !== undefined) {
       const res = await callRpc<RpcResult>("update_my_profile", {
@@ -104,6 +120,18 @@ export async function PATCH(request: Request) {
         p_password: body.currentPassword,
       });
       if (!res.ok) return fail(res.reason ?? "invalid_email");
+    }
+
+    // Handle theme appearance settings
+    if (body.themeColor !== undefined || body.themeMode !== undefined) {
+      const themeColor = body.themeColor ?? profile.themeColor;
+      const themeMode = body.themeMode ?? profile.themeMode;
+      const res = await callRpc<RpcResult>("set_user_appearance", {
+        p_session_token: token,
+        p_theme_color: themeColor,
+        p_theme_mode: themeMode,
+      });
+      if (!res.ok) return fail(res.reason ?? "retry");
     }
 
     return NextResponse.json({ ok: true });

@@ -43,6 +43,10 @@ export interface PublicUser {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  profilePicture?: string | null;
+  avatarPath?: string | null;
+  themeColor?: string;
+  themeMode?: "light" | "dark" | "system";
 }
 
 export interface Submission {

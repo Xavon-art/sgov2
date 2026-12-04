@@ -10,6 +10,12 @@ type Unit = { id: string; name: string; unitType: string };
 
 type UnitChartResult = RpcResult & { units?: Unit[] };
 type NotificationResult = RpcResult & { notifications?: unknown; unreadCount?: number };
+type ProfileResult = RpcResult & {
+  avatarPath?: string | null;
+  profilePicture?: string | null;
+  themeColor?: string | null;
+  themeMode?: string | null;
+};
 
 /**
  * One authenticated read for the portal shell.
@@ -44,7 +50,7 @@ export async function GET() {
     }
   }
 
-  const [dashboard, unitChart, notificationResult] = await Promise.all([
+  const [dashboard, unitChart, notificationResult, profile] = await Promise.all([
     read<RpcResult>(
       "list_dashboard",
       { p_session_token: token },
@@ -64,6 +70,7 @@ export async function GET() {
       { p_session_token: token, p_limit: 50 },
       { ok: true, notifications: [], unreadCount: 0 },
     ),
+    read<ProfileResult>("get_my_profile", { p_session_token: token }, { ok: false }),
   ]);
 
   const budget =
@@ -75,17 +82,26 @@ export async function GET() {
         )
       : null;
 
+  const appearance = {
+    profilePicture: profile.profilePicture ?? profile.avatarPath ?? null,
+    avatarPath: profile.avatarPath ?? profile.profilePicture ?? null,
+    themeColor: typeof profile.themeColor === "string" ? profile.themeColor : "#16324f",
+    themeMode:
+      profile.themeMode === "dark" || profile.themeMode === "system" ? profile.themeMode : "light",
+  };
+
   return NextResponse.json({
     ok: true,
     serverNow: new Date().toISOString(),
     governanceModel: account.governanceModel ?? "",
     accountKind: account.accountKind ?? "",
-    account,
+    account: { ...account, ...appearance },
     role,
     dashboard,
     units: unitChart.ok === false ? [] : (unitChart.units ?? []),
     notifications: notificationResult.notifications ?? [],
     unreadCount: notificationResult.unreadCount ?? 0,
     budget,
+    appearance,
   });
 }

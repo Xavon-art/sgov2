@@ -4,7 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
-      document.documentElement.classList.add("has-js");try{if(localStorage.getItem("sgov-theme")==="dark")document.documentElement.classList.add("dark");var p=localStorage.getItem("sgov-palette");if(["navy","slate","forest","plum"].indexOf(p)>-1)document.documentElement.dataset.palette=p}catch(e){}
+      (function () {
+        document.documentElement.classList.add("has-js");
+        try {
+          var mode = localStorage.getItem("sgov-theme-mode") || localStorage.getItem("sgov-theme");
+          if (mode === "dark" || mode === "light") {
+            document.documentElement.setAttribute("data-theme", mode);
+            if (mode === "dark") document.documentElement.classList.add("dark");
+          } else if (mode === "system") {
+            var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            var resolved = prefersDark ? "dark" : "light";
+            document.documentElement.setAttribute("data-theme", resolved);
+            if (resolved === "dark") document.documentElement.classList.add("dark");
+          }
+          var color = localStorage.getItem("sgov-primary-color") || localStorage.getItem("sgov-theme-color");
+          if (typeof color === "string" && /^#[0-9A-Fa-f]{6}$/.test(color)) {
+            document.documentElement.style.setProperty("--primary-color", color);
+          }
+          var p = localStorage.getItem("sgov-palette");
+          if (["navy", "slate", "forest", "plum"].indexOf(p) > -1) document.documentElement.dataset.palette = p;
+        } catch (e) {}
+      })();
     </script>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preload" href="/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin />

@@ -193,6 +193,12 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
   const ownCouncilId = unitId ?? (isUsg ? "usg-sumacab" : (councils[0]?.id ?? "local-council"));
   const now = text(payload.serverNow) || new Date().toISOString();
 
+  const themeModeRaw = text(account.themeMode);
+  const themeMode: PublicUser["themeMode"] =
+    themeModeRaw === "dark" || themeModeRaw === "system" ? themeModeRaw : "light";
+  const themeColorRaw = text(account.themeColor).trim();
+  const themeColor = /^#[0-9A-Fa-f]{6}$/.test(themeColorRaw) ? themeColorRaw.toLowerCase() : "#16324f";
+
   const user: PublicUser = {
     id: text(account.id, "local-account"),
     councilId: ownCouncilId,
@@ -211,6 +217,10 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     createdBy: text(account.id, "local-account"),
     createdAt: now,
     updatedAt: now,
+    profilePicture: (account.profilePicture as string | null | undefined) ?? (account.avatarPath as string | null | undefined) ?? null,
+    avatarPath: (account.avatarPath as string | null | undefined) ?? (account.profilePicture as string | null | undefined) ?? null,
+    themeColor,
+    themeMode,
   };
 
   const proposals = list(dashboard.proposals);

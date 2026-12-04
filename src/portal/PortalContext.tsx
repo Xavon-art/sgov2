@@ -286,12 +286,45 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     triggerRefresh();
   }, [pushToast, triggerRefresh]);
 
+  // Apply per-user appearance settings from DB (shared by USG + LSG dashboards).
+  useEffect(() => {
+    if (!snapshot.user.id) return;
+    const colorRaw = snapshot.user.themeColor ?? "#16324f";
+    const color = /^#[0-9A-Fa-f]{6}$/.test(colorRaw) ? colorRaw.toLowerCase() : "#16324f";
+    const mode = snapshot.user.themeMode === "dark" || snapshot.user.themeMode === "system"
+      ? snapshot.user.themeMode
+      : "light";
+    const root = document.documentElement;
+    root.style.setProperty("--primary-color", color);
+    root.style.setProperty("--color-brass", color);
+    root.style.setProperty("--color-brass-deep", color);
+    // Auto-contrast foreground for primary surfaces.
+    const r = parseInt(color.slice(1, 3), 16);
+    const g = parseInt(color.slice(3, 5), 16);
+    const b = parseInt(color.slice(5, 7), 16);
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    root.style.setProperty("--primary-foreground", luminance > 0.6 ? "#111827" : "#ffffff");
+
+    const resolved = mode === "system"
+      ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+      : mode;
+    root.setAttribute("data-theme", resolved);
+    root.classList.toggle("dark", resolved === "dark");
+    try {
+      localStorage.setItem("sgov-theme-mode", mode);
+      localStorage.setItem("sgov-theme", resolved);
+      localStorage.setItem("sgov-primary-color", color);
+      localStorage.setItem("sgov-theme-color", color);
+    } catch {
+      // ignore
+    }
+  }, [snapshot.user.id, snapshot.user.themeColor, snapshot.user.themeMode]);
+
   const setPalette = useCallback(
     async (next: Palette) => {
       setPaletteState(next);
       document.documentElement.dataset.palette = next;
       localStorage.setItem("sgov-palette", next);
-      localStorage.setItem("sgov-theme", "light");
       try {
         const res = await fetch("/api/portal/palette", {
           method: "POST",

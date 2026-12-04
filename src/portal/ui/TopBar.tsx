@@ -14,16 +14,8 @@ import {
 import { useAuth, useScope } from "../PortalContext";
 import { initials } from "@/lib/utils";
 import { resolveNotificationHref } from "@/lib/notification-links";
-import { PALETTES, type Palette } from "../theme";
 import { TourLauncher } from "./TourOverlay";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
-
-const SWATCH: Record<Palette, string> = {
-  navy: "#16324f",
-  slate: "#1f7a75",
-  forest: "#b8862f",
-  plum: "#c08a55",
-};
 
 interface TopBarProps {
   title: string;
@@ -46,8 +38,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     markNotificationRead,
     markAllNotificationsRead,
     clearAllNotifications,
-    palette,
-    setPalette,
     pushToast,
     signOut,
   } = useAuth();
@@ -215,7 +205,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <TourLauncher role={isUnitary ? "central" : isUsg ? "usg" : "lsg"} />
 
-          <div className="h-5 w-px bg-[rgba(22,50,79,0.12)]" />
+          <div className="h-5 w-px bg-[var(--color-line)]/12" />
 
           <div className="relative" ref={menuRef}>
             <button
@@ -226,8 +216,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               className="flex items-center gap-2 px-2 py-1 rounded-[8px] hover:bg-[var(--color-canvas-sunk)] cursor-pointer"
             >
-              <div className="w-7 h-7 rounded-full bg-[var(--color-ink)] text-[var(--color-brass-soft)] flex items-center justify-center text-[11px] font-semibold">
-                {initials(user?.name ?? "")}
+              <div className="relative w-7 h-7 rounded-full bg-[var(--color-ink)] text-[var(--color-brass-soft)] flex items-center justify-center text-[11px] font-semibold overflow-hidden ring-1 ring-[var(--primary-color)]/30">
+                <span>{initials(user?.name ?? "")}</span>
+                {(user?.profilePicture || user?.avatarPath) ? (
+                  <img
+                    src={`/api/profile/avatar?v=${encodeURIComponent((user.profilePicture || user.avatarPath) as string)}`}
+                    alt={user?.name ?? "Profile"}
+                    className="absolute inset-0 h-full w-full object-cover"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                  />
+                ) : null}
               </div>
               <div className="hidden md:flex flex-col text-left">
                 <span className="text-[12px] font-semibold text-[var(--color-ink-deep)] leading-none">
@@ -262,29 +260,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <UserIcon className="w-3.5 h-3.5" />
                     <span>Your profile</span>
                   </button>
-                  <div role="radiogroup" aria-label="Dashboard palette" className="px-3 py-2 hairline-b">
-                    <p className="text-[11px] font-semibold text-[var(--color-ink-soft)]">Dashboard palette</p>
-                    <div className="mt-2 flex items-center gap-2">
-                      {PALETTES.map((name) => (
-                        <button
-                          key={name}
-                          type="button"
-                          role="radio"
-                          aria-checked={palette === name}
-                          aria-label={`${name} palette`}
-                          onClick={() => void setPalette(name)}
-                          className={`h-11 w-11 rounded-full border-2 cursor-pointer ${
-                            palette === name ? "border-[var(--color-brass-deep)]" : "border-transparent"
-                          }`}
-                          style={{ backgroundColor: SWATCH[name] }}
-                        />
-                      ))}
-                    </div>
-                  </div>
+
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[12px] font-medium text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[var(--color-ink)] hover:bg-[var(--color-canvas-sunk)]/50 cursor-pointer text-left"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Sign out</span>
@@ -308,7 +288,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               setViewingCouncilId(null);
               navigate("/app/overview");
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[var(--color-ink)] hover:bg-[var(--color-canvas-sunk)] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] bg-[var(--color-canvas)] hairline-border text-[12px] font-semibold text-[var(--color-ink)] hover:bg-[var(--color-canvas-sunk)] cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to USG</span>
