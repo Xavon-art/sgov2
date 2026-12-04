@@ -238,7 +238,16 @@ export const EventsPage: React.FC = () => {
       const res = await fetch("/api/events", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.message || "Could not load events.");
-      setEvents(Array.isArray(data.events) ? data.events : []);
+      const raw = Array.isArray(data.events) ? data.events : [];
+      // The RPC returns `eventEndDate`/`eventEndTime`; the client reads `endDate`/`endTime`
+      // (used by eventDateKeys to expand multi-day events across every calendar day).
+      setEvents(
+        raw.map((e: Record<string, unknown>) => ({
+          ...e,
+          endDate: e.eventEndDate == null ? null : String(e.eventEndDate),
+          endTime: e.eventEndTime == null ? null : String(e.eventEndTime),
+        })) as EventItem[],
+      );
     } catch (error) {
       pushToast("Events unavailable", error instanceof Error ? error.message : "Try again.", "error");
       setEvents([]);
