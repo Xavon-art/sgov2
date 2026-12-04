@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   CalendarClock,
   ClipboardCheck,
@@ -178,6 +178,7 @@ export const BudgetPage: React.FC = () => {
   const portal = usePortal();
   const { isUsg } = useScope();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   // An LSG account only ever files for its own council — it never represents
   // the other councils under the university umbrella.
   const ownCouncilName = portal.ownCouncil?.name ?? "Your council";
@@ -186,9 +187,15 @@ export const BudgetPage: React.FC = () => {
   const [events, setEvents] = useState<UpcomingEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [periodId, setPeriodId] = useState<string>("");
+  const [periodId, setPeriodId] = useState<string>(searchParams.get("periodId") || "");
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<"overview" | "action" | "liquidation">("overview");
+  const [tab, setTab] = useState<"overview" | "action" | "liquidation">(
+    searchParams.get("tab") === "liquidation"
+      ? "liquidation"
+      : searchParams.get("tab") === "action"
+        ? "action"
+        : "overview",
+  );
 
   const [poolForm, setPoolForm] = useState<PoolForm | null>(null);
 
