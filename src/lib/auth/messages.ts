@@ -93,6 +93,8 @@ const RPC_MESSAGES: Record<string, string> = {
   invalid_file: "That file has not finished uploading for this budget. Upload it again.",
   remark_required:
     "Write a short note so the officer knows what to change.",
+  cannot_delete:
+    "This can no longer be deleted because it was already turned in or approved.",
   files_required:
     "Attach at least one supporting file before submitting the liquidation.",
   items_required:

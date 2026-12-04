@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -61,10 +61,14 @@ const noteClass =
  */
 export const LiquidationDetailPage: React.FC = () => {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const periodParam = searchParams.get("periodId") || "";
   const { pushToast, user } = useAuth();
   const { isUsg } = useScope();
+  const spendHref = `/app/budget?tab=liquidation${
+    periodParam ? `&periodId=${encodeURIComponent(periodParam)}` : ""
+  }`;
 
   const [row, setRow] = useState<LiquidationRow | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,6 +81,7 @@ export const LiquidationDetailPage: React.FC = () => {
   const dirtyRef = useRef(false);
   const [preview, setPreview] = useState<{ id: string; name: string } | null>(null);
   const [pendingFile, setPendingFile] = useState<LiquidationFile | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const markDirty = (dirty: boolean) => {
     dirtyRef.current = dirty;
@@ -117,6 +122,14 @@ export const LiquidationDetailPage: React.FC = () => {
   const canSubmit = useMemo(() => Boolean(row && canTurnIn(row)), [row]);
   const canAttach = useMemo(() => Boolean(row && canEditItems(row)), [row]);
   const editableItems = useMemo(() => Boolean(row && canEditItems(row)), [row]);
+  const canDelete = useMemo(() => {
+    if (!row) return false;
+    if (row.status === "requested" || row.status === "returned") {
+      return isUsg || row.isOwn === true;
+    }
+    // A denied report can be cleaned up by USG; an approved one is final.
+    return isUsg && row.status === "rejected";
+  }, [row, isUsg]);
   const liveTotal = editableItems ? draftTotal(draftItems) : Number(row?.itemsTotal ?? row?.amount ?? 0);
 
   const resetDrafts = (next: LiquidationRow | null) => {
@@ -169,6 +182,26 @@ export const LiquidationDetailPage: React.FC = () => {
       await load();
     } catch (err) {
       pushToast("Could not remove file", err instanceof Error ? err.message : "Please try again.", "error");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const removeReport = async () => {
+    if (!row) return;
+    setBusy("delete");
+    try {
+      const res = await fetch(`/api/budget/liquidations/${encodeURIComponent(row.id)}`, {
+        method: "DELETE",
+      });
+      const payload = (await res.json().catch(() => ({}))) as Payload;
+      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not delete the report.");
+      setConfirmDelete(false);
+      pushToast("Deleted", `${row.title} is no longer on the Spend page.`, "success");
+      navigate(spendHref, { replace: true });
+    } catch (err) {
+      setConfirmDelete(false);
+      pushToast("Could not delete", err instanceof Error ? err.message : "Please try again.", "error");
     } finally {
       setBusy("");
     }
@@ -272,9 +305,7 @@ export const LiquidationDetailPage: React.FC = () => {
     }
   };
 
-  const backHref = `/app/budget?tab=liquidation${
-    periodParam ? `&periodId=${encodeURIComponent(periodParam)}` : ""
-  }`;
+  const backHref = spendHref;
 
   if (loading && !row) {
     return (
@@ -316,13 +347,25 @@ export const LiquidationDetailPage: React.FC = () => {
         >
           <ArrowLeft className="h-4 w-4" /> Back to Spend
         </Link>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-1.5 hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-1.5 hairline-border text-[11px] font-semibold text-[#A64545] hover:bg-[#FBEAEA]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-1.5 hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
       <section className="rounded-[16px] bg-white p-5 hairline-border sm:p-6">
@@ -768,6 +811,16 @@ export const LiquidationDetailPage: React.FC = () => {
         loading={busy === "remove"}
         onConfirm={() => void removeFile()}
         onCancel={() => setPendingFile(null)}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        title={isUsg && !row.isOwn ? "Delete this assignment?" : "Delete this draft?"}
+        message={`${row.title} will be removed from Spend. This cannot be undone.`}
+        confirmLabel="Delete"
+        destructive
+        loading={busy === "delete"}
+        onConfirm={() => void removeReport()}
+        onCancel={() => setConfirmDelete(false)}
       />
     </div>
   );

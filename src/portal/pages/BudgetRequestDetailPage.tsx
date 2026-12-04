@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Check, ClipboardCheck, FileText, X } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, Check, ClipboardCheck, FileText, Trash2, X } from "lucide-react";
 import { useAuth, useScope } from "../PortalContext";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { StatusPill } from "../components/ui/StatusPill";
 import { BudgetTracker } from "../components/budget/BudgetTracker";
 import {
@@ -48,6 +49,7 @@ const inputClass =
 export const BudgetRequestDetailPage: React.FC = () => {
   const { id = "" } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const { pushToast } = useAuth();
   const { isUsg } = useScope();
   const [searchParams] = useSearchParams();
@@ -61,6 +63,8 @@ export const BudgetRequestDetailPage: React.FC = () => {
   const [decision, setDecision] = useState<DecisionKind | null>(null);
   const [amount, setAmount] = useState("");
   const [remark, setRemark] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -143,6 +147,32 @@ export const BudgetRequestDetailPage: React.FC = () => {
 
   const backTarget = `/app/budget${periodParam ? `?periodId=${encodeURIComponent(periodParam)}` : ""}`;
 
+  /** Mirrors the server rule: an approved request stays on the record. */
+  const canDelete = Boolean(budget && budget.status !== "approved");
+
+  const removeRequest = async () => {
+    if (!budget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/budget/requests/${encodeURIComponent(budget.id)}`, {
+        method: "DELETE",
+      });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+      if (!res.ok || !payload.ok) throw new Error(payload.message || "Could not delete the request.");
+      pushToast("Deleted", `${budget.title} is no longer on the budget page.`, "success");
+      navigate(backTarget, { replace: true });
+    } catch (err) {
+      setConfirmDelete(false);
+      pushToast(
+        "Could not delete request",
+        err instanceof Error ? err.message : "Please try again.",
+        "error",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="max-w-[860px] mx-auto py-16 text-center text-[12px] text-[#7D8EA1]">
@@ -193,7 +223,20 @@ export const BudgetRequestDetailPage: React.FC = () => {
               {budget.eventTitle ? ` · ${budget.eventTitle}` : ""}
             </p>
           </div>
-          <StatusPill status={budgetPill(budget.status)} />
+          <div className="flex items-center gap-2">
+            <StatusPill status={budgetPill(budget.status)} />
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                title="Delete request"
+                aria-label={`Delete ${budget.title}`}
+                className="rounded-[6px] p-1 text-[#A64545] hover:bg-[#FBEAEA]"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
         {actionable && !reviewMode && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -373,6 +416,17 @@ export const BudgetRequestDetailPage: React.FC = () => {
           )}
         </section>
       )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete this request?"
+        message={`${budget.title} will be removed from the budget page. This cannot be undone.`}
+        confirmLabel="Delete"
+        destructive
+        loading={deleting}
+        onConfirm={() => void removeRequest()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
 };

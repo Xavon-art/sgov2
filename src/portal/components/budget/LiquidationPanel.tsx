@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, FileText, Paperclip, Plus, RefreshCw, Receipt, ClipboardList } from "lucide-react";
+import { CalendarDays, FileText, Paperclip, Plus, RefreshCw, Receipt, ClipboardList, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LiquidationTracker, stageBadgeClass, stageBadgeText } from "./LiquidationTracker";
 import {
   liquidationStage,
@@ -42,6 +43,8 @@ export const LiquidationPanel: React.FC<{
   const [allRows, setAllRows] = useState<LiquidationRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
+  const [pendingDelete, setPendingDelete] = useState<LiquidationRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const skipFirstRefresh = useRef(true);
 
   const load = useCallback(async () => {
@@ -110,7 +113,41 @@ export const LiquidationPanel: React.FC<{
   const periodQuery = periodId ? `?periodId=${encodeURIComponent(periodId)}` : "";
   const newHref = `/app/budget/liquidations/new${periodQuery}`;
 
+  /** Mirrors the server rule so the button only shows when it can succeed. */
+  const canDeleteRow = (row: LiquidationRow): boolean => {
+    if (row.status === "requested" || row.status === "returned") {
+      return isUsg || row.isOwn === true;
+    }
+    return isUsg && row.status === "rejected";
+  };
+
+  const deleteRow = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(
+        `/api/budget/liquidations/${encodeURIComponent(pendingDelete.id)}`,
+        { method: "DELETE" },
+      );
+      const payload = (await res.json().catch(() => ({}))) as Payload;
+      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not delete the report.");
+      pushToast("Deleted", `${pendingDelete.title} is no longer on Spend.`, "success");
+      setPendingDelete(null);
+      await load();
+    } catch (error) {
+      setPendingDelete(null);
+      pushToast(
+        "Could not delete report",
+        error instanceof Error ? error.message : "Please try again.",
+        "error",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
+    <>
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -229,12 +266,16 @@ export const LiquidationPanel: React.FC<{
           const stage = liquidationStage(row);
           const href = `/app/budget/liquidations/${encodeURIComponent(row.id)}${periodQuery}`;
           return (
-            <Link
+            <div
               key={row.id}
-              to={href}
-              className="group rounded-[16px] bg-white p-4 hairline-border transition-shadow hover:shadow-[0_10px_30px_rgba(13,33,53,0.06)] sm:p-5"
+              className="group relative rounded-[16px] bg-white p-4 hairline-border transition-shadow hover:shadow-[0_10px_30px_rgba(13,33,53,0.06)] sm:p-5"
             >
-              <div className="flex items-start gap-3">
+              <Link
+                to={href}
+                aria-label={`Open ${row.title}`}
+                className="absolute inset-0 rounded-[16px]"
+              />
+              <div className="pointer-events-none relative flex items-start gap-3">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E7D3A1]/60 text-[#16324F]">
                   <ClipboardList className="h-5 w-5" />
                 </span>
@@ -251,14 +292,31 @@ export const LiquidationPanel: React.FC<{
                         {row.periodLabel ? ` · ${row.periodLabel}` : ""}
                       </p>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${stageBadgeClass(
-                        stage,
-                        row.status,
-                      )}`}
-                    >
-                      {stageBadgeText(row)}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${stageBadgeClass(
+                          stage,
+                          row.status,
+                        )}`}
+                      >
+                        {stageBadgeText(row)}
+                      </span>
+                      {canDeleteRow(row) && (
+                        <button
+                          type="button"
+                          title={isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
+                          aria-label={isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setPendingDelete(row);
+                          }}
+                          className="pointer-events-auto relative z-10 rounded-[6px] p-1 text-[#A64545] hover:bg-[#FBEAEA]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -278,10 +336,25 @@ export const LiquidationPanel: React.FC<{
                   </div>
                 </div>
               </div>
-            </Link>
+            </div>
           );
         })
       )}
     </div>
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      title={pendingDelete ? (isUsg && !pendingDelete.isOwn ? "Delete this assignment?" : "Delete this draft?") : "Delete report?"}
+      message={
+        pendingDelete
+          ? `${pendingDelete.title} will be removed from Spend${pendingDelete.files.length > 0 ? " along with its files" : ""}. This cannot be undone.`
+          : ""
+      }
+      confirmLabel="Delete"
+      destructive
+      loading={deleting}
+      onConfirm={() => void deleteRow()}
+      onCancel={() => setPendingDelete(null)}
+    />
+    </>
   );
 };

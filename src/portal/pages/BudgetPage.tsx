@@ -8,10 +8,12 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Trash2,
   Wallet,
   X,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { DateSelects } from "../components/ui/DateSelects";
@@ -198,6 +200,8 @@ export const BudgetPage: React.FC = () => {
   );
 
   const [poolForm, setPoolForm] = useState<PoolForm | null>(null);
+  const [pendingDeleteRequest, setPendingDeleteRequest] = useState<BudgetRow | null>(null);
+  const [deletingRequest, setDeletingRequest] = useState(false);
 
   const load = useCallback(async (nextPeriodId?: string) => {
     setLoading(true);
@@ -323,6 +327,30 @@ export const BudgetPage: React.FC = () => {
       totalAmount: String(period.totalAmount ?? 0),
       status: period.status,
     });
+  };
+
+  /** Mirrors the server rule: an approved request is final for both sides. */
+  const canDeleteRequest = (budget: BudgetRow): boolean => budget.status !== "approved";
+
+  const deleteRequest = async () => {
+    if (!pendingDeleteRequest) return;
+    setDeletingRequest(true);
+    try {
+      const res = await fetch(`/api/budget/requests/${encodeURIComponent(pendingDeleteRequest.id)}`, {
+        method: "DELETE",
+      });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+      if (!res.ok || !payload.ok) throw new Error(payload.message || "Could not delete the request.");
+      pushToast("Deleted", `${pendingDeleteRequest.title} is no longer on the budget page.`, "success");
+      setPendingDeleteRequest(null);
+      await load(periodId || undefined);
+      portal.triggerRefresh();
+    } catch (err) {
+      setPendingDeleteRequest(null);
+      pushToast("Could not delete request", err instanceof Error ? err.message : "Please try again.", "error");
+    } finally {
+      setDeletingRequest(false);
+    }
   };
 
   const savePool = async (event: React.FormEvent) => {
@@ -821,7 +849,20 @@ export const BudgetPage: React.FC = () => {
                             </p>
                           </div>
                           <div className="flex flex-col items-end gap-1">
-                            <StatusPill status={budgetPill(budget.status)} />
+                            <div className="flex items-center gap-1.5">
+                              <StatusPill status={budgetPill(budget.status)} />
+                              {canDeleteRequest(budget) && (
+                                <button
+                                  type="button"
+                                  title="Delete request"
+                                  aria-label={`Delete ${budget.title}`}
+                                  onClick={() => setPendingDeleteRequest(budget)}
+                                  className="rounded-[6px] p-1 text-[#A64545] hover:bg-[#FBEAEA]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
                             <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums">
                               {formatPhp(budget.requestedTotal)}
                             </p>
@@ -929,7 +970,20 @@ export const BudgetPage: React.FC = () => {
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1">
-                          <StatusPill status={budgetPill(budget.status)} />
+                          <div className="flex items-center gap-1.5">
+                            <StatusPill status={budgetPill(budget.status)} />
+                            {canDeleteRequest(budget) && (
+                              <button
+                                type="button"
+                                title="Delete request"
+                                aria-label={`Delete ${budget.title}`}
+                                onClick={() => setPendingDeleteRequest(budget)}
+                                className="rounded-[6px] p-1 text-[#A64545] hover:bg-[#FBEAEA]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                           <p className="text-[15px] font-semibold text-[#0D2135] tabular-nums">
                             {formatPhp(budget.requestedTotal)}
                           </p>
@@ -1045,7 +1099,20 @@ export const BudgetPage: React.FC = () => {
         </div>
       )}
 
-
+      <ConfirmDialog
+        open={Boolean(pendingDeleteRequest)}
+        title="Delete this request?"
+        message={
+          pendingDeleteRequest
+            ? `${pendingDeleteRequest.title} will be removed from the budget page. This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete"
+        destructive
+        loading={deletingRequest}
+        onConfirm={() => void deleteRequest()}
+        onCancel={() => setPendingDeleteRequest(null)}
+      />
     </div>
   );
 };
