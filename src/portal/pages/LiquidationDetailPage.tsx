@@ -356,7 +356,7 @@ export const LiquidationDetailPage: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-1.5 hairline-border text-[11px] font-semibold text-[#A64545] hover:bg-[#FBEAEA]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
+              {isUsg && !row.isOwn ? "Delete assignment" : "Delete report"}
             </button>
           )}
           <button
@@ -815,7 +815,7 @@ export const LiquidationDetailPage: React.FC = () => {
       />
       <ConfirmDialog
         open={confirmDelete}
-        title={isUsg && !row.isOwn ? "Delete this assignment?" : "Delete this draft?"}
+        title={isUsg && !row.isOwn ? "Delete this assignment?" : "Delete this report?"}
         message={`${row.title} will be removed from Spend. This cannot be undone.`}
         confirmLabel="Delete"
         destructive

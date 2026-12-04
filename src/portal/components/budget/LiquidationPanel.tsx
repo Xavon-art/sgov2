@@ -305,8 +305,8 @@ export const LiquidationPanel: React.FC<{
                       {canDeleteRow(row) && (
                         <button
                           type="button"
-                          title={isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
-                          aria-label={isUsg && !row.isOwn ? "Delete assignment" : "Delete draft"}
+                          title={isUsg && !row.isOwn ? "Delete assignment" : "Delete report"}
+                          aria-label={isUsg && !row.isOwn ? "Delete assignment" : "Delete report"}
                           onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
@@ -344,7 +344,7 @@ export const LiquidationPanel: React.FC<{
     </div>
     <ConfirmDialog
       open={Boolean(pendingDelete)}
-      title={pendingDelete ? (isUsg && !pendingDelete.isOwn ? "Delete this assignment?" : "Delete this draft?") : "Delete report?"}
+      title={pendingDelete ? (isUsg && !pendingDelete.isOwn ? "Delete this assignment?" : "Delete this report?") : "Delete report?"}
       message={
         pendingDelete
           ? `${pendingDelete.title} will be removed from Spend${pendingDelete.files.length > 0 ? " along with its files" : ""}. This cannot be undone.`
