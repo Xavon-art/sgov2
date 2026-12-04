@@ -141,20 +141,20 @@ function eventsSteps(role: TourRole): TourStep[] {
   }
   const proposalsBody =
     role === "lsg"
-      ? "Your submitted events stay here until the university office decides. Open Details to read a decision note or claim remark."
-      : "Open a proposal to approve or deny it. A denial needs a reason; cancelling asks for confirmation.";
+      ? "Request an event here and follow its live tracker. Your requests stay listed until the university office decides."
+      : "Post an event for the university, selected councils, or the USG office. Council requests wait here for your approve or deny decision.";
   return [
+    {
+      id: "events-proposals",
+      anchor: "events-proposals",
+      title: "Events and requests",
+      body: proposalsBody,
+    },
     {
       id: "events-calendar",
       anchor: "events-calendar",
       title: "Calendar",
-      body: "Only honored or legacy-honored events appear here. Pending proposals stay in the proposals list.",
-    },
-    {
-      id: "events-proposals",
-      anchor: "events-proposals",
-      title: "Event proposals",
-      body: proposalsBody,
+      body: "Open the Calendar tab to see honored and USG-posted events by month. Pending requests stay in the events list.",
     },
   ];
 }

@@ -16,11 +16,21 @@ import {
   XCircle,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
+import { useRealtimeSignals } from "@/lib/realtime";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { DateSelects } from "../components/ui/DateSelects";
+import { EventTracker } from "../components/events/EventTracker";
+import {
+  EventTrackerFull,
+  eventIsOnCalendar as isOnCalendar,
+  eventIsPending as isPendingClaim,
+  eventStage,
+  eventStageClass,
+  eventStageText,
+} from "../components/events/EventTracker";
 import { Reveal } from "../../components/fx/Reveal";
 
-type EventScope = "university" | "unit_type" | "units" | "unit" | "org";
+type EventScope = "university" | "usg" | "unit_type" | "units" | "unit" | "org";
 
 type EventItem = {
   id: string;
@@ -48,7 +58,7 @@ type EventItem = {
   canEdit?: boolean;
 };
 
-type Tab = "calendar" | "approvals" | "cancelled";
+type Tab = "events" | "calendar";
 
 type BudgetLine = { label: string; quantity: string; unitCost: string };
 
@@ -93,54 +103,35 @@ function monthLabel(year: number, month: number): string {
 }
 
 function eventTone(event: EventItem): { label: string; className: string } {
-  if (event.cancelledAt || event.status === "cancelled") {
-    return { label: "Cancelled", className: "bg-[#FBEAEA] text-[#A64545]" };
-  }
-  if (event.honorStatus === "not_honored" || event.status === "rejected") {
-    return { label: "Denied", className: "bg-[#FBEAEA] text-[#A64545]" };
-  }
-  // Legacy rows can carry status='honored' with a stale pending honor column.
-  if (event.honorStatus === "honored" || event.status === "honored") {
-    return { label: "On calendar", className: "bg-[#EAF2EC] text-[#4F7A5A]" };
-  }
-  if (event.honorStatus === "pending" || event.status === "claimed") {
-    return { label: "Awaiting USG", className: "bg-[#F7EFD8] text-[#A8822F]" };
-  }
-  return { label: "Awaiting USG", className: "bg-[#F7EFD8] text-[#A8822F]" };
+  return {
+    label: eventStageText(event),
+    className: eventStageClass(eventStage(event)),
+  };
 }
 
-/**
- * Legacy rows used `status='honored'` before `honor_status` existed. Both spellings
- * count as approved, but a new LSG claim (or anything denied/cancelled) never does.
- */
-function isOnCalendar(event: EventItem): boolean {
-  if (event.cancelledAt || event.status === "cancelled" || event.status === "rejected") return false;
-  if (event.honorStatus === "not_honored" || event.honorStatus === "pending") return false;
-  return event.honorStatus === "honored" || event.status === "honored";
-}
-
-function isPendingClaim(event: EventItem): boolean {
-  if (event.cancelledAt || event.status === "cancelled") return false;
-  if (event.honorStatus === "honored" || event.status === "honored") return false;
-  if (event.honorStatus === "not_honored" || event.status === "rejected") return false;
-  return event.honorStatus === "pending" || event.status === "claimed";
-}
-
-function scopeLabel(event: EventItem, councils: Array<{ id: string; shortName: string }>): string {
+function scopeLabel(
+  event: EventItem,
+  councils: Array<{ id: string; shortName: string; type?: string }>,
+): string {
   const scope = (event.scope || "").toLowerCase();
   if (scope === "university" || scope === "org") return "University-wide";
+  if (scope === "usg") return "USG office only";
   if (scope === "unit_type") {
     const types = (event.scopes || []).map((s) => s.unitType).filter(Boolean);
     return types.length ? `${types.join(", ")} councils` : "Council type";
   }
   if (scope === "units") {
-    const names = (event.scopes || [])
-      .map((s) => councils.find((c) => c.id === s.unitId)?.shortName)
-      .filter(Boolean);
-    return names.length ? names.join(", ") : "Selected councils";
+    const units = (event.scopes || [])
+      .map((s) => councils.find((c) => c.id === s.unitId))
+      .filter((unit): unit is { id: string; shortName: string; type?: string } => Boolean(unit));
+    if (units.length > 0 && units.every((unit) => unit.type === "usg")) return "USG office only";
+    const names = units.map((unit) => unit.shortName);
+    return names.length ? names.join(", ") : "Selected units";
   }
   if (scope === "unit") {
-    return councils.find((c) => c.id === event.unitId)?.shortName || "Council event";
+    const unit = councils.find((c) => c.id === event.unitId);
+    if (unit?.type === "usg") return "USG office only";
+    return unit?.shortName || "Council event";
   }
   return "Event";
 }
@@ -152,7 +143,7 @@ export const EventsPage: React.FC = () => {
 
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<Tab>("calendar");
+  const [tab, setTab] = useState<Tab>("events");
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -205,6 +196,12 @@ export const EventsPage: React.FC = () => {
     void load();
   }, [load, portal.pollTick]);
 
+  // Live tracker: the database broadcasts `event` whenever a post, decision,
+  // cancel, or scope change lands, so both sides refresh without a reload.
+  useRealtimeSignals(portal.user?.id ?? null, ["event"], () => {
+    void load();
+  });
+
   const active = useMemo(
     () => events.filter((event) => !event.cancelledAt && event.status !== "cancelled"),
     [events],
@@ -223,6 +220,29 @@ export const EventsPage: React.FC = () => {
     [events],
   );
   const onCalendar = useMemo(() => active.filter(isOnCalendar), [active]);
+
+  // The feed mirrors the submission list: waiting requests first, then posts
+  // already on the calendar, then decided/denied/cancelled history.
+  const feed = useMemo(() => {
+    const reviewIds = new Set(pending.map((event) => event.id));
+    const rank = (event: EventItem): number => {
+      if (reviewIds.has(event.id)) return 0;
+      const stage = eventStage(event);
+      if (stage === "on_calendar") return 1;
+      if (stage === "pending") return 2;
+      if (stage === "denied") return 3;
+      return 4;
+    };
+    return [...events].sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (a.eventDate || "").localeCompare(b.eventDate || "") ||
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+    );
+  }, [events, pending]);
+
+  const lsgCouncils = councils.filter((council) => council.type === "lsg");
+  const usgCouncils = councils.filter((council) => council.type === "usg");
 
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -285,6 +305,20 @@ export const EventsPage: React.FC = () => {
       pushToast("Missing date", "Pick the event date.", "error");
       return;
     }
+    const audience = isUsg ? form.scope : "unit";
+    const unitIds = !isUsg
+      ? [effectiveCouncilId]
+      : audience === "usg"
+        ? usgCouncils.map((council) => council.id)
+        : audience === "unit"
+          ? form.unitIds.slice(0, 1)
+          : audience === "units"
+            ? form.unitIds
+            : [];
+    if (isUsg && (audience === "units" || audience === "unit" || audience === "usg") && unitIds.length === 0) {
+      pushToast("Choose an audience", "Pick at least one LSG or USG unit for this event.", "error");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/events", {
@@ -296,9 +330,11 @@ export const EventsPage: React.FC = () => {
           eventDate: form.eventDate,
           eventTime: form.eventTime || null,
           venue: form.venue.trim(),
-          scope: isUsg ? form.scope : "unit",
-          unitIds: isUsg ? form.unitIds : [effectiveCouncilId],
-          unitTypes: isUsg ? form.unitTypes : [],
+          // "USG office only" is the same scoped event as a selected-unit post,
+          // just restricted to the USG units. LSG never matches that scope.
+          scope: audience === "usg" ? "units" : audience,
+          unitIds,
+          unitTypes: isUsg && audience === "unit_type" ? form.unitTypes : [],
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -448,8 +484,6 @@ export const EventsPage: React.FC = () => {
     0,
   );
 
-  const lsgCouncils = councils.filter((council) => council.type === "lsg");
-
   // Match the RPC guards: cancel_event allows USG, the creator, or a member of
   // the event's unit; submit_event_budget needs an LSG unit that owns the event.
   const canCancel = (event: EventItem) =>
@@ -476,8 +510,8 @@ export const EventsPage: React.FC = () => {
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Events</h1>
           <p className="text-[13px] text-[#4A6580] mt-1">
             {isUsg
-              ? "University-wide and council activities. USG posts go straight to the calendar."
-              : "Your council calendar. Every new event goes to USG for approval."}
+              ? "Post events for the whole university, certain LSG or USG units, or one unit. Your posts skip approval and land on the calendar."
+              : "See the events shared with your council and request your own. Each request waits for USG, and you can follow it here live."}
           </p>
         </div>
         <button
@@ -486,7 +520,7 @@ export const EventsPage: React.FC = () => {
           className="inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#16324F] hover:bg-[#0D2135] text-white text-[13px] font-semibold cursor-pointer self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          New event
+          {isUsg ? "Post event" : "Request event"}
         </button>
       </Reveal>
 
@@ -503,9 +537,13 @@ export const EventsPage: React.FC = () => {
 
       <div className="flex items-center gap-1 border-b border-[rgba(22,50,79,0.1)]">
         {[
+          {
+            key: "events" as Tab,
+            label: isUsg
+              ? `Review events${pending.length ? ` (${pending.length})` : ""}`
+              : "View & request",
+          },
           { key: "calendar" as Tab, label: "Calendar" },
-          { key: "approvals" as Tab, label: `Proposals${pending.length ? ` (${pending.length})` : ""}` },
-          { key: "cancelled" as Tab, label: "Cancelled" },
         ].map((item) => (
           <button
             key={item.key}
@@ -521,6 +559,118 @@ export const EventsPage: React.FC = () => {
           </button>
         ))}
       </div>
+
+      {tab === "events" && (
+        <div className="flex flex-col gap-4">
+          <section data-tour="events-proposals" className="bg-white rounded-[16px] hairline-border overflow-hidden">
+            <div className="px-5 py-3.5 hairline-b flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#0D2135]">
+                  {isUsg ? "Event requests and posts" : "Events for your council"}
+                </h2>
+                <p className="text-[12px] text-[#4A6580] mt-0.5">
+                  {isUsg
+                    ? "Council requests wait for your decision. Your own posts are already on the calendar."
+                    : "USG posts appear here too. Your requests stay listed with a live tracker until USG decides."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void load()}
+                className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-2 hairline-border text-[12px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
+              >
+                <Clock className="h-3.5 w-3.5" /> Refresh
+              </button>
+            </div>
+            <div className="divide-y divide-[rgba(22,50,79,0.08)]">
+              {loading && events.length === 0 && (
+                <p className="px-5 py-10 text-center text-[12px] text-[#7D8EA1]">Loading events…</p>
+              )}
+              {!loading && feed.length === 0 && (
+                <div className="px-5 py-10 text-center">
+                  <CalendarIcon className="mx-auto h-8 w-8 text-[#C9A24B]" />
+                  <h3 className="mt-3 text-[14px] font-semibold text-[#0D2135]">No events yet</h3>
+                  <p className="mx-auto mt-1 max-w-[420px] text-[11px] text-[#7D8EA1]">
+                    {isUsg
+                      ? "Post an event and choose who should see it. It lands on the calendar right away."
+                      : "Request an event for your council. USG reviews it and you can follow the decision here."}
+                  </p>
+                </div>
+              )}
+              {feed.map((event) => {
+                const tone = eventTone(event);
+                const needsReview = pending.some((item) => item.id === event.id);
+                return (
+                  <div
+                    key={event.id}
+                    className="px-5 py-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelected(event)}
+                          className="text-left text-[13px] font-semibold text-[#0D2135] hover:underline cursor-pointer"
+                        >
+                          {event.title}
+                        </button>
+                        <span className="rounded-full bg-[#F4F2EA] px-2 py-0.5 text-[10px] font-semibold text-[#4A6580]">
+                          {event.source === "usg" ? "USG post" : "Council request"}
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone.className}`}>
+                          {tone.label}
+                        </span>
+                        {needsReview && (
+                          <span className="rounded-full bg-[#FBF3DE] px-2 py-0.5 text-[10px] font-semibold text-[#A8822F]">
+                            Needs your decision
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#4A6580]">
+                        {formatDate(event.eventDate)}
+                        {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
+                        {event.venue ? ` · ${event.venue}` : ""}
+                        {` · ${scopeLabel(event, councils)}`}
+                      </p>
+                      {event.claimNote && (
+                        <p className="mt-1 text-[11px] italic text-[#4A6580]">“{event.claimNote}”</p>
+                      )}
+                      <EventTracker event={event} className="mt-2" />
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelected(event)}
+                        className="rounded-[8px] bg-white px-3 py-1.5 hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
+                      >
+                        Details
+                      </button>
+                      {event.canDecide && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => { setDecision({ event, kind: "approve" }); setDecisionNote(""); }}
+                            className="inline-flex items-center gap-1 rounded-[8px] bg-[#4F7A5A] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setDecision({ event, kind: "deny" }); setDecisionNote(""); }}
+                            className="inline-flex items-center gap-1 rounded-[8px] bg-[#A64545] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Deny
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
 
       {tab === "calendar" && (
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4">
@@ -647,108 +797,15 @@ export const EventsPage: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setTab("approvals")}
+                  onClick={() => setTab("events")}
                   className="mt-2 text-[11px] font-semibold text-[#A8822F] hover:underline cursor-pointer"
                 >
-                  Review approvals
+                  Review requests
                 </button>
               </section>
             )}
           </div>
         </div>
-      )}
-
-      {tab === "approvals" && (
-        <section data-tour="events-proposals" className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-3.5 hairline-b">
-            <h2 className="text-[15px] font-semibold text-[#0D2135]">Event proposals</h2>
-            <p className="text-[12px] text-[#4A6580] mt-0.5">
-              {isUsg
-                ? "Approve to place the event on the calendar, or deny with a reason."
-                : "Your events stay here until the USG office decides."}
-            </p>
-          </div>
-          <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-            {pending.length === 0 && (
-              <p className="px-5 py-10 text-[12px] text-[#7D8EA1] text-center">No events are waiting for approval.</p>
-            )}
-            {pending.map((event) => {
-              const tone = eventTone(event);
-              return (
-                <div key={event.id} className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-[13px] font-semibold text-[#0D2135]">{event.title}</h3>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${tone.className}`}>{tone.label}</span>
-                      <span className="text-[10px] text-[#7D8EA1]">{scopeLabel(event, councils)}</span>
-                    </div>
-                    <p className="text-[11px] text-[#4A6580] mt-1">
-                      {formatDate(event.eventDate)}
-                      {event.eventTime ? ` · ${formatTime(event.eventTime)}` : ""}
-                      {event.venue ? ` · ${event.venue}` : ""}
-                    </p>
-                    {event.claimNote && <p className="text-[11px] text-[#4A6580] mt-1 italic">“{event.claimNote}”</p>}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelected(event);
-                      }}
-                      className="px-3 py-1.5 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
-                    >
-                      Details
-                    </button>
-                    {event.canDecide && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => { setDecision({ event, kind: "approve" }); setDecisionNote(""); }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#4F7A5A] text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setDecision({ event, kind: "deny" }); setDecisionNote(""); }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] bg-[#A64545] text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Deny
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {tab === "cancelled" && (
-        <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
-          <div className="px-5 py-3.5 hairline-b">
-            <h2 className="text-[15px] font-semibold text-[#0D2135]">Cancelled events</h2>
-            <p className="text-[12px] text-[#4A6580] mt-0.5">Archived with the reason it was called off.</p>
-          </div>
-          <div className="divide-y divide-[rgba(22,50,79,0.08)]">
-            {cancelled.length === 0 && (
-              <p className="px-5 py-10 text-[12px] text-[#7D8EA1] text-center">No cancelled events.</p>
-            )}
-            {cancelled.map((event) => (
-              <div key={event.id} className="px-5 py-3.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-[13px] font-semibold text-[#0D2135] line-through">{event.title}</h3>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FBEAEA] text-[#A64545]">Cancelled</span>
-                </div>
-                <p className="text-[11px] text-[#4A6580] mt-1">{formatDate(event.eventDate)} · {scopeLabel(event, councils)}</p>
-                {(event.decisionNote || event.honorReason) && (
-                  <p className="text-[11px] text-[#A64545] mt-1">Reason: {event.decisionNote || event.honorReason}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
       )}
 
       {/* Event detail */}
@@ -770,6 +827,7 @@ export const EventsPage: React.FC = () => {
               </button>
             </div>
             <div className="px-5 py-4 space-y-3">
+              <EventTrackerFull event={selected} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="flex items-start gap-2">
                   <CalendarIcon className="w-4 h-4 text-[#A8822F] mt-0.5" />
@@ -943,6 +1001,7 @@ export const EventsPage: React.FC = () => {
                     className="mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40"
                   >
                     <option value="university">University-wide</option>
+                    <option value="usg">USG office only</option>
                     <option value="units">Selected councils</option>
                     <option value="unit_type">By council type</option>
                     <option value="unit">One council</option>
@@ -951,7 +1010,7 @@ export const EventsPage: React.FC = () => {
               )}
               {isUsg && form.scope === "units" && (
                 <div className="max-h-36 overflow-y-auto rounded-[8px] hairline-border p-2 space-y-1">
-                  {lsgCouncils.map((council) => (
+                  {[...lsgCouncils, ...usgCouncils].map((council) => (
                     <label key={council.id} className="flex items-center gap-2 text-[12px] text-[#0D2135]">
                       <input
                         type="checkbox"
@@ -965,10 +1024,15 @@ export const EventsPage: React.FC = () => {
                           }))
                         }
                       />
-                      <span>{council.shortName}</span>
+                      <span>
+                        {council.shortName}
+                        <span className="ml-1 text-[10px] uppercase text-[#7D8EA1]">{council.type}</span>
+                      </span>
                     </label>
                   ))}
-                  {lsgCouncils.length === 0 && <p className="text-[11px] text-[#7D8EA1]">No councils available.</p>}
+                  {lsgCouncils.length + usgCouncils.length === 0 && (
+                    <p className="text-[11px] text-[#7D8EA1]">No councils available.</p>
+                  )}
                 </div>
               )}
               {isUsg && form.scope === "unit_type" && (
