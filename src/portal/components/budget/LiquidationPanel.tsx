@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, FileText, Paperclip, Plus, RefreshCw, ClipboardList } from "lucide-react";
+import { CalendarDays, FileText, Paperclip, Plus, RefreshCw, Receipt, ClipboardList } from "lucide-react";
 import { LiquidationTracker, stageBadgeClass, stageBadgeText } from "./LiquidationTracker";
 import {
   liquidationStage,
@@ -22,7 +22,7 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
   { key: "all", label: "All" },
   { key: "assigned", label: "Assigned" },
   { key: "turned_in", label: "Turned in" },
-  { key: "graded", label: "Graded" },
+  { key: "graded", label: "Decided" },
 ];
 
 /**
@@ -38,8 +38,8 @@ export const LiquidationPanel: React.FC<{
   onChanged: () => void;
   selfUnitName?: string;
   refreshKey?: number;
-}> = ({ isUsg, periodId, pushToast, refreshKey }) => {
-  const [rows, setRows] = useState<LiquidationRow[]>([]);
+}> = ({ isUsg, periodId, units, pushToast, refreshKey }) => {
+  const [allRows, setAllRows] = useState<LiquidationRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
   const skipFirstRefresh = useRef(true);
@@ -51,7 +51,7 @@ export const LiquidationPanel: React.FC<{
       const res = await fetch(`/api/budget/liquidations${query}`, { cache: "no-store" });
       const payload = (await res.json().catch(() => ({}))) as Payload;
       if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Unable to load liquidations.");
-      setRows(payload.liquidations ?? []);
+      setAllRows(payload.liquidations ?? []);
     } catch (error) {
       pushToast(
         "Could not load liquidations",
@@ -74,6 +74,17 @@ export const LiquidationPanel: React.FC<{
     }
     void load();
   }, [refreshKey, load]);
+
+  /**
+   * The server already scopes a council to its own units. Filtering again here
+   * keeps a cached/older payload from leaking another council's report.
+   */
+  const rows = useMemo(() => {
+    if (isUsg) return allRows;
+    const ownUnitIds = new Set(units.map((unit) => unit.unitId));
+    if (ownUnitIds.size === 0) return allRows;
+    return allRows.filter((row) => ownUnitIds.has(row.unitId));
+  }, [allRows, isUsg, units]);
 
   const counts = useMemo(() => {
     const next = { all: rows.length, assigned: 0, turned_in: 0, graded: 0 };
@@ -108,8 +119,8 @@ export const LiquidationPanel: React.FC<{
           </h2>
           <p className="text-[12px] text-[#4A6580]">
             {isUsg
-              ? "Assign a report to a council, file the office's own, then grade what comes back."
-              : "USG assignments land here. Open one, attach your receipts, and turn it in."}
+              ? "Assign a report to a council, then approve or deny what they turn in."
+              : "USG assignments land here as read-only. List your expenses, attach receipts, and turn in."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -122,20 +133,29 @@ export const LiquidationPanel: React.FC<{
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
-          {isUsg && (
+          {isUsg ? (
+            <>
+              <Link
+                to={newHref}
+                className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-2 hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
+              >
+                <Plus className="w-3.5 h-3.5" /> File USG report
+              </Link>
+              <Link
+                to={`/app/budget/liquidations/request${periodQuery}`}
+                className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#E7D3A1] px-3.5 py-2 text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]"
+              >
+                <FileText className="w-3.5 h-3.5" /> Assign report
+              </Link>
+            </>
+          ) : (
             <Link
-              to={`/app/budget/liquidations/request${periodQuery}`}
-              className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-2 hairline-border text-[11px] font-semibold text-[#16324F] hover:bg-[#F4F2EA]"
+              to={newHref}
+              className="inline-flex items-center gap-1.5 rounded-[8px] bg-white px-3 py-2 text-[11px] font-semibold text-[#16324F] hairline-border hover:bg-[#F4F2EA]"
             >
-              <FileText className="w-3.5 h-3.5" /> Request report
+              <Plus className="w-3.5 h-3.5" /> File own report
             </Link>
           )}
-          <Link
-            to={newHref}
-            className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#E7D3A1] px-3.5 py-2 text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]"
-          >
-            <Plus className="w-3.5 h-3.5" /> File liquidation
-          </Link>
         </div>
       </div>
 
@@ -174,21 +194,33 @@ export const LiquidationPanel: React.FC<{
         <div className="rounded-[16px] bg-white p-10 text-center hairline-border">
           <ClipboardList className="mx-auto h-8 w-8 text-[#C9A24B]" />
           <h3 className="mt-3 text-[14px] font-semibold text-[#0D2135]">
-            {rows.length === 0 ? "No liquidation reports yet" : `Nothing under ${filter === "assigned" ? "Assigned" : filter === "turned_in" ? "Turned in" : "Graded"}`}
+            {rows.length === 0 ? "No liquidation reports yet" : `Nothing under ${filter === "assigned" ? "Assigned" : filter === "turned_in" ? "Turned in" : "Decided"}`}
           </h3>
           <p className="mx-auto mt-1 max-w-[440px] text-[11px] text-[#7D8EA1]">
             {rows.length === 0
               ? isUsg
-                ? "Assign a report to a council or file the USG office's own liquidation."
-                : "File your council's liquidation with receipts, then follow USG's grading here."
+                ? "Assign a report to a council. Their submission shows up here for approval."
+                : "USG has not assigned a liquidation yet. You can also file your council's own report."
               : "Switch the filter to see the other reports."}
           </p>
           {rows.length === 0 && (
             <Link
-              to={newHref}
+              to={
+                isUsg
+                  ? `/app/budget/liquidations/request${periodQuery}`
+                  : newHref
+              }
               className="mt-4 inline-flex items-center gap-1.5 rounded-[8px] bg-[#E7D3A1] px-3 py-2 text-[11px] font-semibold text-[#0D2135] hover:bg-[#DFC484]"
             >
-              <Plus className="h-3.5 w-3.5" /> File liquidation
+              {isUsg ? (
+                <>
+                  <FileText className="h-3.5 w-3.5" /> Assign report
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5" /> File own report
+                </>
+              )}
             </Link>
           )}
         </div>
@@ -214,7 +246,8 @@ export const LiquidationPanel: React.FC<{
                       </h3>
                       <p className="mt-0.5 text-[11px] text-[#7D8EA1]">
                         {row.unitName ?? "Council"}
-                        {row.campusName ? ` · ${row.campusName}` : ""} · {money(row.amount)}
+                        {row.campusName ? ` · ${row.campusName}` : ""}
+                        {row.amount > 0 ? ` · ${money(row.amount)}` : " · No amount yet"}
                         {row.periodLabel ? ` · ${row.periodLabel}` : ""}
                       </p>
                     </div>
@@ -233,6 +266,10 @@ export const LiquidationPanel: React.FC<{
                     <span className="inline-flex items-center gap-1 text-[10px] text-[#7D8EA1]">
                       <CalendarDays className="h-3 w-3" />
                       {row.dueOn ? `Due ${when(row.dueOn)}` : "No due date"}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-[#7D8EA1]">
+                      <Receipt className="h-3 w-3" />
+                      {(row.items?.length ?? 0)} expense{(row.items?.length ?? 0) === 1 ? "" : "s"}
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px] text-[#7D8EA1]">
                       <Paperclip className="h-3 w-3" />

@@ -7,6 +7,15 @@ export type LiquidationFile = {
   createdAt?: string;
 };
 
+export type LiquidationItem = {
+  id?: string;
+  position?: number;
+  label: string;
+  quantity: number;
+  unitCost: number;
+  subtotal: number;
+};
+
 export type LiquidationRow = {
   id: string;
   unitId: string;
@@ -15,7 +24,10 @@ export type LiquidationRow = {
   campusName?: string;
   periodLabel?: string;
   title: string;
+  /** USG's instructions for the assignment. The council never edits this. */
   note?: string;
+  /** What the council wrote when it turned the report in. */
+  councilNote?: string;
   amount: number;
   status: string;
   decisionRemark?: string;
@@ -25,8 +37,23 @@ export type LiquidationRow = {
   createdAt?: string;
   submittedAt?: string | null;
   decidedAt?: string | null;
+  items?: LiquidationItem[];
+  itemsTotal?: number;
   files: LiquidationFile[];
 };
+
+/** Sum of the itemized expenses, rounded the way the database stores it. */
+export function itemsTotal(items?: LiquidationItem[]): number {
+  return (items ?? []).reduce(
+    (sum, item) => sum + Math.round(Number(item.quantity || 0) * Number(item.unitCost || 0) * 100) / 100,
+    0,
+  );
+}
+
+/** True while the council can still change the expense list. */
+export function canEditItems(row: LiquidationRow): boolean {
+  return row.isOwn === true && (row.status === "requested" || row.status === "returned");
+}
 
 export type LiquidationStage = "assigned" | "turned_in" | "graded" | "returned";
 
@@ -66,7 +93,7 @@ export function stageLabel(stage: LiquidationStage): string {
     case "turned_in":
       return "Turned in";
     case "graded":
-      return "Graded";
+      return "Decided";
     case "returned":
       return "Returned";
     default:
@@ -76,11 +103,11 @@ export function stageLabel(stage: LiquidationStage): string {
 
 /** The chip wording keeps Classroom's vocabulary, with SmartGov's decision. */
 export function liquidationStatusText(row: LiquidationRow): string {
-  if (row.status === "approved") return "Graded · Approved";
-  if (row.status === "rejected") return "Graded · Rejected";
+  if (row.status === "approved") return "Approved";
+  if (row.status === "rejected") return "Denied";
   if (row.status === "returned") return "Returned";
   if (row.status === "under_review") return "Turned in";
-  return row.isOwn ? "Assigned" : "Assigned";
+  return "Assigned";
 }
 
 export function liquidationStatusTone(stage: LiquidationStage, status?: string): string {

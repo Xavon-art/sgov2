@@ -46,14 +46,12 @@ function nodes(row: LiquidationRow): Node[] {
     },
     {
       key: "graded",
-      label: returned ? "Returned" : rejected ? "Rejected" : "Graded",
+      label: returned ? "Returned" : rejected ? "Denied" : decided ? "Approved" : "Decision",
       detail: decided
         ? when(row.decidedAt)
-        : rejected
-          ? "Not approved"
-          : returned
-            ? "Revision needed"
-            : "Waiting for USG",
+        : returned
+          ? "Revision needed"
+          : "Waiting for USG",
       state: rejected ? "failed" : returned ? "failed" : decided ? "done" : submitted ? "current" : "pending",
       icon: rejected || returned ? icons.returned : icons.graded,
     },
@@ -173,8 +171,7 @@ export const stageBadgeClass = (stage: LiquidationStage, status?: string): strin
 };
 
 export const stageBadgeText = (row: LiquidationRow): string => {
-  const stage = liquidationStage(row);
-  if (row.status === "approved") return `${stageLabel(stage)} · Approved`;
-  if (row.status === "rejected") return `${stageLabel(stage)} · Rejected`;
-  return stageLabel(stage);
+  if (row.status === "approved") return "Approved";
+  if (row.status === "rejected") return "Denied";
+  return stageLabel(liquidationStage(row));
 };

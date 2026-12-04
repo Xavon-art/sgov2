@@ -92,6 +92,7 @@ import * as api_budget_liquidationsRoute from "@/pages/api/budget/liquidations/r
 import * as api_budget_liquidations_id_submitRoute from "@/pages/api/budget/liquidations/[id]/submit/route";
 import * as api_budget_liquidations_id_decideRoute from "@/pages/api/budget/liquidations/[id]/decide/route";
 import * as api_budget_liquidations_id_filesRoute from "@/pages/api/budget/liquidations/[id]/files/route";
+import * as api_budget_liquidations_id_itemsRoute from "@/pages/api/budget/liquidations/[id]/items/route";
 
 export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/activate", module: activateRoute },
@@ -129,6 +130,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/budget/liquidations/:id/submit", module: api_budget_liquidations_id_submitRoute },
   { path: "/api/budget/liquidations/:id/decide", module: api_budget_liquidations_id_decideRoute },
   { path: "/api/budget/liquidations/:id/files", module: api_budget_liquidations_id_filesRoute },
+  { path: "/api/budget/liquidations/:id/items", module: api_budget_liquidations_id_itemsRoute },
   { path: "/api/invites/accept", module: api_invites_acceptRoute },
   { path: "/api/invites/cancel", module: api_invites_cancelRoute },
   { path: "/api/invites/probe", module: api_invites_probeRoute },

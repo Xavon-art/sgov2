@@ -15,11 +15,8 @@ import {
 import { useAuth, usePortal } from "../PortalContext";
 import { uploadDocument } from "../upload";
 import { ProgressSteps } from "../components/ui/ProgressSteps";
-import {
-  fileSize,
-  LIQUIDATION_MAX_BYTES,
-  money,
-} from "../components/budget/liquidationUtils";
+import { LiquidationItemsEditor, newDraftItem, draftToPayload, draftTotal, type DraftItem } from "../components/budget/LiquidationItemsEditor";
+import { fileSize, LIQUIDATION_MAX_BYTES, money } from "../components/budget/liquidationUtils";
 
 type Period = { id: string; label: string; status: string; startsOn: string; endsOn: string };
 type Overview = {
@@ -33,8 +30,8 @@ const inputClass =
   "mt-1 w-full rounded-[8px] hairline-border bg-[#FCFCFA] px-3 py-2 text-[13px] text-[#0D2135] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40";
 
 /**
- * Classroom-style "turn in" composer for a council's own liquidation report:
- * details → receipts → review, then it lands on the report page as Turned in.
+ * Classroom-style "turn in" composer for a liquidation the council files on
+ * its own: details → expenses → receipts → review, then it goes to USG.
  */
 export const LiquidationFilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -50,11 +47,13 @@ export const LiquidationFilePage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [draftItems, setDraftItems] = useState<DraftItem[]>([newDraftItem()]);
   const [files, setFiles] = useState<File[]>([]);
 
   const councilName = portal.ownCouncil?.name ?? (portal.isUsg ? "USG office" : "Your council");
+  const total = draftTotal(draftItems);
+  const payloadItems = draftToPayload(draftItems);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,16 +100,19 @@ export const LiquidationFilePage: React.FC = () => {
   };
 
   const goToStep = (next: number) => {
-    if (next > 1) {
-      if (title.trim().length < 4) {
-        setError("Give the liquidation a clear title (at least 4 characters).");
-        setStep(1);
-        return;
-      }
+    if (next > 1 && title.trim().length < 4) {
+      setError("Give the liquidation a clear title (at least 4 characters).");
+      setStep(1);
+      return;
     }
-    if (next > 2 && files.length === 0) {
-      setError("Attach at least one receipt or supporting file before turning in.");
+    if (next > 2 && (payloadItems.length === 0 || total <= 0)) {
+      setError("List at least one expense with an amount above zero.");
       setStep(2);
+      return;
+    }
+    if (next > 3 && files.length === 0) {
+      setError("Attach at least one receipt or supporting file before turning in.");
+      setStep(3);
       return;
     }
     setError(null);
@@ -128,9 +130,14 @@ export const LiquidationFilePage: React.FC = () => {
       setStep(1);
       return;
     }
+    if (payloadItems.length === 0 || total <= 0) {
+      setError("List at least one expense with an amount above zero.");
+      setStep(2);
+      return;
+    }
     if (files.length === 0) {
       setError("Attach at least one receipt or supporting file before turning in.");
-      setStep(2);
+      setStep(3);
       return;
     }
     setSaving(true);
@@ -144,7 +151,7 @@ export const LiquidationFilePage: React.FC = () => {
           self: true,
           title: title.trim(),
           note: note.trim(),
-          amount: Number(amount || 0),
+          amount: 0,
           dueOn: null,
         }),
       });
@@ -155,6 +162,22 @@ export const LiquidationFilePage: React.FC = () => {
       };
       if (!createRes.ok || !created.ok || !created.id) {
         throw new Error(created.message ?? "Could not create the liquidation.");
+      }
+
+      const itemsRes = await fetch(
+        `/api/budget/liquidations/${encodeURIComponent(created.id)}/items`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: payloadItems }),
+        },
+      );
+      const itemsPayload = (await itemsRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+      };
+      if (!itemsRes.ok || !itemsPayload.ok) {
+        throw new Error(itemsPayload.message ?? "Could not save the expense list.");
       }
 
       for (const file of files) {
@@ -186,7 +209,7 @@ export const LiquidationFilePage: React.FC = () => {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ note: note.trim() }),
+          body: JSON.stringify({ councilNote: note.trim() }),
         },
       );
       const submitted = (await submitRes.json().catch(() => ({}))) as {
@@ -200,10 +223,10 @@ export const LiquidationFilePage: React.FC = () => {
 
       portal.triggerRefresh();
       pushToast(
-        submitted.autoApproved ? "Turned in · auto-approved" : "Turned in",
+        submitted.autoApproved ? "Turned in · approved" : "Turned in",
         submitted.autoApproved
-          ? "The USG office's own filing is approved and visible to all councils."
-          : "USG will grade the supporting files.",
+          ? "The USG office's own report is approved and counts as spent."
+          : "USG can now approve or deny the report.",
         "success",
       );
       navigate(`/app/budget/liquidations/${encodeURIComponent(created.id)}${periodQuery}`);
@@ -240,7 +263,7 @@ export const LiquidationFilePage: React.FC = () => {
     );
   }
 
-  const stepLabels = ["Details", "Receipts", "Review & turn in"];
+  const stepLabels = ["Details", "Expenses", "Receipts", "Review & turn in"];
 
   return (
     <div className="mx-auto flex max-w-[820px] flex-col gap-6 pb-10">
@@ -297,7 +320,8 @@ export const LiquidationFilePage: React.FC = () => {
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold text-[#0D2135]">Filing for {councilName}</p>
                 <p className="text-[10px] text-[#7A5B15]">
-                  After you turn this in, USG grades it and the amount counts as spent.
+                  After you turn this in, USG approves or denies it. An approval deducts the total
+                  from the council's budget.
                 </p>
               </div>
             </div>
@@ -310,28 +334,8 @@ export const LiquidationFilePage: React.FC = () => {
                 placeholder="November 2026 liquidation"
               />
             </label>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block text-[11px] font-semibold text-[#4A6580]">
-                Amount spent (₱)
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={amount}
-                  onChange={(event) => setAmount(event.target.value)}
-                  className={inputClass}
-                  placeholder="0.00"
-                />
-              </label>
-              <div className="block text-[11px] font-semibold text-[#4A6580]">
-                Period
-                <p className="mt-1 rounded-[8px] bg-[#FAFAF7] px-3 py-2 text-[12px] font-normal text-[#0D2135] hairline-border">
-                  {period?.label ?? "No open period"}
-                </p>
-              </div>
-            </div>
             <label className="block text-[11px] font-semibold text-[#4A6580]">
-              Note / purpose
+              What this covers
               <textarea
                 rows={3}
                 value={note}
@@ -340,14 +344,33 @@ export const LiquidationFilePage: React.FC = () => {
                 placeholder="What was this spending for?"
               />
             </label>
+            <div className="block text-[11px] font-semibold text-[#4A6580]">
+              Budget period
+              <p className="mt-1 rounded-[8px] bg-[#FAFAF7] px-3 py-2 text-[12px] font-normal text-[#0D2135] hairline-border">
+                {period?.label ?? "No open period"}
+              </p>
+            </div>
           </div>
         )}
 
         {step === 2 && (
           <div className="flex flex-col gap-4">
+            <div>
+              <h2 className="text-[14px] font-semibold text-[#0D2135]">Step 2: Expenses</h2>
+              <p className="text-[11px] text-[#7D8EA1]">
+                Add one row per thing you spent on. The total updates automatically and is deducted
+                from the council's budget once USG approves.
+              </p>
+            </div>
+            <LiquidationItemsEditor items={draftItems} onChange={setDraftItems} disabled={saving} />
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="text-[14px] font-semibold text-[#0D2135]">Step 2: Receipts</h2>
+                <h2 className="text-[14px] font-semibold text-[#0D2135]">Step 3: Receipts</h2>
                 <p className="text-[11px] text-[#7D8EA1]">
                   Attach receipts, ORs, or photos. At least one file is required to turn in.
                 </p>
@@ -402,13 +425,12 @@ export const LiquidationFilePage: React.FC = () => {
           </div>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <div className="flex flex-col gap-4">
             <div>
-              <h2 className="text-[14px] font-semibold text-[#0D2135]">Step 3: Review &amp; turn in</h2>
+              <h2 className="text-[14px] font-semibold text-[#0D2135]">Step 4: Review &amp; turn in</h2>
               <p className="text-[11px] text-[#7D8EA1]">
-                Turning in locks the report for grading. You can still add files while it is under
-                review.
+                Turning in locks the expense list for grading.
               </p>
             </div>
             <dl className="grid grid-cols-1 gap-2 rounded-[12px] bg-[#FAFAF7] p-3.5 text-[12px] hairline-border sm:grid-cols-2">
@@ -426,11 +448,9 @@ export const LiquidationFilePage: React.FC = () => {
               </div>
               <div>
                 <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">
-                  Amount
+                  Total to liquidate
                 </dt>
-                <dd className="mt-0.5 tabular-nums font-semibold text-[#0D2135]">
-                  {money(Number(amount || 0))}
-                </dd>
+                <dd className="mt-0.5 font-semibold tabular-nums text-[#0D2135]">{money(total)}</dd>
               </div>
               {note.trim() && (
                 <div className="sm:col-span-2">
@@ -440,6 +460,34 @@ export const LiquidationFilePage: React.FC = () => {
                   <dd className="mt-0.5 whitespace-pre-line text-[#4A6580]">{note.trim()}</dd>
                 </div>
               )}
+              <div className="sm:col-span-2">
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">
+                  Expenses ({payloadItems.length})
+                </dt>
+                <dd className="mt-1">
+                  <ul className="divide-y divide-[rgba(22,50,79,0.06)]">
+                    {draftItems
+                      .filter((item) => item.label.trim())
+                      .map((item) => (
+                        <li
+                          key={item.key}
+                          className="flex items-center justify-between gap-3 py-1.5 text-[#0D2135]"
+                        >
+                          <span className="truncate">
+                            {item.label.trim()}
+                            <span className="text-[10px] text-[#7D8EA1]">
+                              {" "}
+                              · {Number(item.quantity) || 0} × {money(Number(item.unitCost) || 0)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 tabular-nums">
+                            {money((Number(item.quantity) || 0) * (Number(item.unitCost) || 0))}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </dd>
+              </div>
               <div className="sm:col-span-2">
                 <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">
                   Receipts ({totalFiles})
@@ -482,14 +530,14 @@ export const LiquidationFilePage: React.FC = () => {
             type="submit"
             disabled={saving}
             onClick={(event) => {
-              if (step < 3) {
+              if (step < 4) {
                 event.preventDefault();
                 goToStep(step + 1);
               }
             }}
             className="inline-flex items-center justify-center gap-1.5 rounded-[8px] bg-[#16324F] px-4 py-2 text-[11px] font-semibold text-white hover:bg-[#0D2135] disabled:opacity-50"
           >
-            {step < 3 ? (
+            {step < 4 ? (
               "Continue"
             ) : saving ? (
               "Turning in…"

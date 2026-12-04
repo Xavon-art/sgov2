@@ -95,6 +95,8 @@ const RPC_MESSAGES: Record<string, string> = {
     "Write a short note so the officer knows what to change.",
   files_required:
     "Attach at least one supporting file before submitting the liquidation.",
+  items_required:
+    "List at least one expense with an amount before turning the report in.",
   invalid_dates:
     "Set a start and end date. The end date cannot come before the start date.",
   pool_exceeded:

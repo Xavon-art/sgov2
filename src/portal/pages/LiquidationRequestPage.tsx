@@ -22,9 +22,6 @@ type UpcomingEvent = { id: string; title: string; date?: string; eventDate?: str
 
 type SentReceipt = { count: number; targets: string[]; title: string };
 
-const money = (n: number) =>
-  `₱${Number(n || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
-
 const sizeLabel = (bytes?: number) => `${Math.max(1, Math.round((bytes ?? 0) / 1024))} KB`;
 
 /**
@@ -50,7 +47,6 @@ export const LiquidationRequestPage: React.FC = () => {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
   const [dueOn, setDueOn] = useState("");
   const [eventId, setEventId] = useState("");
   const [relatedEvent, setRelatedEvent] = useState("");
@@ -198,7 +194,9 @@ export const LiquidationRequestPage: React.FC = () => {
             unitId,
             title: title.trim(),
             note,
-            amount: Number(amount || 0),
+            // The council's itemized expenses decide the amount. USG only
+            // assigns the report, so the request starts at zero.
+            amount: 0,
             dueOn: dueOn || null,
           }),
         });
@@ -281,7 +279,7 @@ export const LiquidationRequestPage: React.FC = () => {
     );
   }
 
-  const steps = ["Details", "Instructions & files", "Review & send"];
+  const steps = ["Assignment", "Instructions & files", "Review & assign"];
 
   return (
     <div className="max-w-[740px] mx-auto flex flex-col gap-5 pb-8">
@@ -296,7 +294,7 @@ export const LiquidationRequestPage: React.FC = () => {
           <p className="text-[13px] text-[#4A6580] mt-0.5">
             {periodLabel
               ? `Budget period: ${periodLabel}`
-              : "Post a requirement and the chosen LSG councils answer it with their report."}
+              : "Assign a report. The council lists its expenses and turns it in; you approve or deny."}
           </p>
         </div>
         <Link
@@ -333,7 +331,6 @@ export const LiquidationRequestPage: React.FC = () => {
                   setSent(null);
                   setTitle("");
                   setDescription("");
-                  setAmount("");
                   setDueOn("");
                   setEventId("");
                   setRelatedEvent("");
@@ -385,11 +382,10 @@ export const LiquidationRequestPage: React.FC = () => {
           {step === 1 && (
             <div className="flex flex-col gap-4">
               <div>
-                <h3 className="text-[14px] font-semibold text-[#0D2135]">Step 1: Request details</h3>
+                <h3 className="text-[14px] font-semibold text-[#0D2135]">Step 1: Assignment details</h3>
                 <p className="text-[11px] text-[#7D8EA1]">
-                  {periodLabel
-                    ? `Budget period: ${periodLabel}`
-                    : "Tell the council what to liquidate and when you need it."}
+                  This becomes a read-only assignment for the council. They cannot change the title,
+                  instructions, or due date — only list expenses, attach receipts, and turn it in.
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -402,18 +398,6 @@ export const LiquidationRequestPage: React.FC = () => {
                     className="mt-1 w-full rounded-[6px] bg-white px-2.5 py-1.5 text-[12px] font-normal hairline-border"
                   />
                 </label>
-                <label className="block text-[11px] font-semibold text-[#4A6580]">
-                  Amount (₱)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
-                    placeholder="0.00"
-                    className="mt-1 w-full rounded-[6px] bg-white px-2.5 py-1.5 text-[12px] font-normal hairline-border"
-                  />
-                </label>
                 <div>
                   <p className="text-[11px] font-semibold text-[#4A6580]">Due on (optional)</p>
                   <DateSelects
@@ -422,6 +406,15 @@ export const LiquidationRequestPage: React.FC = () => {
                     onChange={setDueOn}
                     className="mt-1"
                   />
+                </div>
+                <div className="rounded-[8px] bg-[#FAFAF7] px-3 py-2.5 hairline-border">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">
+                    Amount
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#4A6580]">
+                    The council's itemized expenses set the total. You approve or deny it after they
+                    turn the report in.
+                  </p>
                 </div>
               </div>
               <div>
@@ -606,9 +599,10 @@ export const LiquidationRequestPage: React.FC = () => {
           {step === 3 && (
             <div className="flex flex-col gap-4">
               <div>
-                <h3 className="text-[14px] font-semibold text-[#0D2135]">Step 3: Review & send</h3>
+                <h3 className="text-[14px] font-semibold text-[#0D2135]">Step 3: Review & assign</h3>
                 <p className="text-[11px] text-[#7D8EA1]">
-                  The council sees this immediately and can start uploading files.
+                  The council sees this immediately. They list their expenses and turn the report in
+                  for you to approve or deny.
                 </p>
               </div>
               <dl className="grid grid-cols-1 gap-2 rounded-[12px] bg-[#FAFAF7] p-3.5 text-[12px] hairline-border sm:grid-cols-2">
@@ -619,14 +613,12 @@ export const LiquidationRequestPage: React.FC = () => {
                   <dd className="mt-0.5 font-semibold text-[#0D2135]">{targetsLabel}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">Amount</dt>
-                  <dd className="mt-0.5 font-semibold tabular-nums text-[#0D2135]">
-                    {money(Number(amount || 0))}
-                  </dd>
-                </div>
-                <div>
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">Due on</dt>
                   <dd className="mt-0.5 font-semibold text-[#0D2135]">{dueOn || "Not set"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">Amount</dt>
+                  <dd className="mt-0.5 text-[#4A6580]">Set by the council's expenses</dd>
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#7D8EA1]">Title</dt>
@@ -668,7 +660,8 @@ export const LiquidationRequestPage: React.FC = () => {
                 )}
               </dl>
               <p className="text-[10px] text-[#7D8EA1]">
-                After sending, each council gets its own report tracked live: files attached → submitted → decision.
+                After assigning, each council gets its own report tracked live: Assigned → Turned in
+                → Approved or Denied.
               </p>
             </div>
           )}
@@ -693,7 +686,7 @@ export const LiquidationRequestPage: React.FC = () => {
               ) : (
                 <>
                   <Send className="h-3.5 w-3.5" />
-                  Send request{targetUnitIds.length > 1 ? ` to ${targetUnitIds.length} councils` : ""}
+                  Assign{targetUnitIds.length > 1 ? ` to ${targetUnitIds.length} councils` : ""}
                 </>
               )}
             </button>
