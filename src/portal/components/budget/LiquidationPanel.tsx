@@ -116,7 +116,8 @@ export const LiquidationPanel: React.FC<{
   /** Mirrors the server rule so the button only shows when it can succeed. */
   const canDeleteRow = (row: LiquidationRow): boolean => {
     if (row.status === "requested" || row.status === "returned") {
-      return isUsg || row.isOwn === true;
+      // USG removes its assignment; a council removes only a report it filed.
+      return isUsg || row.requestedByMe === true;
     }
     return isUsg && row.status === "rejected";
   };

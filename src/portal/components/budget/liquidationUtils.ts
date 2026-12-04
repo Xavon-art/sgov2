@@ -34,6 +34,8 @@ export type LiquidationRow = {
   dueOn?: string | null;
   autoApproved?: boolean;
   isOwn?: boolean;
+  /** True when the signed-in account filed this report (not a USG assignment). */
+  requestedByMe?: boolean;
   createdAt?: string;
   submittedAt?: string | null;
   decidedAt?: string | null;

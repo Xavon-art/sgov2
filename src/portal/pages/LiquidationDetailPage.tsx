@@ -125,7 +125,8 @@ export const LiquidationDetailPage: React.FC = () => {
   const canDelete = useMemo(() => {
     if (!row) return false;
     if (row.status === "requested" || row.status === "returned") {
-      return isUsg || row.isOwn === true;
+      // USG removes its assignment; a council removes only a report it filed.
+      return isUsg || row.requestedByMe === true;
     }
     // A denied report can be cleaned up by USG; an approved one is final.
     return isUsg && row.status === "rejected";
