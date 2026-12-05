@@ -63,6 +63,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, message: "Upload failed." }, { status: 500 });
     }
 
+    // The attach RPCs (task response files, etc.) require a document_uploads row.
+    // Direct storage upload does not create it, which made valid uploads fail with
+    // "missing_document" / "file not finished uploading".
+    const { error: regErr } = await sb.schema("smartgov").from("document_uploads").upsert({
+      storage_path: storagePath,
+      organization_id: account.organizationId,
+      uploaded_by: account.id,
+      original_name: originalName,
+      mime_type: file.type || "application/octet-stream",
+      size_bytes: bytes.length,
+      written_bytes: bytes.length,
+      confirmed_at: new Date().toISOString(),
+    }, { onConflict: "storage_path" });
+    if (regErr) {
+      console.error("[documents/upload] register", regErr.message);
+      return NextResponse.json({ ok: false, message: "Upload failed." }, { status: 500 });
+    }
+
     return NextResponse.json({
       ok: true,
       document: {

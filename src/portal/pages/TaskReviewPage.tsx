@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Check, Lock, X } from "lucide-react";
 import { useAuth } from "../PortalContext";
@@ -106,6 +106,31 @@ export const TaskReviewPage: React.FC = () => {
   const closed = Boolean(task.closed);
   const current = assignments.find((a) => a.unitId === selected) ?? null;
   const currentStatus = String(current?.status ?? "").toLowerCase();
+
+  // Auto-advance: opening a turned-in submission marks it as "Under review"
+  // so the tracker moves forward on page open (fetched/recorded server-side).
+  const autoStarted = useRef<string>("");
+  useEffect(() => {
+    if (!current) return;
+    const st = currentStatus;
+    const key = `${id}:${current.unitId}`;
+    if (st === "submitted" && autoStarted.current !== key) {
+      autoStarted.current = key;
+      void (async () => {
+        try {
+          const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/stage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ unitId: current.unitId, stage: "under_review" }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok) await load();
+        } catch {
+          // Non-fatal: the reviewer can still click "Start review".
+        }
+      })();
+    }
+  }, [currentStatus, current?.unitId, id, load]);
 
   return (
     <div className="max-w-[860px] mx-auto flex flex-col gap-5 pb-12">
