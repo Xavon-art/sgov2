@@ -28,6 +28,13 @@ test("prompt asks for short plain answers", () => {
   assert.match(prompt, /no markdown/i);
 });
 
+test("public prompt treats a landing-page visitor as anonymous", () => {
+  const prompt = buildSystemPrompt("public", "/");
+  assert.match(prompt, /not signed in/i);
+  assert.match(prompt, /sign in/i);
+  assert.doesNotMatch(prompt, /is a USG officer|is an LSG officer|is a central officer/i);
+});
+
 test("tidyAnswer removes markdown and page paths", () => {
   const answer = tidyAnswer("On the `/app/overview` page, look for **Notifications**.\n- Open an alert.");
   assert.equal(answer, "On the Overview page, look for Notifications. Open an alert.");

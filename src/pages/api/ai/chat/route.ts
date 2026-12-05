@@ -26,15 +26,24 @@ function roleFor(account: { governanceModel?: string | null; accountKind?: strin
 }
 
 export async function POST(request: Request) {
-  const token = await readSessionToken();
-  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ ok: false, message: "Ask a question between 3 and 1000 characters." }, { status: 400 });
   }
 
-  const limit = rateLimit(`ai:chat:${clientIp(request)}`, 20, 10 * 60_000);
+  // The landing page mounts the same assistant, so a visitor without a session
+  // still gets an answer about SmartGov. It is a public read: no account data is
+  // loaded and the prompt tells the model not to describe the visitor as an
+  // officer.
+  const token = await readSessionToken();
+  const account = token ? await currentAccount() : null;
+
+  // Signed-in officers get a roomier budget keyed by account, so a shared campus
+  // IP does not spend one person's allowance. Anonymous visitors are keyed by IP
+  // on a much smaller budget to keep the public endpoint from being farmed.
+  const limit = account
+    ? rateLimit(`ai:chat:${account.id}`, 20, 10 * 60_000)
+    : rateLimit(`ai:chat:anon:${clientIp(request)}`, 8, 10 * 60_000);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many questions. Try again in a few minutes." },
@@ -42,10 +51,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const account = await currentAccount();
-  if (!account) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-
-  const role = roleFor(account);
+  const role = account ? roleFor(account) : "public";
   const page = parsed.data.page ?? "dashboard";
   const normalized = parsed.data.question.toLowerCase().replace(/\s+/g, " ").trim();
   const key = `${role}:${page}:${normalized}`;

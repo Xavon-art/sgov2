@@ -45549,12 +45549,13 @@ Style: answer in at most 3 short sentences. Plain text only \u2014 no markdown, 
 var ROLE = {
   usg: `The caller is a USG officer in a federated organization. They can review submissions, allocate the university budget, approve LSG event proposals and budget requests, broadcast announcements, export reports, and use admin pages.`,
   lsg: `The caller is an LSG officer. They can submit work, request and spend their council's allocation, claim USG-published events, and see their own budget, status, and reports. They cannot approve other councils or broadcast to the whole university.`,
-  central: `The caller is a central officer in a unitary organization. There is one council tier, one shared budget, and no local council side. They can invite officers, review work, release budget, decide events, broadcast, and use admin pages for their own organization.`
+  central: `The caller is a central officer in a unitary organization. There is one council tier, one shared budget, and no local council side. They can invite officers, review work, release budget, decide events, broadcast, and use admin pages for their own organization.`,
+  public: `The caller is an anonymous visitor on the public landing page and is not signed in. Describe SmartGov and its public features only. Tell them to sign in to reach their own dashboard, budget, events, or inbox. Never call the visitor an officer and never imply they can approve, allocate, spend, or manage anyone.`
 };
 function buildSystemPrompt(role, page) {
   const safePage = (page || "dashboard").replace(/[^a-zA-Z0-9 /-]/g, "").slice(0, 80);
-  const roleNote = ROLE[role] ?? ROLE.usg;
-  const pageNote = role === "central" ? `The current page is ${safePage}. Describe the one-tier council experience.` : `The current page is ${safePage}. Describe what this role can do on that page.`;
+  const roleNote = ROLE[role] ?? ROLE.public;
+  const pageNote = role === "public" ? `The current page is ${safePage}. Describe the public product overview only; do not present any signed-in dashboard action as something this visitor can use right now.` : role === "central" ? `The current page is ${safePage}. Describe the one-tier council experience.` : `The current page is ${safePage}. Describe what this role can do on that page.`;
   return `${SHARED}
 
 ${roleNote}
@@ -45669,22 +45670,20 @@ function roleFor(account) {
   return account.isUnitAccount ? "lsg" : "usg";
 }
 async function POST15(request) {
-  const token = await readSessionToken();
-  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ ok: false, message: "Ask a question between 3 and 1000 characters." }, { status: 400 });
   }
-  const limit = rateLimit(`ai:chat:${clientIp(request)}`, 20, 10 * 6e4);
+  const token = await readSessionToken();
+  const account = token ? await currentAccount() : null;
+  const limit = account ? rateLimit(`ai:chat:${account.id}`, 20, 10 * 6e4) : rateLimit(`ai:chat:anon:${clientIp(request)}`, 8, 10 * 6e4);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many questions. Try again in a few minutes." },
       { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
     );
   }
-  const account = await currentAccount();
-  if (!account) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-  const role = roleFor(account);
+  const role = account ? roleFor(account) : "public";
   const page = parsed.data.page ?? "dashboard";
   const normalized = parsed.data.question.toLowerCase().replace(/\s+/g, " ").trim();
   const key = `${role}:${page}:${normalized}`;
