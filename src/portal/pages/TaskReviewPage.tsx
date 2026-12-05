@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Check, Lock, X } from "lucide-react";
 import { useAuth } from "../PortalContext";
@@ -56,6 +56,7 @@ export const TaskReviewPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
 
+  const autoStarted = useRef<string>("");
   const submitted = assignments.filter((a) => SUBMITTED.includes(String(a.status).toLowerCase()));
   const ordered = [
     ...submitted,
@@ -68,6 +69,8 @@ export const TaskReviewPage: React.FC = () => {
     else next.delete("unit");
     setSearchParams(next, { replace: true });
   };
+  const current = assignments.find((a) => a.unitId === selected) ?? ordered[0] ?? null;
+  const currentStatus = String(current?.status ?? "").toLowerCase();
 
   const load = useCallback(async () => {
     const [d, f] = await Promise.all([
@@ -116,15 +119,9 @@ export const TaskReviewPage: React.FC = () => {
     );
   };
 
-  if (!task) return <div className="p-10 text-center text-[12px] text-[#7D8EA1]">Loading submissions…</div>;
-
-  const closed = Boolean(task.closed);
-  const current = assignments.find((a) => a.unitId === selected) ?? ordered[0] ?? null;
-  const currentStatus = String(current?.status ?? "").toLowerCase();
 
   // Auto-advance: opening a turned-in submission marks it as "Under review"
   // so the tracker moves forward on page open (fetched/recorded server-side).
-  const autoStarted = useRef<string>("");
   useEffect(() => {
     if (!current) return;
     const st = currentStatus;
@@ -146,6 +143,10 @@ export const TaskReviewPage: React.FC = () => {
       })();
     }
   }, [currentStatus, current?.unitId, id, load]);
+
+  if (!task) return <div className="p-10 text-center text-[12px] text-[#7D8EA1]">Loading submissions...</div>;
+
+  const closed = Boolean(task.closed);
 
   return (
     <div className="max-w-[860px] mx-auto flex flex-col gap-5 pb-12">
@@ -261,7 +262,7 @@ export const TaskReviewPage: React.FC = () => {
                 {f.editedAt && <span className="text-[10px] font-semibold text-[#A8822F]">Edited</span>}
               </div>
               {f.caption && <p className="text-[11px] text-[#A8822F] mt-1">Private: {f.caption}</p>}
-              <p className="text-[10px] text-[#7D8EA1] mt-1">{f.submitterEmail} · {f.campusName}</p>
+              <p className="text-[10px] text-[#7D8EA1] mt-1">{f.submitterEmail} Â· {f.campusName}</p>
             </div>
           ))}
 
