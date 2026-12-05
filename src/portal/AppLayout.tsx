@@ -81,7 +81,7 @@ const AMBIENT_CHIPS: FloatingChip[] = [
 ];
 
 export const AppLayout: React.FC = () => {
-  const { user, loading } = usePortal();
+  const { user, loading, error, signedOut, triggerRefresh } = usePortal();
   const { isUsg, isReadOnlyView } = useScope();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -95,8 +95,25 @@ export const AppLayout: React.FC = () => {
     );
   }
 
-  if (!user.id) {
+  if (signedOut || (!user.id && !error)) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (!user.id) {
+    return (
+      <div className="min-h-screen bg-[var(--color-canvas)] flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-[13px] text-[var(--color-ink-soft)]">
+          {error ?? "We could not refresh your workspace."}
+        </p>
+        <button
+          type="button"
+          onClick={triggerRefresh}
+          className="px-4 py-2 rounded-[8px] bg-[var(--color-brass)] text-white text-[12px] font-semibold cursor-pointer"
+        >
+          Try again
+        </button>
+      </div>
+    );
   }
 
   if (location.pathname.startsWith("/app/admin") && !isUsg) {

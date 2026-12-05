@@ -5,7 +5,7 @@ import { BadgeCheck, Eye, FileText, Gavel, Upload, X } from "lucide-react";
  * Shipment-style progress tracker for one council's submission.
  *
  * Steps mirror the review pipeline in the database:
- * Posted -> Turned in -> Under review -> Decision making -> Approved / Denied.
+ * Posted -> Turned in -> Under review -> Decision making -> Approved / Rejected.
  * Each node is checked once the step has happened, the active node pulses, and
  * the remaining nodes stay muted.
  */
@@ -73,11 +73,11 @@ export function span(from?: string | null, to?: string | null): string {
 /** Builds the five pipeline nodes with their state and timing detail. */
 export function buildNodes(data: TrackerData): Node[] {
   const status = String(data.status ?? "").toLowerCase();
-  const turnedIn = Boolean(data.submittedAt) || ["submitted", "under_review", "under_decision", "approved", "denied"].includes(status);
-  const inReview = Boolean(data.reviewStartedAt) || ["under_review", "under_decision", "approved", "denied"].includes(status);
-  const inDecision = Boolean(data.decisionStartedAt) || ["under_decision", "approved", "denied"].includes(status);
-  const decided = status === "approved" || status === "denied";
-  const denied = status === "denied";
+  const turnedIn = Boolean(data.submittedAt) || ["submitted", "under_review", "under_decision", "approved", "rejected", "denied"].includes(status);
+  const inReview = Boolean(data.reviewStartedAt) || ["under_review", "under_decision", "approved", "rejected", "denied"].includes(status);
+  const inDecision = Boolean(data.decisionStartedAt) || ["under_decision", "approved", "rejected", "denied"].includes(status);
+  const denied = status === "denied" || status === "rejected";
+  const decided = status === "approved" || denied;
 
   const turnInDetail = turnedIn
     ? span(data.submittedAt, data.reviewStartedAt) && inReview
@@ -108,8 +108,8 @@ export function buildNodes(data: TrackerData): Node[] {
   const finalDetail = decided
     ? denied
       ? data.note
-        ? "Denied — fix the files and turn in again"
-        : "Denied — see USG note"
+        ? "Rejected — fix the files and turn in again"
+        : "Rejected — see USG note"
       : "Approved — requirements complete"
     : inDecision
       ? "Waiting for the decision"
@@ -150,7 +150,7 @@ export function buildNodes(data: TrackerData): Node[] {
     },
     {
       key: "result",
-      label: denied ? "Denied" : decided ? "Approved" : "Decision",
+      label: denied ? "Rejected" : decided ? "Approved" : "Decision",
       icon: denied ? X : BadgeCheck,
       state: decided ? (denied ? "failed" : "done") : "pending",
       at: data.decisionAt ?? null,
@@ -162,11 +162,11 @@ export function buildNodes(data: TrackerData): Node[] {
 /** USG view: the council already turned in, so the steps are the review work. */
 export function buildUsgNodes(data: TrackerData): Node[] {
   const status = String(data.status ?? "").toLowerCase();
-  const turnedIn = Boolean(data.submittedAt) || ["submitted", "under_review", "under_decision", "approved", "denied"].includes(status);
-  const checked = Boolean(data.reviewStartedAt) || ["under_review", "under_decision", "approved", "denied"].includes(status);
-  const inDecision = Boolean(data.decisionStartedAt) || ["under_decision", "approved", "denied"].includes(status);
-  const decided = status === "approved" || status === "denied";
-  const denied = status === "denied";
+  const turnedIn = Boolean(data.submittedAt) || ["submitted", "under_review", "under_decision", "approved", "rejected", "denied"].includes(status);
+  const checked = Boolean(data.reviewStartedAt) || ["under_review", "under_decision", "approved", "rejected", "denied"].includes(status);
+  const inDecision = Boolean(data.decisionStartedAt) || ["under_decision", "approved", "rejected", "denied"].includes(status);
+  const denied = status === "denied" || status === "rejected";
+  const decided = status === "approved" || denied;
 
   return [
     {
@@ -211,7 +211,7 @@ export function buildUsgNodes(data: TrackerData): Node[] {
     },
     {
       key: "result",
-      label: denied ? "You denied" : decided ? "You approved" : "Your decision",
+      label: denied ? "You rejected" : decided ? "You approved" : "Your decision",
       icon: denied ? X : BadgeCheck,
       state: decided ? (denied ? "failed" : "done") : "pending",
       at: data.decisionAt ?? null,

@@ -84,6 +84,23 @@ export const SubmissionDetailPage: React.FC = () => {
   useEffect(() => { void load(); }, [load]);
   useRealtimeSignals(user?.id ?? null, ["task"], () => { void load(); });
 
+  // Realtime can be dropped on a flaky mobile connection, so each open
+  // submission also refetches its current stage on a short timer and whenever
+  // the tab becomes visible again.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const timer = window.setInterval(tick, 15_000);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [load]);
+
   const attach = async (doc: { id: string; name: string; size: number; mime: string }) => {
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/files`, {
@@ -205,7 +222,7 @@ export const SubmissionDetailPage: React.FC = () => {
   };
 
   const closed = Boolean(task?.closed);
-  const canTurnIn = !closed && ["draft", "pending", "returned", "denied"].includes(status.toLowerCase());
+  const canTurnIn = !closed && ["draft", "pending", "returned", "rejected", "denied"].includes(status.toLowerCase());
   const mine = files.filter((f) => f.mine);
 
   if (!task) {
@@ -248,14 +265,14 @@ export const SubmissionDetailPage: React.FC = () => {
         </div>
 
         {assignment && (assignment.decisionNote || assignment.note) && (
-          <div className={`rounded-[10px] hairline-border px-3 py-2.5 ${status.toLowerCase() === "denied" ? "bg-[#FBEAEA]" : "bg-[#EAF2EC]"}`}>
+          <div className={`rounded-[10px] hairline-border px-3 py-2.5 ${["denied", "rejected"].includes(status.toLowerCase()) ? "bg-[#FBEAEA]" : "bg-[#EAF2EC]"}`}>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4A6580]">
               USG note {assignment.decisionAt ? `· ${when(assignment.decisionAt)}` : ""}
             </p>
             <p className="text-[12px] text-[#0D2135] whitespace-pre-wrap mt-0.5">
               {assignment.decisionNote || assignment.note}
             </p>
-            {status.toLowerCase() === "denied" && (
+            {["denied", "rejected"].includes(status.toLowerCase()) && (
               <p className="text-[11px] text-[#4A6580] mt-1">
                 Fix the files below, then turn in again.
               </p>
@@ -414,7 +431,7 @@ export const SubmissionDetailPage: React.FC = () => {
           {closed ? (
             <><Lock className="w-4 h-4" /> Closed</>
           ) : canTurnIn ? (
-            busy ? "Turning in…" : status.toLowerCase() === "denied" ? "Resubmit" : "Turn in"
+            busy ? "Turning in…" : ["denied", "rejected"].includes(status.toLowerCase()) ? "Resubmit" : "Turn in"
           ) : (
             <><Check className="w-4 h-4" /> Turned in</>
           )}

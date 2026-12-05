@@ -18,6 +18,7 @@ type Toast = { id: string; title: string; detail?: string; tone: ToastTone };
 type PortalContextValue = PortalSnapshot & {
   loading: boolean;
   error: string | null;
+  signedOut: boolean;
   pollTick: number;
   triggerRefresh: () => void;
   toasts: Toast[];
@@ -117,6 +118,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<PortalSnapshot>(EMPTY_SNAPSHOT);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [pollTick, setPollTick] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [viewingCouncilId, setViewingCouncilId] = useState<string | null>(null);
@@ -125,16 +127,27 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const load = useCallback(async () => {
     try {
       const response = await fetch("/api/portal/session", { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) {
+      const payload = await response.json().catch(() => ({}));
+
+      // Only a real 401 signs the officer out. A 5xx, a timeout, or a transient
+      // database failure used to wipe the snapshot, which sent the user to the
+      // login page on every realtime refresh. Keep the last good snapshot and
+      // retry on the next tick instead.
+      if (response.status === 401) {
         setSnapshot(EMPTY_SNAPSHOT);
+        setSignedOut(true);
         setError(payload.message ?? "Sign in to continue.");
         return;
       }
+      if (!response.ok || !payload.ok) {
+        setError(payload.message ?? "We could not refresh your workspace. Retrying shortly.");
+        return;
+      }
+
       setSnapshot(buildPortalSnapshot(payload));
+      setSignedOut(false);
       setError(null);
     } catch {
-      setSnapshot(EMPTY_SNAPSHOT);
       setError("We could not reach the server. Check your connection and try again.");
     } finally {
       setLoading(false);
@@ -224,6 +237,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
       setSnapshot(EMPTY_SNAPSHOT);
+      setSignedOut(true);
       setViewingCouncilId(null);
     }
   }, []);
@@ -344,6 +358,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       ...snapshot,
       loading,
       error,
+      signedOut,
       pollTick,
       triggerRefresh,
       toasts,
@@ -366,6 +381,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       snapshot,
       loading,
       error,
+      signedOut,
       pollTick,
       triggerRefresh,
       toasts,

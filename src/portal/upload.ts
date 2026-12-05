@@ -9,7 +9,25 @@ export type UploadedDoc = {
   uploadedAt: string;
 };
 
-export const UPLOAD_CHUNK = 3 * 1024 * 1024;
+/**
+ * The API accepts one request up to 25 MB, so there is no chunked path. The old
+ * 3 MB threshold sent every larger file to `/api/documents/upload-chunk`, which
+ * is a stub that always throws, so those files could never upload.
+ */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+async function readPayload(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text().catch(() => "");
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    // A 413/502 from the edge can be plain text or HTML; never let a JSON parse
+    // error hide the real status from the person uploading.
+    return { message: text.slice(0, 200) };
+  }
+}
 
 export async function uploadDocument(
   file: File,
@@ -17,37 +35,28 @@ export async function uploadDocument(
   slotKey: string,
   onProgress?: (percent: number) => void,
 ): Promise<UploadedDoc> {
-  if (file.size <= UPLOAD_CHUNK) {
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("submissionId", submissionId);
-    fd.append("slotKey", slotKey);
-    const res = await fetch("/api/documents/upload", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok || !data.document) throw new Error(data.message || "Upload failed.");
-    onProgress?.(100);
-    return data.document as UploadedDoc;
+  if (file.size < 1) throw new Error("That file is empty.");
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`${file.name} exceeds the 25 MB limit.`);
   }
-  let offset = 0;
-  let doc: UploadedDoc | null = null;
-  while (offset < file.size) {
-    const slice = file.slice(offset, Math.min(offset + UPLOAD_CHUNK, file.size));
-    const fd = new FormData();
-    fd.append("file", slice, file.name);
-    fd.append("submissionId", submissionId);
-    fd.append("slotKey", slotKey);
-    fd.append("fileName", file.name);
-    fd.append("mimeType", file.type || "application/octet-stream");
-    fd.append("fileSize", String(file.size));
-    fd.append("offset", String(offset));
-    const res = await fetch("/api/documents/upload-chunk", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.message || "Upload failed.");
-    offset = Number(data.offset ?? offset + slice.size);
-    if (data.document) doc = data.document as UploadedDoc;
-    onProgress?.(Math.min(99, Math.round((offset / file.size) * 100)));
+
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("submissionId", submissionId);
+  fd.append("slotKey", slotKey);
+
+  const res = await fetch("/api/documents/upload", { method: "POST", body: fd });
+  const data = await readPayload(res);
+  if (!res.ok || !data.document) {
+    const message =
+      typeof data.message === "string" && data.message
+        ? data.message
+        : res.status === 413
+          ? "That file is too large for the server."
+          : `Upload failed (${res.status}).`;
+    throw new Error(message);
   }
-  if (!doc) throw new Error("Upload did not finish.");
+
   onProgress?.(100);
-  return doc;
+  return data.document as UploadedDoc;
 }

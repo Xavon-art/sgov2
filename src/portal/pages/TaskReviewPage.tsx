@@ -23,11 +23,12 @@ type FileRow = {
   storagePath: string; originalName: string; caption?: string; editedAt?: string; sizeBytes: number;
 };
 
-const SUBMITTED = ["submitted", "under_review", "under_decision", "approved", "denied"];
+const SUBMITTED = ["submitted", "under_review", "under_decision", "approved", "rejected", "denied"];
 
 function statusLabel(status: string): string {
   const key = status.toLowerCase();
   if (key === "submitted") return "Turned in";
+  if (key === "denied") return "Rejected";
   const words = key.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -271,10 +272,10 @@ export const TaskReviewPage: React.FC = () => {
             </div>
           )}
 
-          {(currentStatus === "approved" || currentStatus === "denied") && (
+          {(currentStatus === "approved" || currentStatus === "denied" || currentStatus === "rejected") && (
             <div className={`rounded-[10px] hairline-border px-3 py-2.5 ${currentStatus === "approved" ? "bg-[#EAF2EC]" : "bg-[#FBEAEA]"}`}>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4A6580]">
-                {currentStatus === "approved" ? "Approved" : "Denied"} {when(current.decisionAt)}
+                {currentStatus === "approved" ? "Approved" : "Rejected"} {when(current.decisionAt)}
               </p>
               {(current.decisionNote || current.note) && (
                 <p className="text-[12px] text-[#0D2135] whitespace-pre-wrap mt-0.5">

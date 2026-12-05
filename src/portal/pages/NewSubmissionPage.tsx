@@ -150,14 +150,15 @@ export const NewSubmissionPage: React.FC = () => {
 
   const canSubmitAttachments = missingRequiredSlots.length === 0;
 
-  const linkPostFiles = useCallback(async (taskId: string, docs: Array<{ id: string; name: string; mime: string; size: number }>) => {
-    if (!isUsg || docs.length === 0) return;
-    // The post form uploads before the task exists, so the files are stored
-    // under a temporary id. Recording the storage path here is what makes the
-    // attachment (and its thumbnail) show up on the feed card.
+  const linkUploadedFiles = useCallback(async (taskId: string, docs: Array<{ id: string; name: string; mime: string; size: number }>) => {
+    if (docs.length === 0) return;
+    // USG uploads are reference files on the post. An LSG upload is the
+    // council's response and must be attached to the assignment, otherwise it
+    // exists in storage but the submission looks empty to USG.
+    const endpoint = isUsg ? "post-files" : "files";
     await Promise.all(
-      docs.map((d) =>
-        fetch(`/api/tasks/${encodeURIComponent(taskId)}/post-files`, {
+      docs.map(async (d) => {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/${endpoint}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -166,9 +167,22 @@ export const NewSubmissionPage: React.FC = () => {
             mimeType: d.mime,
             sizeBytes: d.size,
           }),
-        }).catch(() => undefined),
-      ),
+        });
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as { message?: string };
+          throw new Error(payload.message || `Could not attach ${d.name}.`);
+        }
+      }),
     );
+  }, [isUsg]);
+
+  const turnInTask = useCallback(async (taskId: string) => {
+    if (isUsg) return;
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/submit`, { method: "POST" });
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(payload.message || "Could not submit to USG.");
+    }
   }, [isUsg]);
 
   const ensureDraftSaved = useCallback(async (): Promise<string> => {
@@ -183,7 +197,7 @@ export const NewSubmissionPage: React.FC = () => {
           dueDate: dueDate || null,
         }),
       });
-      await linkPostFiles(submissionId, documents);
+      await linkUploadedFiles(submissionId, documents);
       return submissionId;
     }
 
@@ -206,9 +220,9 @@ export const NewSubmissionPage: React.FC = () => {
     const newId = (data as { taskId?: string }).taskId || submissionId;
     setSubmissionId(newId);
     setExistsInDb(true);
-    await linkPostFiles(newId, documents);
+    await linkUploadedFiles(newId, documents);
     return newId;
-  }, [title, docType, description, dueDate, existsInDb, submissionId, targetUnitIds, documents, linkPostFiles]);
+  }, [title, docType, description, dueDate, existsInDb, submissionId, targetUnitIds, documents, linkUploadedFiles]);
 
   const handleSaveDraft = useCallback(async () => {
     if (!title.trim()) {
@@ -269,12 +283,8 @@ export const NewSubmissionPage: React.FC = () => {
     setSaving(true);
     try {
       if (existsInDb) {
-        await linkPostFiles(submissionId, documents);
-        if (!isUsg) {
-          await fetch(`/api/tasks/${encodeURIComponent(submissionId)}/submit`, {
-            method: "POST",
-          });
-        }
+        await linkUploadedFiles(submissionId, documents);
+        await turnInTask(submissionId);
       } else {
         const res = await fetch("/api/tasks", {
           method: "POST",
@@ -293,12 +303,8 @@ export const NewSubmissionPage: React.FC = () => {
         }
         const data = await res.json().catch(() => ({}));
         const newId = (data as { taskId?: string }).taskId || submissionId;
-        await linkPostFiles(newId, documents);
-        if (!isUsg) {
-          await fetch(`/api/tasks/${encodeURIComponent(newId)}/submit`, {
-            method: "POST",
-          });
-        }
+        await linkUploadedFiles(newId, documents);
+        await turnInTask(newId);
       }
       pushToast("Submitted to USG", "Your submission is now in the USG Central queue.", "success");
       navigate("/app/submissions");
@@ -307,7 +313,7 @@ export const NewSubmissionPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [title, description, dueDate, canSubmitAttachments, missingRequiredSlots, can, existsInDb, submissionId, pushToast, navigate, targetUnitIds, isUsg, documents, linkPostFiles]);
+  }, [title, description, dueDate, canSubmitAttachments, missingRequiredSlots, can, existsInDb, submissionId, pushToast, navigate, targetUnitIds, isUsg, documents, linkUploadedFiles, turnInTask]);
 
   const handleUploadedDoc = useCallback((doc: {
     id: string;
