@@ -50,6 +50,33 @@ export const PoolFundsPanel: React.FC<{
   const [file, setFile] = useState<File | null>(null);
   const [pendingFile, setPendingFile] = useState<{ depositId: string; file: DepositFile } | null>(null);
   const [pendingDrain, setPendingDrain] = useState<Deposit | null>(null);
+  const [drainAll, setDrainAll] = useState(false);
+  const [drainPhrase, setDrainPhrase] = useState("");
+  const [drainReason, setDrainReason] = useState("");
+  const [draining, setDraining] = useState(false);
+
+  const openDrain = (deposit: Deposit) => {
+    setPendingDrain(deposit);
+    setDrainAll(false);
+    setDrainPhrase("");
+    setDrainReason("");
+  };
+  const openDrainAll = () => {
+    setPendingDrain(null);
+    setDrainAll(true);
+    setDrainPhrase("");
+    setDrainReason("");
+  };
+  const closeDrain = () => {
+    setPendingDrain(null);
+    setDrainAll(false);
+    setDrainPhrase("");
+    setDrainReason("");
+  };
+  const phraseOk = drainPhrase.trim().toLowerCase().replace(/\s+/g, " ") === "drain funds";
+  const reasonOk = drainReason.trim().length >= 5;
+  const canDrain = Boolean(pendingDrain || drainAll) && phraseOk && reasonOk && !draining;
+  const drainTotal = deposits.reduce((sum, d) => sum + Number(d.amount ?? 0), 0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,16 +162,45 @@ export const PoolFundsPanel: React.FC<{
     }
   };
 
-  const drainDeposit = async (depositId: string) => {
+  const drainDeposit = async (depositId: string, reason: string) => {
+    setDraining(true);
     try {
-      const res = await fetch(`/api/budget/deposits/${encodeURIComponent(depositId)}`, { method: "DELETE" });
+      const res = await fetch(`/api/budget/deposits/${encodeURIComponent(depositId)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
       const payload = (await res.json().catch(() => ({}))) as Payload & { amount?: number };
       if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not drain funds.");
-      pushToast("Funds drained", "The pool total was updated.", "success");
+      pushToast("Funds drained", "The pool total was updated and the move was written to the audit log.", "success");
+      closeDrain();
       await load();
       onChanged();
     } catch (error) {
       pushToast("Could not drain funds", error instanceof Error ? error.message : "Please try again.", "error");
+    } finally {
+      setDraining(false);
+    }
+  };
+
+  const drainAllDeposits = async (reason: string) => {
+    setDraining(true);
+    try {
+      const res = await fetch("/api/budget/deposits", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ periodId, reason }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as Payload & { amount?: number; count?: number };
+      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not drain funds.");
+      pushToast("All pool funds drained", "The pool total was updated and the move was written to the audit log.", "success");
+      closeDrain();
+      await load();
+      onChanged();
+    } catch (error) {
+      pushToast("Could not drain funds", error instanceof Error ? error.message : "Please try again.", "error");
+    } finally {
+      setDraining(false);
     }
   };
 
@@ -157,7 +213,16 @@ export const PoolFundsPanel: React.FC<{
             {money(deposits.reduce((sum, d) => sum + Number(d.amount ?? 0), 0))} recorded across {deposits.length} fund source{deposits.length === 1 ? "" : "s"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {deposits.length > 0 && (
+            <button
+              type="button"
+              onClick={openDrainAll}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#FBEAEA] text-[11px] font-semibold text-[#A64545] hover:bg-[#F5D9D9]"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Drain all
+            </button>
+          )}
           <button type="button" onClick={() => void load()}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-white hairline-border text-[11px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA]">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -243,7 +308,7 @@ export const PoolFundsPanel: React.FC<{
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPendingDrain(deposit)}
+                  onClick={() => openDrain(deposit)}
                   className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[10px] font-semibold text-[#A64545] hover:bg-[#FBEAEA]"
                   title="Drain / remove this fund source"
                 >
@@ -286,20 +351,72 @@ export const PoolFundsPanel: React.FC<{
           await removeFile(target.depositId, target.file.id);
         }}
       />
-      <ConfirmDialog
-        open={Boolean(pendingDrain)}
-        title="Drain this fund source?"
-        message={pendingDrain ? money(pendingDrain.amount) + " will be removed from the university pool." : ""}
-        confirmLabel="Drain funds"
-        destructive
-        onCancel={() => setPendingDrain(null)}
-        onConfirm={async () => {
-          if (!pendingDrain) return;
-          const target = pendingDrain;
-          setPendingDrain(null);
-          await drainDeposit(target.id);
-        }}
-      />
+      {(pendingDrain || drainAll) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="drain-dialog-title"
+        >
+          <div className="fixed inset-0 bg-[#0D2135]/40" onClick={closeDrain} />
+          <div className="relative z-10 w-full max-w-md bg-white rounded-[16px] hairline-border p-6">
+            <h3 id="drain-dialog-title" className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+              {drainAll ? "Drain all pool funds?" : "Drain this fund source?"}
+            </h3>
+            <p className="text-[13px] text-[#4A6580] mt-2 leading-relaxed">
+              {drainAll
+                ? `${money(drainTotal)} across ${deposits.length} fund source${deposits.length === 1 ? "" : "s"} will be removed from the university pool. This move is written to the audit log.`
+                : `${money(pendingDrain?.amount ?? 0)} will be removed from the university pool. This move is written to the audit log.`}
+            </p>
+            <label className="block mt-4 text-[11px] font-semibold text-[#4A6580]">
+              Type <span className="font-mono text-[#A64545]">drain funds</span> to confirm
+              <input
+                value={drainPhrase}
+                onChange={(event) => setDrainPhrase(event.target.value)}
+                placeholder="drain funds"
+                autoComplete="off"
+                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white"
+              />
+            </label>
+            <label className="block mt-3 text-[11px] font-semibold text-[#4A6580]">
+              Reason (required)
+              <textarea
+                value={drainReason}
+                onChange={(event) => setDrainReason(event.target.value)}
+                placeholder="Why is this fund source being drained?"
+                rows={3}
+                maxLength={500}
+                className="mt-1 w-full px-2.5 py-1.5 rounded-[6px] hairline-border text-[12px] bg-white resize-y"
+              />
+            </label>
+            <p className="mt-1 text-[10px] text-[#7D8EA1]">
+              {reasonOk ? `${drainReason.trim().length}/500 characters` : "At least 5 characters."}
+            </p>
+            <div className="flex items-center justify-end gap-2 mt-5">
+              <button
+                type="button"
+                onClick={closeDrain}
+                disabled={draining}
+                className="px-4 py-2 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[12px] font-medium hover:bg-[#EAE7DC] disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!canDrain}
+                onClick={() => {
+                  if (!canDrain) return;
+                  if (drainAll) void drainAllDeposits(drainReason.trim());
+                  else if (pendingDrain) void drainDeposit(pendingDrain.id, drainReason.trim());
+                }}
+                className="px-4 py-2 rounded-[8px] text-[12px] font-semibold text-white bg-[#A64545] hover:bg-[#8E3939] disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {draining ? "Draining…" : drainAll ? "Drain all funds" : "Drain funds"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

@@ -31,6 +31,36 @@ export async function GET(request: Request) {
   }
 }
 
+export async function DELETE(request: Request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body: Body & { reason?: string } = {};
+  try {
+    body = (await request.json()) as Body & { reason?: string };
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (!body.periodId || reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Pick the period and write a reason of at least 5 characters." },
+      { status: 400 },
+    );
+  }
+  try {
+    const res = await callRpc<RpcResult & { amount?: number; count?: number }>("drain_all_budget_pool_deposits", {
+      p_session_token: token,
+      p_period_id: body.periodId,
+      p_reason: reason,
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, amount: res.amount, count: res.count });
+  } catch (error) {
+    console.error("[budget:deposits:drain-all]", error);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+
 export async function POST(request: Request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });

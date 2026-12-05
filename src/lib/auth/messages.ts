@@ -113,8 +113,10 @@ const RPC_MESSAGES: Record<string, string> = {
   event_scope:
     "That event is not scoped to this council. Choose an event that covers the council.",
   invalid_event: "Choose an upcoming event from the events page.",
-  pool_below_allocations:
+  pool_below_allocated:
     "The pool cannot be smaller than what is already allocated to councils.",
+  reason_required: "Write the reason for draining these funds.",
+  reason_too_short: "Write a reason of at least 5 characters.",
   past_deadline:
     "Pick a deadline from today onwards. A date already past cannot be worked to.",
   not_your_decision:

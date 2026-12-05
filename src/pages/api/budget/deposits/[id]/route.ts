@@ -11,14 +11,30 @@ type Ctx = { params: Promise<{ id: string }> };
 /**
  * Drain/remove a pool fund deposit (USG only). Reverses amount from pool total.
  */
-export async function DELETE(_request: Request, ctx: Ctx) {
+export async function DELETE(request: Request, ctx: Ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
+
+  let body: { reason?: string } = {};
   try {
-    const res = await callRpc<RpcResult & { id?: string; amount?: number }>("delete_budget_pool_deposit", {
+    body = (await request.json()) as { reason?: string };
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Write a reason of at least 5 characters before draining funds." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const res = await callRpc<RpcResult & { id?: string; amount?: number; reason?: string }>("delete_budget_pool_deposit", {
       p_session_token: token,
       p_deposit_id: id,
+      p_reason: reason,
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, id: res.id ?? id, amount: res.amount });

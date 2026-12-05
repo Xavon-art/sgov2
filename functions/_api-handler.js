@@ -24625,7 +24625,9 @@ var RPC_MESSAGES = {
   event_outside_scope: "That event happens outside the spend window. Widen the window or choose another event.",
   event_scope: "That event is not scoped to this council. Choose an event that covers the council.",
   invalid_event: "Choose an upcoming event from the events page.",
-  pool_below_allocations: "The pool cannot be smaller than what is already allocated to councils.",
+  pool_below_allocated: "The pool cannot be smaller than what is already allocated to councils.",
+  reason_required: "Write the reason for draining these funds.",
+  reason_too_short: "Write a reason of at least 5 characters.",
   past_deadline: "Pick a deadline from today onwards. A date already past cannot be worked to.",
   not_your_decision: "Only the USG office marks a task done. You can mark it in progress.",
   // ---- government structure (02960, 02980, 02990)
@@ -50991,6 +50993,7 @@ async function DELETE13(request) {
 // src/pages/api/budget/deposits/route.ts
 var route_exports88 = {};
 __export(route_exports88, {
+  DELETE: () => DELETE14,
   GET: () => GET45,
   POST: () => POST62,
   dynamic: () => dynamic59,
@@ -51012,6 +51015,35 @@ async function GET45(request) {
     return NextResponse.json({ ok: true, periodId: res.periodId, deposits: res.deposits ?? [] });
   } catch (error62) {
     console.error("[budget:deposits:list]", error62);
+    return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
+  }
+}
+async function DELETE14(request) {
+  const token = await readSessionToken();
+  if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (!body.periodId || reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Pick the period and write a reason of at least 5 characters." },
+      { status: 400 }
+    );
+  }
+  try {
+    const res = await callRpc("drain_all_budget_pool_deposits", {
+      p_session_token: token,
+      p_period_id: body.periodId,
+      p_reason: reason
+    });
+    if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
+    return NextResponse.json({ ok: true, amount: res.amount, count: res.count });
+  } catch (error62) {
+    console.error("[budget:deposits:drain-all]", error62);
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
@@ -51048,7 +51080,7 @@ async function POST62(request) {
 // src/pages/api/budget/deposits/[id]/files/route.ts
 var route_exports89 = {};
 __export(route_exports89, {
-  DELETE: () => DELETE14,
+  DELETE: () => DELETE15,
   POST: () => POST63,
   dynamic: () => dynamic60,
   runtime: () => runtime92
@@ -51087,7 +51119,7 @@ async function POST63(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function DELETE14(request, ctx) {
+async function DELETE15(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   await ctx.params;
@@ -51109,21 +51141,35 @@ async function DELETE14(request, ctx) {
 // src/pages/api/budget/deposits/[id]/route.ts
 var route_exports90 = {};
 __export(route_exports90, {
-  DELETE: () => DELETE15,
+  DELETE: () => DELETE16,
   dynamic: () => dynamic61,
   runtime: () => runtime93
 });
 init_rpc();
 var runtime93 = "nodejs";
 var dynamic61 = "force-dynamic";
-async function DELETE15(_request2, ctx) {
+async function DELETE16(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Write a reason of at least 5 characters before draining funds." },
+      { status: 400 }
+    );
+  }
   try {
     const res = await callRpc("delete_budget_pool_deposit", {
       p_session_token: token,
-      p_deposit_id: id
+      p_deposit_id: id,
+      p_reason: reason
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, id: res.id ?? id, amount: res.amount });
@@ -51207,14 +51253,14 @@ async function POST64(request) {
 // src/pages/api/budget/liquidations/[id]/route.ts
 var route_exports92 = {};
 __export(route_exports92, {
-  DELETE: () => DELETE16,
+  DELETE: () => DELETE17,
   dynamic: () => dynamic63,
   runtime: () => runtime95
 });
 init_rpc();
 var runtime95 = "nodejs";
 var dynamic63 = "force-dynamic";
-async function DELETE16(_request2, ctx) {
+async function DELETE17(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51320,7 +51366,7 @@ async function POST66(request, ctx) {
 // src/pages/api/budget/liquidations/[id]/files/route.ts
 var route_exports95 = {};
 __export(route_exports95, {
-  DELETE: () => DELETE17,
+  DELETE: () => DELETE18,
   POST: () => POST67,
   dynamic: () => dynamic66,
   runtime: () => runtime98
@@ -51359,7 +51405,7 @@ async function POST67(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function DELETE17(request, ctx) {
+async function DELETE18(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   await ctx.params;
