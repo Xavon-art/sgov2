@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Check, Lock, X } from "lucide-react";
 import { useAuth } from "../PortalContext";
 import { useRealtimeSignals } from "@/lib/realtime";
@@ -29,6 +29,8 @@ function statusLabel(status: string): string {
   const key = status.toLowerCase();
   if (key === "submitted") return "Turned in";
   if (key === "denied") return "Rejected";
+  if (key === "under_review") return "Under review";
+  if (key === "under_decision") return "Decision making";
   const words = key.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -44,15 +46,28 @@ function when(value?: string): string {
 
 export const TaskReviewPage: React.FC = () => {
   const { id = "" } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, pushToast } = useAuth();
   const [task, setTask] = useState<any>(null);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [files, setFiles] = useState<FileRow[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+
+  const submitted = assignments.filter((a) => SUBMITTED.includes(String(a.status).toLowerCase()));
+  const ordered = [
+    ...submitted,
+    ...assignments.filter((a) => !SUBMITTED.includes(String(a.status).toLowerCase())),
+  ];
+  const selected = searchParams.get("unit") ?? ordered[0]?.unitId ?? null;
+  const setSelected = (unitId: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (unitId) next.set("unit", unitId);
+    else next.delete("unit");
+    setSearchParams(next, { replace: true });
+  };
 
   const load = useCallback(async () => {
     const [d, f] = await Promise.all([
@@ -104,7 +119,7 @@ export const TaskReviewPage: React.FC = () => {
   if (!task) return <div className="p-10 text-center text-[12px] text-[#7D8EA1]">Loading submissions…</div>;
 
   const closed = Boolean(task.closed);
-  const current = assignments.find((a) => a.unitId === selected) ?? null;
+  const current = assignments.find((a) => a.unitId === selected) ?? ordered[0] ?? null;
   const currentStatus = String(current?.status ?? "").toLowerCase();
 
   // Auto-advance: opening a turned-in submission marks it as "Under review"
