@@ -10,6 +10,7 @@ import {
   FileText,
   MapPin,
   Plus,
+  Trash2,
   Users,
   Wallet,
   X,
@@ -223,6 +224,8 @@ export const EventsPage: React.FC = () => {
 
   const [cancelTarget, setCancelTarget] = useState<EventItem | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+
+  const [deleteTarget, setDeleteTarget] = useState<EventItem | null>(null);
 
   const [budgetTarget, setBudgetTarget] = useState<EventItem | null>(null);
   const [budgetTitle, setBudgetTitle] = useState("");
@@ -524,6 +527,26 @@ export const EventsPage: React.FC = () => {
     }
   };
 
+  const submitDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(deleteTarget.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.message || "Could not delete the event.");
+      pushToast("Event deleted", "The event was removed.", "success");
+      setDeleteTarget(null);
+      setSelected(null);
+      await load();
+    } catch (error) {
+      pushToast("Delete failed", error instanceof Error ? error.message : "Try again.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   /** Show an existing event-linked request before offering a second one. */
   const openBudget = async (event: EventItem) => {
     setBudgetTarget(event);
@@ -600,6 +623,9 @@ export const EventsPage: React.FC = () => {
     event.status !== "cancelled" &&
     (isUsg || event.canEdit === true || event.createdBy === portal.user.id ||
       Boolean(event.unitId && event.unitId === effectiveCouncilId));
+
+  const canDelete = (event: EventItem) =>
+    isUsg || event.createdBy === portal.user.id;
 
   const canRequestBudget = (event: EventItem) =>
     !event.cancelledAt &&
@@ -1056,7 +1082,7 @@ export const EventsPage: React.FC = () => {
                   </button>
                 </>
               )}
-              {(canRequestBudget(selected) || canCancel(selected)) && (
+              {(canRequestBudget(selected) || canCancel(selected) || canDelete(selected)) && (
                 <>
                   {canRequestBudget(selected) && (
                     <button
@@ -1074,6 +1100,15 @@ export const EventsPage: React.FC = () => {
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#A64545] hover:bg-[#FBEAEA] cursor-pointer"
                     >
                       <Ban className="w-3.5 h-3.5" /> Cancel event
+                    </button>
+                  )}
+                  {canDelete(selected) && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(selected)}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[8px] bg-[#A64545] text-white text-[12px] font-semibold hover:bg-[#8F3A3A] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete event
                     </button>
                   )}
                 </>
@@ -1433,6 +1468,26 @@ export const EventsPage: React.FC = () => {
               </button>
               <button type="button" disabled={saving} onClick={submitCancel} className="px-4 py-2 rounded-[10px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
                 {saving ? "Cancelling…" : "Cancel event"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2135]/40 p-4">
+          <div className="w-full max-w-[420px] bg-white rounded-[16px] hairline-border p-5 space-y-3">
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Delete this event?</h2>
+            <p className="text-[12px] text-[#4A6580]">
+              <strong>{deleteTarget.title}</strong> will be permanently removed. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setDeleteTarget(null)} className="px-3 py-2 rounded-[10px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] cursor-pointer">
+                Keep event
+              </button>
+              <button type="button" disabled={saving} onClick={submitDelete} className="px-4 py-2 rounded-[10px] bg-[#A64545] text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer">
+                {saving ? "Deleting…" : "Delete event"}
               </button>
             </div>
           </div>

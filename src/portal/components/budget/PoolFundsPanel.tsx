@@ -49,6 +49,7 @@ export const PoolFundsPanel: React.FC<{
   const [toDate, setToDate] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [pendingFile, setPendingFile] = useState<{ depositId: string; file: DepositFile } | null>(null);
+  const [pendingDrain, setPendingDrain] = useState<Deposit | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -131,6 +132,19 @@ export const PoolFundsPanel: React.FC<{
       await load();
     } catch (error) {
       pushToast("Could not remove document", error instanceof Error ? error.message : "Please try again.", "error");
+    }
+  };
+
+  const drainDeposit = async (depositId: string) => {
+    try {
+      const res = await fetch(`/api/budget/deposits/${encodeURIComponent(depositId)}`, { method: "DELETE" });
+      const payload = (await res.json().catch(() => ({}))) as Payload & { amount?: number };
+      if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not drain funds.");
+      pushToast("Funds drained", "The pool total was updated.", "success");
+      await load();
+      onChanged();
+    } catch (error) {
+      pushToast("Could not drain funds", error instanceof Error ? error.message : "Please try again.", "error");
     }
   };
 
@@ -227,6 +241,14 @@ export const PoolFundsPanel: React.FC<{
                     {deposit.recordedBy ? ` · ${deposit.recordedBy}` : ""}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDrain(deposit)}
+                  className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[10px] font-semibold text-[#A64545] hover:bg-[#FBEAEA]"
+                  title="Drain / remove this fund source"
+                >
+                  <Trash2 className="w-3 h-3" /> Drain
+                </button>
               </div>
               {deposit.files && deposit.files.length > 0 && (
                 <ul className="mt-2 flex flex-wrap gap-2">
@@ -262,6 +284,20 @@ export const PoolFundsPanel: React.FC<{
           const target = pendingFile;
           setPendingFile(null);
           await removeFile(target.depositId, target.file.id);
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDrain)}
+        title="Drain this fund source?"
+        message={pendingDrain ? money(pendingDrain.amount) + " will be removed from the university pool." : ""}
+        confirmLabel="Drain funds"
+        destructive
+        onCancel={() => setPendingDrain(null)}
+        onConfirm={async () => {
+          if (!pendingDrain) return;
+          const target = pendingDrain;
+          setPendingDrain(null);
+          await drainDeposit(target.id);
         }}
       />
     </section>

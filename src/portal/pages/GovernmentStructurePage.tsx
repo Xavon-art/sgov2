@@ -180,7 +180,8 @@ export const GovernmentStructurePage: React.FC = () => {
       // `effectiveCouncilId` is a placeholder for USG accounts, and filtering by
       // it hid every real structure.
       const sRes = await api.structures.list(isReadOnlyView ? effectiveCouncilId : undefined);
-      setStructures(sRes.structures);
+      const next = (sRes as any)?.structures ?? (sRes as any)?.data?.structures ?? [];
+      setStructures(Array.isArray(next) ? next : []);
     } catch (err) {
       pushToast(
         err instanceof ApiError ? err.message : 'Unable to load structures.',
@@ -211,6 +212,13 @@ export const GovernmentStructurePage: React.FC = () => {
     },
     [navigate, pushToast]
   );
+
+  // Keep latest loaders in refs so effects don't re-run in a loop when
+  // context callbacks (pushToast/navigate) change identity.
+  const loadDetailRef = useRef(loadDetail);
+  loadDetailRef.current = loadDetail;
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
 
   // Editor initialization is deliberately separate from background refresh:
   // reloading a draft on a tick/signal would discard unsaved edits.
@@ -255,11 +263,11 @@ export const GovernmentStructurePage: React.FC = () => {
   useEffect(() => {
     if (isEditorView) return;
     const timer = setTimeout(() => {
-      if ((isDetailView || isChartBoardView) && id) loadDetail(id);
-      else loadList();
+      if ((isDetailView || isChartBoardView) && id) void loadDetailRef.current(id);
+      else void loadListRef.current();
     }, 0);
     return () => clearTimeout(timer);
-  }, [isEditorView, isDetailView, isChartBoardView, id, loadDetail, loadList]);
+  }, [isEditorView, isDetailView, isChartBoardView, id]);
 
   // Realtime: a "structure" signal means the USG advanced or decided a review
   // (or an LSG submitted one). Reload the visible record so the tracker and
@@ -494,8 +502,10 @@ export const GovernmentStructurePage: React.FC = () => {
   // ========== USG REVIEW HANDLERS ==========
   const refreshStructures = async () => {
     const sRes = await api.structures.list(isReadOnlyView ? effectiveCouncilId : undefined);
-    setStructures(sRes.structures);
-    return sRes.structures;
+    const next = (sRes as any)?.structures ?? (sRes as any)?.data?.structures ?? [];
+    const safe = Array.isArray(next) ? next : [];
+    setStructures(safe);
+    return safe;
   };
 
   const performDecision = async (
@@ -593,7 +603,8 @@ export const GovernmentStructurePage: React.FC = () => {
       setUndoOpen(false);
       // Refresh the structures list so LSG sees the updated status (draft)
       const sRes = await api.structures.list(effectiveCouncilId);
-      setStructures(sRes.structures);
+      const next = (sRes as any)?.structures ?? (sRes as any)?.data?.structures ?? [];
+      setStructures(Array.isArray(next) ? next : []);
       pushToast('Decision reverted to In Verification.', undefined, 'info');
     } catch (err) {
       pushToast(

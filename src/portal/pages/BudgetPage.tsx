@@ -145,7 +145,7 @@ function filingLabel(state: FilingState): string {
 }
 
 const inputClass =
-  "mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[#0D2135] bg-[#FCFCFA] focus:outline-none focus:ring-2 focus:ring-[#C9A24B]/40";
+  "mt-1 w-full px-3 py-2 rounded-[8px] hairline-border text-[13px] text-[var(--color-ink-deep)] bg-[var(--color-canvas)] focus:outline-none focus:ring-2 focus:ring-[var(--color-brass)]/40";
 
 const TabButton: React.FC<{
   active: boolean;
@@ -158,7 +158,7 @@ const TabButton: React.FC<{
     type="button"
     onClick={onClick}
     className={`inline-flex items-center gap-2 px-4 py-2 rounded-[8px] text-[13px] font-semibold transition-colors cursor-pointer ${
-      active ? "bg-[#16324F] text-white shadow-sm" : "text-[#4A6580] hover:bg-[#F4F2EA]"
+      active ? "bg-[var(--color-brass)] text-white shadow-sm" : "text-[var(--color-ink-soft)] hover:bg-[var(--color-canvas-sunk)]"
     }`}
   >
     {icon}
@@ -166,7 +166,7 @@ const TabButton: React.FC<{
     {badge != null && badge > 0 && (
       <span
         className={`min-w-[20px] h-5 px-1.5 rounded-full inline-flex items-center justify-center text-[10px] font-bold ${
-          active ? "bg-white/20 text-white" : "bg-[#E7D3A1] text-[#0D2135]"
+          active ? "bg-white/20 text-white" : "bg-[var(--color-canvas-sunk)]/20 text-[var(--color-ink-soft)]"
         }`}
       >
         {badge}

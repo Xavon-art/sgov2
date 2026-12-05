@@ -147,6 +147,7 @@ export const OverviewPage: React.FC = () => {
   const councilsData = data?.councils ?? [];
   const upcomingEvents = data?.upcomingEvents ?? [];
   const recentProposals = data?.recentProposals ?? [];
+  const remainingBudget = Math.max(0, Number(totals?.allocated ?? 0) - Number(totals?.spent ?? 0));
 
   // A USG account previewing a council gets an organization-scoped payload:
   // there is no councilId API parameter in this slice, so never present those
@@ -198,7 +199,7 @@ export const OverviewPage: React.FC = () => {
               Overview
             </h1>
             {showLsgView && activeCouncil && (
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E7D3A1]/35 text-[#A8822F]">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--color-brass-soft)]/35 text-[var(--color-brass)]">
                 {activeCouncil.shortName}
               </span>
             )}
@@ -213,7 +214,7 @@ export const OverviewPage: React.FC = () => {
           <button
             type="button"
             onClick={handleRefresh}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] bg-white hairline-border text-[12px] font-semibold text-[#4A6580] hover:bg-[#F4F2EA] cursor-pointer"
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] bg-[var(--color-canvas)] hairline-border text-[12px] font-semibold text-[var(--color-ink-soft)] hover:bg-[var(--color-canvas-sunk)] cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
             <span>Refresh</span>
@@ -276,9 +277,9 @@ export const OverviewPage: React.FC = () => {
               accent: "default",
             },
             {
-              label: "Budget",
+              label: "Budget spent",
               value: formatPhp(totals.spent),
-              sublabel: `${budgetLabel} · ${formatPhp(totals.allocated)} allocated · ${totals.utilization}% used`,
+              sublabel: `${budgetLabel} · ${formatPhp(totals.allocated)} allocated · ${formatPhp(remainingBudget)} remaining · ${totals.utilization}% used`,
               accent: "brass",
               progressPct: totals.utilization,
             },

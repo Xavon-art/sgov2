@@ -258,7 +258,7 @@ export const InboxPage: React.FC = () => {
           </div>
           <div className="overflow-y-auto">
             {loadingThreads ? (
-              <div className="p-4 flex flex-col items-center justify-center py-10 text-[#7D8EA1] text-[12px]">Loading threads…</div>
+              <div className="p-4 flex flex-col items-center justify-center py-10 text-[#7D8EA1] text-[12px]">Loading threads...</div>
             ) : filteredThreads.length === 0 ? (
               <div className="p-6 text-center text-[#7D8EA1] text-[12px]">No conversations found.</div>
             ) : (

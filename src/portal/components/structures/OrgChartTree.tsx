@@ -67,7 +67,13 @@ export const OfficerPhoto: React.FC<{
         className={`w-full h-full object-cover transition-opacity duration-150 ${
           ready ? 'opacity-100' : 'opacity-0'
         }`}
-        onLoad={() => {
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          // Guard against corrupted legacy files that return 200 but decode to 0x0.
+          if (!img.naturalWidth || !img.naturalHeight) {
+            setFailed(true);
+            return;
+          }
           loadedPhotos.add(docId);
           setReady(true);
         }}

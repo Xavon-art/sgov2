@@ -1,26 +1,12 @@
-import "server-only";
-import { Pool } from "pg";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { isSupabaseConfigured, getSupabase } from "@/lib/supabase";
 import type { RpcResult } from "@/types/domain";
 
 export type { RpcResult };
 
-/**
- * Thin wrapper over the `SECURITY DEFINER` functions in
- * `supabase/migrations/20260101000200_auth_and_invitations.sql`.
- *
- * The publishable key cannot touch the `smartgov` tables directly -- they are
- * RLS-enabled with no policies for `anon` -- so these functions are the only
- * path in or out of the account data.
- *
- * Transport failures throw; a function that runs but answers `{ ok: false }`
- * resolves normally. Keeping those apart matters: the first is a bug, the
- * second is an expected answer like "wrong password".
- *
- * The fast path calls Postgres directly from the server. The old REST path is
- * kept only as a fallback when no server-side database URL is configured. A
- * direct call avoids a full PostgREST round trip on every dashboard fetch.
- */
+type PgPool = {
+  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  on(event: "error", listener: (error: Error) => void): void;
+};
 
 type RpcSignature = {
   names: string[] | null;
@@ -34,7 +20,7 @@ type RpcSignature = {
 };
 
 const globalForRpc = globalThis as unknown as {
-  __smartgovRpcPool?: Pool;
+  __smartgovRpcPool?: PgPool;
   __smartgovRpcSignatures?: Map<string, RpcSignature[]>;
   __smartgovRpcDirectUnavailable?: boolean;
 };
@@ -43,28 +29,25 @@ function databaseUrl(): string | null {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL || null;
 }
 
-/**
- * A direct Postgres URL is a speed optimisation, not the only way to reach the
- * functions. If its TLS chain cannot be verified (or the host is unreachable),
- * fall through to the configured Supabase REST path instead of weakening the
- * certificate check just to keep the fast path alive.
- */
 function isDirectTransportFailure(error: unknown): boolean {
   const code = typeof (error as { code?: unknown })?.code === "string"
     ? (error as { code: string }).code
     : "";
   const message = error instanceof Error ? error.message : String(error);
   return (
-    /^(ERR_TLS|SELF_SIGNED|UNABLE_TO_VERIFY|CERT_|DEPTH_ZERO|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EPIPE|EAI_AGAIN)/.test(code) ||
-    /self[- ]signed|certificate|TLS|SSL|connection (?:timed out|refused)|getaddrinfo/i.test(message)
+    /^(ERR_TLS|SELF_SIGNED|UNABLE_TO_VERIFY|CERT_|DEPTH_ZERO|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EPIPE|EAI_AGAIN|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND)/.test(code) ||
+    /self[- ]signed|certificate|TLS|SSL|connection (?:timed out|refused)|getaddrinfo|Cannot find (?:module|package)|no such module/i.test(message)
   );
 }
 
-function pool(): Pool {
+async function pool(): Promise<PgPool> {
   const url = databaseUrl();
   if (!url) throw new Error("DATABASE_URL is not configured.");
   if (!globalForRpc.__smartgovRpcPool) {
-    const next = new Pool({
+    const pg = await import("pg");
+    const PoolCtor = (pg as any).Pool ?? (pg as any).default?.Pool;
+    if (!PoolCtor) throw new Error("pg Pool is unavailable in this runtime.");
+    const next = new PoolCtor({
       connectionString: url,
       max: 3,
       idleTimeoutMillis: 30_000,
@@ -75,7 +58,7 @@ function pool(): Pool {
         ? false
         : { rejectUnauthorized: false },
       application_name: "smartgov_rpc",
-    });
+    }) as PgPool;
     next.on("error", (error: Error) => {
       console.error("[rpc] idle client error", error);
     });
@@ -92,7 +75,8 @@ export async function query(
   sql: string,
   params: unknown[] = [],
 ): Promise<any[]> {
-  const { rows } = await pool().query(sql, params);
+  const db = await pool();
+  const { rows } = await db.query(sql, params);
   return rows;
 }
 
@@ -124,7 +108,8 @@ async function signatureFor(name: string, arity: number): Promise<RpcSignature |
   const cache = signatures();
   let found = cache.get(name);
   if (!found) {
-    const { rows } = await pool().query<{
+    const db = await pool();
+    const { rows } = await db.query<{
       proname: string;
       proargnames: string[] | null;
       proargmodes: unknown;
@@ -140,10 +125,10 @@ async function signatureFor(name: string, arity: number): Promise<RpcSignature |
                  join pg_type t on t.oid = a.oid) as argtypes
          from pg_proc p
          join pg_namespace n on n.oid = p.pronamespace
-         where n.nspname in ('public', 'smartgov')
-           and p.proname = $1
-           and p.prokind = 'f'
-         order by (n.nspname = 'public') desc, p.pronargs, p.oid`,
+        where n.nspname in ('public', 'smartgov')
+          and p.proname = $1
+          and p.prokind = 'f'
+        order by (n.nspname = 'public') desc, p.pronargs, p.oid`,
       [name],
     );
     found = rows.map((row) => {
@@ -214,7 +199,8 @@ async function callDirect<T>(fn: string, args: Record<string, unknown>): Promise
   const sql = signature?.setReturning
     ? `select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as result from ${call} as t`
     : `select ${call} as result`;
-  const { rows } = await pool().query<{ result: T }>(sql, params);
+  const db = await pool();
+  const { rows } = await db.query<{ result: T }>(sql, params);
   return rows[0]?.result as T;
 }
 
@@ -227,22 +213,24 @@ export async function callRpc<T>(
       return await callDirect<T>(fn, args);
     }
   } catch (error) {
-    if (!isDirectTransportFailure(error)) {
+    // Prefer Supabase RPC fallback whenever available (handles CF/edge runtimes
+    // where pg is externalized or unreachable). Only hard-fail if no fallback.
+    const sb = getSupabase();
+    if (!isSupabaseConfigured() || !sb) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`RPC "${fn}" failed: ${message}`);
     }
-    // Remember the unusable transport for this server process; every call would
-    // otherwise pay the same TLS/connection timeout before falling back.
     globalForRpc.__smartgovRpcDirectUnavailable = true;
   }
 
-  if (!isSupabaseConfigured || !supabase) {
+  const sb = getSupabase();
+  if (!isSupabaseConfigured() || !sb) {
     throw new Error(
       `Supabase is not configured, so "${fn}" cannot run. Check .env.local.`,
     );
   }
 
-  const { data, error } = await supabase.rpc(fn, args);
+  const { data, error } = await sb.rpc(fn, args);
   if (error) {
     throw new Error(`RPC "${fn}" failed: ${error.message}`);
   }

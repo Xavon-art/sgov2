@@ -21,4 +21,15 @@ wrapper.use((req, _res, next) => {
 });
 wrapper.use(app);
 
-export const handler = serverless(wrapper);
+// Treat common binary upload/content types as base64 so serverless-http does not
+// decode them as UTF-8 strings (which corrupts images/files).
+export const handler = serverless(wrapper, {
+  binary: [
+    "multipart/form-data",
+    "application/octet-stream",
+    "image/*",
+    "application/pdf",
+    "application/zip",
+    "application/vnd.openxmlformats-officedocument.*",
+  ],
+});

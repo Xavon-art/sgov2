@@ -1,4 +1,4 @@
-﻿// GENERATED from src/pages/**/route.ts. Regenerate after adding a route handler.
+// GENERATED from src/pages/**/route.ts. Regenerate after adding a route handler.
 import type { RouteModule } from "./http";
 
 import * as activateRoute from "@/pages/activate/route";
@@ -29,6 +29,8 @@ import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_profileRoute from "@/pages/api/profile/route";
 import * as api_profile_avatarRoute from "@/pages/api/profile/avatar/route";
+import * as api_profile_appearanceRoute from "@/pages/api/profile/appearance/route";
+import * as api_profile_pictureRoute from "@/pages/api/profile/picture/route";
 import * as api_profile_password_requestRoute from "@/pages/api/profile/password/request/route";
 import * as api_organizationRoute from "@/pages/api/organization/route";
 import * as api_portal_paletteRoute from "@/pages/api/portal/palette/route";
@@ -40,7 +42,6 @@ import * as api_tasks_id_decideRoute from "@/pages/api/tasks/[id]/decide/route";
 import * as api_tasks_id_decisionRoute from "@/pages/api/tasks/[id]/decision/route";
 import * as api_tasks_id_discardRoute from "@/pages/api/tasks/[id]/discard/route";
 import * as api_tasks_id_filesRoute from "@/pages/api/tasks/[id]/files/route";
-import * as api_tasks_id_openRoute from "@/pages/api/tasks/[id]/open/route";
 import * as api_tasks_id_post_filesRoute from "@/pages/api/tasks/[id]/post-files/route";
 import * as api_tasks_id_publishRoute from "@/pages/api/tasks/[id]/publish/route";
 import * as api_tasks_id_requirements_reqId_answerRoute from "@/pages/api/tasks/[id]/requirements/[reqId]/answer/route";
@@ -68,6 +69,10 @@ import * as api_survey_requests_id_decisionRoute from "@/pages/api/survey-reques
 import * as api_survey_requests_id_linkRoute from "@/pages/api/survey-requests/[id]/link/route";
 import * as api_unitsRoute from "@/pages/api/units/route";
 import * as api_uploadsRoute from "@/pages/api/uploads/route";
+import * as api_documents_uploadRoute from "@/pages/api/documents/upload";
+import * as api_documents_uploadChunkRoute from "@/pages/api/documents/upload-chunk";
+import * as api_documents_previewRoute from "@/pages/api/documents/preview";
+import * as api_documents_downloadRoute from "@/pages/api/documents/download";
 import * as api_eventsRoute from "@/pages/api/events/route";
 import * as api_events_idRoute from "@/pages/api/events/[id]/route";
 import * as api_events_id_decisionRoute from "@/pages/api/events/[id]/decision/route";
@@ -79,7 +84,8 @@ import * as api_complianceRoute from "@/pages/api/compliance/route";
 import * as api_compliance_council_remindRoute from "@/pages/api/compliance/[councilId]/remind/route";
 import * as api_alertsRoute from "@/pages/api/alerts/route";
 import * as api_alerts_settingsRoute from "@/pages/api/alerts/settings/route";
-import * as api_budget_allocationsRoute from "@/pages/api/budget/allocations/route";import * as api_budget_expensesRoute from "@/pages/api/budget/expenses/route";
+import * as api_budget_allocationsRoute from "@/pages/api/budget/allocations/route";
+import * as api_budget_expensesRoute from "@/pages/api/budget/expenses/route";
 import * as api_budget_overviewRoute from "@/pages/api/budget/overview/route";
 import * as api_budget_periodsRoute from "@/pages/api/budget/periods/route";
 import * as api_budget_periods_idRoute from "@/pages/api/budget/periods/[id]/route";
@@ -89,6 +95,7 @@ import * as api_budget_requests_id_decideRoute from "@/pages/api/budget/requests
 import * as api_budget_fundsRoute from "@/pages/api/budget/funds/route";
 import * as api_budget_depositsRoute from "@/pages/api/budget/deposits/route";
 import * as api_budget_deposits_id_filesRoute from "@/pages/api/budget/deposits/[id]/files/route";
+import * as api_budget_deposits_idRoute from "@/pages/api/budget/deposits/[id]/route";
 import * as api_budget_liquidationsRoute from "@/pages/api/budget/liquidations/route";
 import * as api_budget_liquidations_idRoute from "@/pages/api/budget/liquidations/[id]/route";
 import * as api_budget_liquidations_id_submitRoute from "@/pages/api/budget/liquidations/[id]/submit/route";
@@ -106,7 +113,6 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/auth/resend-owner-code", module: api_auth_resend_owner_codeRoute },
   { path: "/api/auth/reset-password", module: api_auth_reset_passwordRoute },
   { path: "/api/cron/tick", module: api_cron_tickRoute },
-  { path: "/api/dev/outbox", module: api_dev_outboxRoute },
   { path: "/api/events", module: api_eventsRoute },
   { path: "/api/events/:id", module: api_events_idRoute },
   { path: "/api/events/:id/decision", module: api_events_id_decisionRoute },
@@ -128,6 +134,7 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/budget/requests/:id", module: api_budget_requests_idRoute },
   { path: "/api/budget/funds", module: api_budget_fundsRoute },
   { path: "/api/budget/deposits", module: api_budget_depositsRoute },
+  { path: "/api/budget/deposits/:id", module: api_budget_deposits_idRoute },
   { path: "/api/budget/deposits/:id/files", module: api_budget_deposits_id_filesRoute },
   { path: "/api/budget/liquidations", module: api_budget_liquidationsRoute },
   { path: "/api/budget/liquidations/:id/submit", module: api_budget_liquidations_id_submitRoute },
@@ -153,6 +160,8 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/profile", module: api_profileRoute },
   { path: "/api/profile/avatar", module: api_profile_avatarRoute },
+  { path: "/api/profile/appearance", module: api_profile_appearanceRoute },
+  { path: "/api/profile/picture", module: api_profile_pictureRoute },
   { path: "/api/profile/password/request", module: api_profile_password_requestRoute },
   { path: "/api/organization", module: api_organizationRoute },
   { path: "/api/portal/palette", module: api_portal_paletteRoute },
@@ -164,7 +173,6 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/tasks/:id/decision", module: api_tasks_id_decisionRoute },
   { path: "/api/tasks/:id/discard", module: api_tasks_id_discardRoute },
   { path: "/api/tasks/:id/files", module: api_tasks_id_filesRoute },
-  { path: "/api/tasks/:id/open", module: api_tasks_id_openRoute },
   { path: "/api/tasks/:id/post-files", module: api_tasks_id_post_filesRoute },
   { path: "/api/tasks/:id/publish", module: api_tasks_id_publishRoute },
   { path: "/api/tasks/:id/requirements/:reqId/answer", module: api_tasks_id_requirements_reqId_answerRoute },
@@ -192,4 +200,9 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/survey-requests/:id/link", module: api_survey_requests_id_linkRoute },
   { path: "/api/units", module: api_unitsRoute },
   { path: "/api/uploads", module: api_uploadsRoute },
+  { path: "/api/documents/upload", module: api_documents_uploadRoute },
+  { path: "/api/documents/upload-chunk", module: api_documents_uploadChunkRoute },
+  { path: "/api/documents/preview", module: api_documents_previewRoute },
+  { path: "/api/documents/download", module: api_documents_downloadRoute },
 ];
+

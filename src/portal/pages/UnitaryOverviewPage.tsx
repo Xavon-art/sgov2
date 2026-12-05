@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Calendar, ClipboardList, RefreshCw } from "lucide-react";
-import { useAuth, useScope } from "../PortalContext";
+import { useAuth, usePortal, useScope } from "../PortalContext";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
 import { StatusPill, type PillVariant } from "../components/ui/StatusPill";
 import { Reveal } from "../../components/fx/Reveal";
@@ -77,6 +77,7 @@ function pill(status: string): PillVariant {
 
 export const UnitaryOverviewPage: React.FC = () => {
   const { pushToast, triggerRefresh } = useAuth();
+  const portal = usePortal();
   const { scopeLabel } = useScope();
   const [data, setData] = useState<OverviewData | null>(null);
   const [periodId, setPeriodId] = useState("");
@@ -100,8 +101,8 @@ export const UnitaryOverviewPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(periodId || undefined);
+  }, [load, periodId, portal.pollTick]);
 
   if (loading && !data) {
     return (
@@ -128,6 +129,10 @@ export const UnitaryOverviewPage: React.FC = () => {
   }
 
   const totals = data?.totals;
+  const remaining = Math.max(0, Number(totals?.allocated ?? 0) - Number(totals?.spent ?? 0));
+  const utilization = totals && Number(totals.allocated) > 0
+    ? Math.min(100, Math.round((Number(totals.spent) / Number(totals.allocated)) * 100))
+    : 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -201,8 +206,8 @@ export const UnitaryOverviewPage: React.FC = () => {
           <SummaryStrip
             items={[
               { label: "Proposals", value: totals.proposals, sublabel: `All time · ${totals.approved} approved`, accent: "default" },
-              { label: "Shared budget", value: php(totals.allocated), sublabel: `Period · ${php(totals.budgetTotal)} pool`, accent: "default" },
-              { label: "Spent", value: php(totals.spent), sublabel: `${totals.requests} budget requests`, accent: "default" },
+              { label: "Allocated budget", value: php(totals.allocated), sublabel: `Period · ${php(totals.budgetTotal)} pool total`, accent: "brass" },
+              { label: "Spent / Remaining", value: php(totals.spent), sublabel: `${php(remaining)} remaining · ${utilization}% used`, accent: "default", progressPct: utilization },
               { label: "Events", value: totals.events, sublabel: `${totals.upcomingEvents} upcoming`, accent: "default" },
               {
                 label: "Alerts",
@@ -211,7 +216,7 @@ export const UnitaryOverviewPage: React.FC = () => {
                 accent: totals.unreadNotifications > 0 ? "danger" : "success",
               },
             ]}
-            caption="Proposal and event counts are all time · budget is period-scoped"
+            caption={`Proposal and event counts are all time · budget is ${data?.period?.label ?? "current period"}`}
           />
           </Reveal>
         </div>
