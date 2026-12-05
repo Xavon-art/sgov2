@@ -65,7 +65,8 @@ export async function POST(request: Request) {
 
     // The attach RPCs (task response files, etc.) require a document_uploads row.
     // Direct storage upload does not create it, which made valid uploads fail with
-    // "missing_document" / "file not finished uploading".
+    // "missing_document" / "file not finished uploading". Best-effort: the attach
+    // RPCs also backfill missing rows for org-owned paths.
     const { data: regData, error: regErr } = await sb.rpc("register_direct_document_upload", {
       p_session_token: token,
       p_storage_path: storagePath,
@@ -75,8 +76,7 @@ export async function POST(request: Request) {
     });
     const regRow = Array.isArray(regData) ? regData[0] : regData;
     if (regErr || !regRow?.ok) {
-      console.error("[documents/upload] register", regErr?.message ?? regRow?.reason ?? "unknown");
-      return NextResponse.json({ ok: false, message: "Upload failed." }, { status: 500 });
+      console.warn("[documents/upload] register skipped", regErr?.message ?? regRow?.reason ?? "unknown");
     }
 
     return NextResponse.json({
