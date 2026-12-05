@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays, FileText, Paperclip, Plus, RefreshCw, Receipt, ClipboardList, Trash2 } from "lucide-react";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LiquidationTracker, stageBadgeClass, stageBadgeText } from "./LiquidationTracker";
 import {
   liquidationStage,
@@ -45,6 +44,21 @@ export const LiquidationPanel: React.FC<{
   const [filter, setFilter] = useState<Filter>("all");
   const [pendingDelete, setPendingDelete] = useState<LiquidationRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deletePhrase, setDeletePhrase] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
+  const openDelete = (row: LiquidationRow) => {
+    setPendingDelete(row);
+    setDeletePhrase("");
+    setDeleteReason("");
+  };
+  const closeDelete = () => {
+    setPendingDelete(null);
+    setDeletePhrase("");
+    setDeleteReason("");
+  };
+  const deletePhraseOk = deletePhrase.trim().toLowerCase().replace(/\s+/g, " ") === "delete record";
+  const deleteReasonOk = deleteReason.trim().length >= 5;
+  const canDelete = Boolean(pendingDelete) && deletePhraseOk && deleteReasonOk && !deleting;
   const skipFirstRefresh = useRef(true);
 
   const load = useCallback(async () => {
@@ -119,7 +133,7 @@ export const LiquidationPanel: React.FC<{
       // USG removes its assignment; a council removes only a report it filed.
       return isUsg || row.requestedByMe === true;
     }
-    return isUsg && row.status === "rejected";
+    return isUsg && (row.status === "rejected" || row.status === "approved");
   };
 
   const deleteRow = async () => {
@@ -128,15 +142,19 @@ export const LiquidationPanel: React.FC<{
     try {
       const res = await fetch(
         `/api/budget/liquidations/${encodeURIComponent(pendingDelete.id)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: deleteReason.trim() }),
+        },
       );
       const payload = (await res.json().catch(() => ({}))) as Payload;
       if (!res.ok || !payload.ok) throw new Error(payload.message ?? "Could not delete the report.");
-      pushToast("Deleted", `${pendingDelete.title} is no longer on Spend.`, "success");
-      setPendingDelete(null);
+      pushToast("Deleted", `${pendingDelete.title} is no longer on Spend. The move was written to the audit log.`, "success");
+      closeDelete();
       await load();
     } catch (error) {
-      setPendingDelete(null);
+      closeDelete();
       pushToast(
         "Could not delete report",
         error instanceof Error ? error.message : "Please try again.",
@@ -310,7 +328,7 @@ export const LiquidationPanel: React.FC<{
                           onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            setPendingDelete(row);
+                            openDelete(row);
                           }}
                           className="pointer-events-auto relative z-10 rounded-[6px] p-1 text-[#A64545] hover:bg-[#FBEAEA]"
                         >
@@ -342,20 +360,71 @@ export const LiquidationPanel: React.FC<{
         })
       )}
     </div>
-    <ConfirmDialog
-      open={Boolean(pendingDelete)}
-      title={pendingDelete ? (isUsg && !pendingDelete.isOwn ? "Delete this assignment?" : "Delete this report?") : "Delete report?"}
-      message={
-        pendingDelete
-          ? `${pendingDelete.title} will be removed from Spend${pendingDelete.files.length > 0 ? " along with its files" : ""}. This cannot be undone.`
-          : ""
-      }
-      confirmLabel="Delete"
-      destructive
-      loading={deleting}
-      onConfirm={() => void deleteRow()}
-      onCancel={() => setPendingDelete(null)}
-    />
+    {pendingDelete && (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-liquidation-title"
+      >
+        <div className="fixed inset-0 bg-[#0D2135]/40" onClick={closeDelete} />
+        <div className="relative z-10 w-full max-w-md rounded-[16px] bg-white p-6 hairline-border">
+          <h3 id="delete-liquidation-title" className="font-serif-title text-[20px] font-semibold text-[#0D2135]">
+            {pendingDelete.status === "approved"
+              ? "Delete this spent record?"
+              : isUsg && !pendingDelete.isOwn
+                ? "Delete this assignment?"
+                : "Delete this report?"}
+          </h3>
+          <p className="mt-2 text-[13px] leading-relaxed text-[#4A6580]">
+            {pendingDelete.title} will be removed from Spend
+            {pendingDelete.files.length > 0 ? " along with its files" : ""}. This move is written to the audit log.
+          </p>
+          <label className="mt-4 block text-[11px] font-semibold text-[#4A6580]">
+            Type <span className="font-mono text-[#A64545]">delete record</span> to confirm
+            <input
+              value={deletePhrase}
+              onChange={(event) => setDeletePhrase(event.target.value)}
+              placeholder="delete record"
+              autoComplete="off"
+              className="mt-1 w-full rounded-[6px] bg-white px-2.5 py-1.5 text-[12px] hairline-border"
+            />
+          </label>
+          <label className="mt-3 block text-[11px] font-semibold text-[#4A6580]">
+            Reason (required)
+            <textarea
+              value={deleteReason}
+              onChange={(event) => setDeleteReason(event.target.value)}
+              placeholder="Why is this record being deleted?"
+              rows={3}
+              maxLength={500}
+              className="mt-1 w-full resize-y rounded-[6px] bg-white px-2.5 py-1.5 text-[12px] hairline-border"
+            />
+          </label>
+          <p className="mt-1 text-[10px] text-[#7D8EA1]">
+            {deleteReasonOk ? `${deleteReason.trim().length}/500 characters` : "At least 5 characters."}
+          </p>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={closeDelete}
+              disabled={deleting}
+              className="rounded-[8px] bg-[#F4F2EA] px-4 py-2 text-[12px] font-medium text-[#16324F] hover:bg-[#EAE7DC] disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!canDelete}
+              onClick={() => void deleteRow()}
+              className="rounded-[8px] bg-[#A64545] px-4 py-2 text-[12px] font-semibold text-white hover:bg-[#8E3939] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {deleting ? "Deleting…" : "Delete record"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     </>
   );
 };

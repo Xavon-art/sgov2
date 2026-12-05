@@ -51260,14 +51260,28 @@ __export(route_exports92, {
 init_rpc();
 var runtime95 = "nodejs";
 var dynamic63 = "force-dynamic";
-async function DELETE17(_request2, ctx) {
+async function DELETE17(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Write a reason of at least 5 characters before deleting this record." },
+      { status: 400 }
+    );
+  }
   try {
     const res = await callRpc("delete_budget_liquidation", {
       p_session_token: token,
-      p_liquidation_id: id
+      p_liquidation_id: id,
+      p_reason: reason
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, id: res.id ?? id });

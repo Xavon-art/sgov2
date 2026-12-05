@@ -12,14 +12,30 @@ type Ctx = { params: Promise<{ id: string }> };
  * Removes a liquidation assignment or a council draft. The database refuses
  * reports that were already turned in or decided.
  */
-export async function DELETE(_request: Request, ctx: Ctx) {
+export async function DELETE(request: Request, ctx: Ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
+
+  let body: { reason?: string } = {};
   try {
-    const res = await callRpc<RpcResult & { id?: string }>("delete_budget_liquidation", {
+    body = (await request.json()) as { reason?: string };
+  } catch {
+    body = {};
+  }
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 5) {
+    return NextResponse.json(
+      { ok: false, message: "Write a reason of at least 5 characters before deleting this record." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const res = await callRpc<RpcResult & { id?: string; amount?: number; status?: string }>("delete_budget_liquidation", {
       p_session_token: token,
       p_liquidation_id: id,
+      p_reason: reason,
     });
     if (!res.ok) return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
     return NextResponse.json({ ok: true, id: res.id ?? id });
