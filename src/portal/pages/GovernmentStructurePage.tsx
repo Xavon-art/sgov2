@@ -624,10 +624,12 @@ export const GovernmentStructurePage: React.FC = () => {
     try {
       await api.structures.deleteDraft(target);
       setStructures((prev) => prev.filter((s) => s.id !== target));
+      if (trackedStructureId === target) setTrackedStructureId('');
       pushToast('Structure deleted.', undefined, 'info');
+      if (id === target) navigate('/app/government-structure');
     } catch (err) {
       pushToast(
-        err instanceof ApiError ? err.message : 'Unable to delete draft.',
+        err instanceof ApiError ? err.message : 'Unable to delete structure.',
         undefined,
         'error'
       );
@@ -1302,6 +1304,16 @@ export const GovernmentStructurePage: React.FC = () => {
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Undo Decision</span>
                       </button>
+                      {!isReadOnlyView && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteDraftId(detail.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium hover:bg-[#f6d5d5] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Structure</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -1322,6 +1334,16 @@ export const GovernmentStructurePage: React.FC = () => {
                       />
                     </div>
                     <div className="flex items-center justify-end gap-2 flex-wrap">
+                      {!isReadOnlyView && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteDraftId(detail.id)}
+                          className="mr-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium hover:bg-[#f6d5d5] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Structure</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={submittingAction || !reviewComment.trim()}
@@ -1603,6 +1625,16 @@ export const GovernmentStructurePage: React.FC = () => {
                         <span>Edit Structure</span>
                       </Link>
                     )}
+                    {!isReadOnlyView && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteDraftId(myUsgStructure.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium hover:bg-[#f6d5d5] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden">
@@ -1672,13 +1704,25 @@ export const GovernmentStructurePage: React.FC = () => {
                             trackedStructure.councilId}
                         </span>
                       </div>
-                      <Link
-                        to={`/app/government-structure/${trackedStructure.id}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Open review</span>
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={`/app/government-structure/${trackedStructure.id}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#16324F] text-white text-[12px] font-medium hover:bg-[#0D2135]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Open review</span>
+                        </Link>
+                        {!isReadOnlyView && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteDraftId(trackedStructure.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[12px] font-medium hover:bg-[#f6d5d5] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="bg-[#FAFAF7] rounded-[12px] p-4 hairline-border overflow-hidden">
                       <OrgChartTree

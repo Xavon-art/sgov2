@@ -128,7 +128,7 @@ export const api = {
       });
     },
     deleteDraft: (id: string) =>
-      request<{ ok: boolean }>(`/api/structures/${encodeURIComponent(id)}`, {
+      request<{ ok: boolean }>(`/api/structures/${encodeURIComponent(id)}/remove`, {
         method: "DELETE",
       }),
     submit: (id: string) =>

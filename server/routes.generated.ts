@@ -2,6 +2,7 @@
 import type { RouteModule } from "./http";
 
 import * as activateRoute from "@/pages/activate/route";
+import * as api_structures_id_removeRoute from "@/pages/api/structures/[id]/remove/route";
 import * as api_auth_forgot_passwordRoute from "@/pages/api/auth/forgot-password/route";
 import * as api_auth_loginRoute from "@/pages/api/auth/login/route";
 import * as api_auth_logoutRoute from "@/pages/api/auth/logout/route";
@@ -105,6 +106,7 @@ import * as api_budget_liquidations_id_itemsRoute from "@/pages/api/budget/liqui
 
 export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/activate", module: activateRoute },
+  { path: "/api/structures/:id/remove", module: api_structures_id_removeRoute },
   { path: "/api/auth/forgot-password", module: api_auth_forgot_passwordRoute },
   { path: "/api/auth/login", module: api_auth_loginRoute },
   { path: "/api/auth/logout", module: api_auth_logoutRoute },

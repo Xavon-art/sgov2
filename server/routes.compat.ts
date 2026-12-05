@@ -1739,10 +1739,11 @@ export function registerStructureRoutes(app: Express): void {
         const isLsg = account.accountKind === "lsg";
         const isOwnLsgStructure = isLsg && structure.unit_id === account.unitId;
         const isUsgStructure = structure.author_kind === "usg" || structure.unit_type === "usg";
+        const isUsgSide = isUsgSideAccount(account, role);
 
-        // USG can delete any structure (LSG or USG) regardless of status
-        // LSG can delete their own structure in any status (draft, returned, approved)
-        if (isUsgStructure || isOwnLsgStructure) {
+        // USG can delete any structure (LSG or USG) regardless of status.
+        // LSG can delete their own structure in any status (draft, returned, approved).
+        if (isUsgSide || isUsgStructure || isOwnLsgStructure) {
           // Allow deletion - USG can delete any, LSG can delete their own in any status
         } else {
           // Other LSG structures not owned by this account: only draft/returned
