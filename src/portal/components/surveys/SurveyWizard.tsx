@@ -257,7 +257,9 @@ export const SurveyWizard: React.FC<{
                     value={deadline}
                     onChange={setDeadline}
                     withTime
+                    defaultTime="23:59"
                   />
+                  <p className="mt-1 text-[11px] text-[#7D8EA1]">Closes at 11:59 PM on the chosen day unless you change the time.</p>
                 </div>
                 <div>
                   <label className={label}>Response limit (optional)</label>

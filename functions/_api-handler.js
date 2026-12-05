@@ -49167,6 +49167,17 @@ async function POST49(request) {
       console.error("[documents/upload] storage", upErr.message);
       return NextResponse.json({ ok: false, message: "Upload failed." }, { status: 500 });
     }
+    const { data: regData, error: regErr } = await sb.rpc("register_direct_document_upload", {
+      p_session_token: token,
+      p_storage_path: storagePath,
+      p_original_name: originalName,
+      p_mime_type: file2.type || "application/octet-stream",
+      p_size_bytes: bytes.length
+    });
+    const regRow = Array.isArray(regData) ? regData[0] : regData;
+    if (regErr || !regRow?.ok) {
+      console.warn("[documents/upload] register skipped", regErr?.message ?? regRow?.reason ?? "unknown");
+    }
     return NextResponse.json({
       ok: true,
       document: {

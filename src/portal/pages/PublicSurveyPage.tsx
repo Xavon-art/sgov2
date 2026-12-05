@@ -76,7 +76,9 @@ export const PublicSurveyPage: React.FC = () => {
             ? "This survey is limited to certain emails."
             : data.reason === "otp_required"
               ? "Verify your email to continue."
-              : "This survey is not available.",
+              : data.reason === "past_deadline"
+                ? "This survey is closed."
+                : "This survey is not available.",
         );
         setNeedsOtp(data.reason === "otp_required");
       }

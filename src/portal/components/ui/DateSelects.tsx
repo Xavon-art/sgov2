@@ -17,7 +17,15 @@ type DateSelectsProps = {
   disabled?: boolean;
   className?: string;
   withTime?: boolean;
+  /** Time-of-day used until the caller picks one, as HH:MM. Defaults to 09:00. */
+  defaultTime?: string;
 };
+
+function fallbackTimeOf(value?: string): { hour: number; minute: number } {
+  const match = /^(\d{2}):(\d{2})$/.exec(value || "");
+  if (!match) return { hour: 9, minute: 0 };
+  return { hour: Math.min(23, Number(match[1])), minute: Math.min(59, Number(match[2])) };
+}
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -49,10 +57,10 @@ function partsOf(value: string): DateParts | null {
   return parts;
 }
 
-function format(p: DateParts, withTime = false): string {
+function format(p: DateParts, withTime = false, fallback = { hour: 9, minute: 0 }): string {
   const date = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
   if (!withTime) return date;
-  return `${date}T${String(p.hour ?? 9).padStart(2, "0")}:${String(p.minute ?? 0).padStart(2, "0")}`;
+  return `${date}T${String(p.hour ?? fallback.hour).padStart(2, "0")}:${String(p.minute ?? fallback.minute).padStart(2, "0")}`;
 }
 
 function daysIn(year: number, month: number): number {
@@ -73,7 +81,9 @@ export const DateSelects: React.FC<DateSelectsProps> = ({
   disabled = false,
   className = "",
   withTime = false,
+  defaultTime,
 }) => {
+  const fallback = fallbackTimeOf(defaultTime);
   const floor = min || today();
   const ceiling = max || plusYears(5);
   const selected = partsOf(value);
@@ -84,14 +94,18 @@ export const DateSelects: React.FC<DateSelectsProps> = ({
   const startYear = Math.min(lower.year, Math.max(upper.year - 60, selected?.year ?? lower.year));
   const endYear = Math.max(upper.year, selected?.year ?? lower.year);
   const years = Array.from({ length: endYear - startYear + 1 }, (_, i) => startYear + i);
+  const minuteOptions = Array.from({ length: 12 }, (_, i) => i * 5);
+  if (!minuteOptions.includes(fallback.minute)) minuteOptions.push(fallback.minute);
+  minuteOptions.sort((a, b) => a - b);
 
   const emit = (patch: Partial<DateParts>) => {
     const next = { ...base, ...patch };
     next.day = Math.min(next.day, daysIn(next.year, next.month));
-    let iso = format(next, withTime);
+    let iso = format(next, withTime, fallback);
     const day = iso.slice(0, 10);
-    if (day < floor) iso = withTime ? `${floor}T09:00` : floor;
-    if (day > ceiling) iso = withTime ? `${ceiling}T09:00` : ceiling;
+    const fallbackTime = `${String(fallback.hour).padStart(2, "0")}:${String(fallback.minute).padStart(2, "0")}`;
+    if (day < floor) iso = withTime ? `${floor}T${fallbackTime}` : floor;
+    if (day > ceiling) iso = withTime ? `${ceiling}T${fallbackTime}` : ceiling;
     onChange(iso);
   };
 
@@ -154,7 +168,7 @@ export const DateSelects: React.FC<DateSelectsProps> = ({
         <>
           <select
             aria-label={`${label} hour`}
-            value={selected?.hour ?? 9}
+            value={selected?.hour ?? fallback.hour}
             onChange={(e) => emit({ hour: Number(e.target.value) })}
             disabled={disabled}
             className={selectClass}
@@ -167,12 +181,12 @@ export const DateSelects: React.FC<DateSelectsProps> = ({
           </select>
           <select
             aria-label={`${label} minute`}
-            value={selected?.minute ?? 0}
+            value={selected?.minute ?? fallback.minute}
             onChange={(e) => emit({ minute: Number(e.target.value) })}
             disabled={disabled}
             className={selectClass}
           >
-            {Array.from({ length: 12 }, (_, i) => i * 5).map((minute) => (
+            {minuteOptions.map((minute) => (
               <option key={minute} value={minute}>
                 {String(minute).padStart(2, "0")}
               </option>
