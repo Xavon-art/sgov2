@@ -67,10 +67,11 @@ export async function POST(request: Request) {
     cache.set(key, { answer, expiresAt: Date.now() + ttl * 1000 });
     return NextResponse.json({ ok: true, answer });
   } catch (error) {
-    console.error(
-      "[ai:chat] generation failed",
-      error instanceof Error ? error.message : String(error),
-    );
-    return NextResponse.json({ ok: false, message: "AI is temporarily unavailable." }, { status: 503 });
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error("[ai:chat] generation failed", detail);
+    const message = /not configured|OPENROUTER_API_KEY/i.test(detail)
+      ? "AI is not configured yet. Add an OpenRouter API key."
+      : "AI is temporarily unavailable.";
+    return NextResponse.json({ ok: false, message }, { status: 503 });
   }
 }

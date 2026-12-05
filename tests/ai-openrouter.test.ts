@@ -102,6 +102,35 @@ test("accepts text blocks from a free router model", async () => {
   }
 });
 
+test("retries the free router when a model returns no text", async () => {
+  const previous = process.env.OPENROUTER_API_KEY;
+  const previousError = console.error;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  console.error = () => {};
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    const payload =
+      calls === 1
+        ? { choices: [{ finish_reason: "length", message: { content: "" } }] }
+        : { choices: [{ finish_reason: "stop", message: { content: "Use Budget." } }] };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    assert.equal(await generateAnswer(INPUT), "Use Budget.");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+    console.error = previousError;
+    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous;
+  }
+});
+
 test("fails closed on an empty choice", async () => {
   const previousKey = process.env.OPENROUTER_API_KEY;
   const previousError = console.error;
