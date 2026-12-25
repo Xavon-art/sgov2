@@ -26,6 +26,10 @@ async function proxyToNetlify(request) {
   for (const [k, v] of request.headers.entries()) {
     if (!HOP.has(k.toLowerCase())) headers.set(k, v);
   }
+  // Keep emailed links on the host the visitor actually used (Cloudflare),
+  // even when this route is served by the Netlify fallback hop.
+  headers.set("x-forwarded-host", url.host);
+  headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
   const init = { method: request.method, headers, redirect: "manual" };
   if (!["GET", "HEAD"].includes(request.method)) {
     // Buffer request bodies to preserve binary uploads (images/files) exactly.

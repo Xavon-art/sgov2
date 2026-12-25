@@ -21,7 +21,14 @@ export function isMailConfigured(): boolean {
   return Boolean(mailUser() && mailPassword());
 }
 
+import { requestOrigin } from "next/headers";
+
 export function siteUrl(): string {
+  // Prefer the host that served this request so emailed links always point at
+  // the live deployment (Cloudflare Pages), never a stale or paused host that
+  // happens to still be configured in NEXT_PUBLIC_SITE_URL.
+  const origin = requestOrigin();
+  if (origin) return origin;
   return (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 }
 

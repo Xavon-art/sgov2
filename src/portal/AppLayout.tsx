@@ -5,6 +5,7 @@ import { Sidebar } from "./ui/Sidebar";
 import { TopBar } from "./ui/TopBar";
 import { ToastContainer } from "./ui/Toast";
 import { AiAssistant } from "./ui/AiAssistant";
+import { AccountLockScreen } from "./components/AccountLockScreen";
 import ShaderField from "../components/fx/ShaderField";
 import { FloatingField, type FloatingChip } from "../components/fx/FloatingField";
 
@@ -81,7 +82,7 @@ const AMBIENT_CHIPS: FloatingChip[] = [
 ];
 
 export const AppLayout: React.FC = () => {
-  const { user, loading, error, signedOut, triggerRefresh } = usePortal();
+  const { user, loading, error, signedOut, triggerRefresh, lock } = usePortal();
   const { isUsg, isReadOnlyView } = useScope();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -114,6 +115,10 @@ export const AppLayout: React.FC = () => {
         </button>
       </div>
     );
+  }
+
+  if (lock) {
+    return <AccountLockScreen />;
   }
 
   if (location.pathname.startsWith("/app/admin") && !isUsg) {

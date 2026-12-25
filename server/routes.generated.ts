@@ -2,6 +2,13 @@
 import type { RouteModule } from "./http";
 
 import * as activateRoute from "@/pages/activate/route";
+import * as api_account_actions_confirmRoute from "@/pages/api/account/actions/confirm/route";
+import * as api_account_actions_reactivateRoute from "@/pages/api/account/actions/reactivate/route";
+import * as api_account_actions_requestRoute from "@/pages/api/account/actions/request/route";
+import * as api_account_managedRoute from "@/pages/api/account/managed/route";
+import * as api_account_reactivateRoute from "@/pages/api/account/reactivate/route";
+import * as api_account_self_deleteRoute from "@/pages/api/account/self-delete/route";
+import * as api_account_self_delete_undoRoute from "@/pages/api/account/self-delete/undo/route";
 import * as api_structures_id_removeRoute from "@/pages/api/structures/[id]/remove/route";
 import * as api_auth_forgot_passwordRoute from "@/pages/api/auth/forgot-password/route";
 import * as api_auth_loginRoute from "@/pages/api/auth/login/route";
@@ -106,6 +113,13 @@ import * as api_budget_liquidations_id_itemsRoute from "@/pages/api/budget/liqui
 
 export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/activate", module: activateRoute },
+  { path: "/api/account/managed", module: api_account_managedRoute },
+  { path: "/api/account/actions/request", module: api_account_actions_requestRoute },
+  { path: "/api/account/actions/confirm", module: api_account_actions_confirmRoute },
+  { path: "/api/account/actions/reactivate", module: api_account_actions_reactivateRoute },
+  { path: "/api/account/self-delete", module: api_account_self_deleteRoute },
+  { path: "/api/account/self-delete/undo", module: api_account_self_delete_undoRoute },
+  { path: "/api/account/reactivate", module: api_account_reactivateRoute },
   { path: "/api/structures/:id/remove", module: api_structures_id_removeRoute },
   { path: "/api/auth/forgot-password", module: api_auth_forgot_passwordRoute },
   { path: "/api/auth/login", module: api_auth_loginRoute },

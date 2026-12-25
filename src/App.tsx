@@ -16,6 +16,7 @@ import LoginPage from "@/pages/login/page";
 import NotificationsPage from "@/pages/notifications/page";
 import LandingPage from "@/pages/page";
 import ActivateCompletePage from "@/pages/activate/complete/page";
+import ReactivateAccountPage from "@/pages/account/reactivate/page";
 import { AppLayout } from "@/portal/AppLayout";
 import { TourLauncher } from "@/portal/ui/TourOverlay";
 import { UnitaryRouteSwitch } from "@/portal/UnitaryRouteSwitch";
@@ -83,6 +84,7 @@ export default function App() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/activate/complete" element={<ActivateCompletePage />} />
+      <Route path="/account/reactivate" element={<ReactivateAccountPage />} />
       <Route path="/notifications" element={<NotificationsPage />} />
       <Route path="/dev/outbox" element={<DevOutboxPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />

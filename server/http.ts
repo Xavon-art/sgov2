@@ -74,7 +74,7 @@ async function handle(
 
   try {
     const response = await runWithRequestContext(
-      { cookieJar, requestHeaders: headers },
+      { cookieJar, requestHeaders: headers, origin: requestOrigin(req) },
       () =>
         handler(request, {
           params: Promise.resolve(req.params as Record<string, string>),

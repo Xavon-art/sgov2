@@ -76,7 +76,7 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
     if (body !== undefined) init.body = body;
     const webRequest = new Request(url.toString(), init);
     const context = { params: Promise.resolve(matched.params) } as RouteContext;
-    const response = await runWithRequestContext({ cookieJar: jar, requestHeaders: headers }, () => handler(webRequest, context as never));
+    const response = await runWithRequestContext({ cookieJar: jar, requestHeaders: headers, origin: url.origin }, () => handler(webRequest, context as never));
     return withSetCookies(response, jar);
   } catch (err) {
     console.error("[cf-api]", err);

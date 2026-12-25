@@ -102,6 +102,8 @@ function serializeCookie(cookie: PendingCookie): string {
 type RequestContext = {
   cookieJar: CookieJar;
   requestHeaders: Headers;
+  /** Absolute origin the request arrived on, e.g. https://sgov2.pages.dev. */
+  origin?: string;
 };
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -127,4 +129,37 @@ export async function headers(): Promise<Headers> {
     throw new Error("headers() was called outside a request. Check the server adapter.");
   }
   return context.requestHeaders;
+}
+
+/**
+ * The origin the current request arrived on, without a trailing slash.
+ *
+ * Emailed links must point at whichever deployment served the request. A single
+ * stale NEXT_PUBLIC_SITE_URL (for example a paused Vercel project) would
+ * otherwise send every activation and invite link to the wrong host, so the
+ * request itself wins whenever we have one.
+ */
+export function requestOrigin(): string | null {
+  const context = storage.getStore();
+  if (!context) return null;
+
+  // Prefer an explicit proxy header when present (a Cloudflare -> Netlify
+  // fallback hop sets it), then the adapter-provided origin, then plain Host.
+  const forwardedHost = context.requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = context.requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host = context.requestHeaders.get("host");
+
+  if (forwardedHost) {
+    return `${forwardedProto || protocolFor(forwardedHost)}://${forwardedHost}`.replace(/\/+$/, "");
+  }
+
+  const raw = context.origin ?? (host ? `${protocolFor(host)}://${host}` : null);
+  return raw ? raw.replace(/\/+$/, "") : null;
+}
+
+function protocolFor(host: string): string {
+  if (host.startsWith("localhost") || host.startsWith("127.0.0.1") || host.startsWith("[::1]")) {
+    return "http";
+  }
+  return "https";
 }

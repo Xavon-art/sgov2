@@ -222,6 +222,18 @@ const RPC_MESSAGES: Record<string, string> = {
   invalid_respondent:
     "Enter your name, year and section, course, department or campus, and email to continue.",
   responses_exist: "Forms with responses cannot be deleted.",
+
+  // ---- account lifecycle (20261205020000)
+  invalid_action: "Choose either deactivate or delete.",
+  invalid_code: "That code is not correct. Check the email and try again.",
+  expired_code: "That code has expired. Request a new one.",
+  already_used: "That code has already been used. Start the action again.",
+  confirmation_incomplete:
+    "Tick every confirmation before continuing. Deleting the account removes everyone under it.",
+  not_scheduled: "This account is not scheduled for deletion.",
+  undo_window_closed:
+    "The undo window has closed. Deletion can no longer be cancelled from here.",
+  invalid_token: "This reactivation link is invalid or has already been used.",
 };
 
 export function messageFor(reason?: string): string {

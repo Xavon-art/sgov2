@@ -50,7 +50,7 @@ export async function GET() {
     }
   }
 
-  const [dashboard, unitChart, notificationResult, profile] = await Promise.all([
+  const [dashboard, unitChart, notificationResult, profile, lockState] = await Promise.all([
     read<RpcResult>(
       "list_dashboard",
       { p_session_token: token },
@@ -71,6 +71,7 @@ export async function GET() {
       { ok: true, notifications: [], unreadCount: 0 },
     ),
     read<ProfileResult>("get_my_profile", { p_session_token: token }, { ok: false }),
+    read<RpcResult>("self_deletion_state", { p_session_token: token }, { ok: true, locked: false }),
   ]);
 
   const budget =
@@ -103,5 +104,6 @@ export async function GET() {
     unreadCount: notificationResult.unreadCount ?? 0,
     budget,
     appearance,
+    lock: lockState,
   });
 }
