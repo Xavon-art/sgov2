@@ -727,7 +727,7 @@ export const CouncilManagementPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-title text-[28px] leading-[36px] font-semibold text-[#0D2135]">Council Management</h1>
-          <p className="text-[13px] text-[#4A6580] mt-1">Pending account verification, council directory, LSG invitations, and role control.</p>
+          <p className="text-[13px] text-[#4A6580] mt-1">{portal.isUnitary ? "Invite central council officers, set position and module permissions, and manage accounts." : "Pending account verification, council directory, LSG invitations, and role control."}</p>
         </div>
       </div>
 
@@ -801,7 +801,7 @@ export const CouncilManagementPage: React.FC = () => {
               <thead>
                 <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
                   <th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Campus / Department location</th>
+                  <th className="py-3 px-4">{portal.isUnitary ? "Position / Permissions" : "Campus / Department location"}</th>
                   <th className="py-3 px-4">Position</th>
                   <th className="py-3 px-4">Permissions</th>
                   <th className="py-3 px-4 text-center">Status</th>
@@ -901,7 +901,7 @@ export const CouncilManagementPage: React.FC = () => {
                       <p className="text-[11px] text-[#7D8EA1]">{account.email}</p>
                     </td>
                     <td className="py-3.5 px-4 text-[#4A6580]">
-                      {account.isUnitAccount ? "LSG council" : "USG officer"}
+                      {portal.isUnitary ? "Central officer" : account.isUnitAccount ? "LSG council" : "USG officer"}
                       {account.unitName ? ` · ${account.unitName}` : ""}
                     </td>
                     <td className="py-3.5 px-4 text-center">
@@ -955,7 +955,7 @@ export const CouncilManagementPage: React.FC = () => {
               {!managedLoading && managed.length === 0 && (
                 <tr>
                   <td colSpan={4} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
-                    No accounts under you yet. Invite an LSG council to get started.
+                    {portal.isUnitary ? "No officers invited yet. Send an invitation to add one to the central council." : "No accounts under you yet. Invite an LSG council to get started."}
                   </td>
                 </tr>
               )}
@@ -998,14 +998,14 @@ export const CouncilManagementPage: React.FC = () => {
               {councils.filter((c: any) => c.type !== "usg" && activatedInviteUnitIds.has(c.id)).length === 0 && councils.some((c: any) => c.type !== "usg") && (
                 <tr>
                   <td colSpan={3} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
-                    No invited LSGs yet. Send an invitation to add one under your umbrella.
+                    {portal.isUnitary ? "No invited officers yet. Use the form above to invite one with position and permissions." : "No invited LSGs yet. Send an invitation to add one under your umbrella."}
                   </td>
                 </tr>
               )}
               {councils.every((c: any) => c.type === "usg") && (
                 <tr>
                   <td colSpan={3} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
-                    No LSG councils found under your umbrella.
+                    {portal.isUnitary ? "One unified council — no local tier." : "No LSG councils found under your umbrella."}
                   </td>
                 </tr>
               )}

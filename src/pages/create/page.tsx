@@ -17,17 +17,17 @@ const PREVIEW = [
   {
     icon: IconShield,
     title: "Create your administrator account",
-    body: "Your name, email, and role. You can invite every other officer afterwards.",
+    body: "Your name, email, and founding role. You can invite other officers afterwards.",
   },
   {
     icon: IconBuilding,
     title: "Tell us about your institution",
-    body: "University name. Campus and college fields are not needed for the USG model.",
+    body: "Institution name and optional campus or office.",
   },
   {
     icon: IconLayers,
-    title: "Organization & Units",
-    body: "Name your student organization, set its color and academic year, then declare the Local Student Governments beneath your USG.",
+    title: "Organization",
+    body: "Name your student organization and set its academic year. Any local units are added later from your org chart.",
   },
   {
     icon: IconArchive,
@@ -48,7 +48,7 @@ export default function CreateWelcomePage() {
           <br className="hidden sm:block" /> student government system.
         </>
       }
-      lede="Eight short steps. You can go back and change anything before you confirm — nothing is submitted until the very end."
+      lede="A few short steps. You can go back and change anything before you confirm — nothing is submitted until the very end."
     >
       <ol data-tour="create-step-list" className="flex flex-col">
         {PREVIEW.map((item, i) => {
