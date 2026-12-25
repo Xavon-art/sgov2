@@ -26122,7 +26122,9 @@ async function POST17(req) {
       p_campus_name: campusName,
       p_unit_type: body.unitType ?? "lsg",
       p_unit_id: targetUnitId,
-      p_position_id: null
+      p_position_id: null,
+      p_position_title: body.positionTitle?.trim() ?? "",
+      p_permissions: Array.isArray(body.permissions) ? body.permissions : []
     });
     if (!res.ok) {
       return NextResponse.json({ ok: false, message: messageFor(res.reason) }, { status: 400 });
