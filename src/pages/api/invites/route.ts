@@ -84,14 +84,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   }
 
-  let body: { email?: string; campusName?: string; unitType?: string; unitId?: string };
+  let body: {
+    email?: string;
+    campusName?: string;
+    unitType?: string;
+    unitId?: string;
+    positionTitle?: string;
+    permissions?: string[];
+  };
   try {
-    body = ((await req.json()) ?? {}) as {
-      email?: string;
-      campusName?: string;
-      unitType?: string;
-      unitId?: string;
-    };
+    body = ((await req.json()) ?? {}) as typeof body;
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
@@ -176,6 +178,8 @@ export async function POST(req: Request) {
       p_unit_type: body.unitType ?? "lsg",
       p_unit_id: targetUnitId,
       p_position_id: null,
+      p_position_title: body.positionTitle?.trim() ?? "",
+      p_permissions: Array.isArray(body.permissions) ? body.permissions : [],
     });
 
     if (!res.ok) {
