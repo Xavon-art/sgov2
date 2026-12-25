@@ -149,20 +149,27 @@ export async function GET(request: Request) {
       .filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today)
       .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
 
-    if (unitsRes.ok) {
-      const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>(
-        "list_budget_requests_filtered",
-        {
-          p_session_token: token,
-          p_period_id: period?.id ?? null,
-          p_campus: null,
-          p_unit_type: null,
-          p_unit_id: null,
-          p_status: null,
-        },
-      );
-      if (!budgetsRes.ok) {
-        return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
+    // A freshly activated organization has no budget period yet. The
+    // period-scoped RPCs answer not_found in that case; show an empty budget
+    // overview instead of blocking the whole dashboard.
+    if (unitsRes.ok || unitsRes.reason === "not_found") {
+      let budgets: BudgetRequest[] = [];
+      if (unitsRes.ok) {
+        const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>(
+          "list_budget_requests_filtered",
+          {
+            p_session_token: token,
+            p_period_id: period?.id ?? null,
+            p_campus: null,
+            p_unit_type: null,
+            p_unit_id: null,
+            p_status: null,
+          },
+        );
+        if (!budgetsRes.ok) {
+          return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
+        }
+        budgets = budgetsRes.budgets ?? [];
       }
 
       const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
@@ -181,7 +188,6 @@ export async function GET(request: Request) {
           remaining: asNumber(unit.remainingAllocation),
         };
       });
-      const budgets = budgetsRes.budgets ?? [];
       const allocated = asNumber(period?.allocatedTotal);
 
       return NextResponse.json({

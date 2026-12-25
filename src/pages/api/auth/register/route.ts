@@ -93,6 +93,7 @@ export async function POST(req: Request) {
           to: email,
           organizationName: String(created.organizationName ?? ""),
           campusName: String(created.campusName ?? ""),
+          governanceModel: typeof created.governanceModel === "string" ? created.governanceModel : null,
           token: verifyToken,
         }),
       );

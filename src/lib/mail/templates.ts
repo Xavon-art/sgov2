@@ -314,26 +314,30 @@ export function activationEmail(opts: {
   organizationName: string;
   campusName: string;
   token: string;
+  governanceModel?: string | null;
 }): BrandedMail {
   const url = `${siteUrl()}/activate?token=${opts.token}`;
   const where = opts.campusName || opts.organizationName;
+  const unitary = opts.governanceModel === "unitary";
+  const scope = unitary ? "Centralized (unitary) student council" : "Federated student government";
+  const title = unitary ? "Activate your council account" : "Activate your USG account";
 
   const html = shell({
     preheader: `Your SmartGov account for ${where} is ready to activate.`,
     body: [
       eyebrow("Almost there"),
-      heading("Activate your USG account"),
+      heading(title),
       paragraph(
-        `Your workspace for ${where} is set up. Click the button below to activate your account and open your dashboard — it signs you in as your student government's administrator.`,
+        `Your workspace for ${where} is set up. Click the button below to activate your account and open your dashboard — it signs you in as your ${unitary ? "student council" : "student government"}'s administrator.`,
       ),
       detailsPanel([
         detail("Workspace", where),
         opts.organizationName && opts.organizationName !== where
           ? detail("Organization", opts.organizationName)
           : "",
-        detail("Scope", "Federated student government"),
+        detail("Scope", scope),
       ]),
-      button(url, "Activate my USG account"),
+      button(url, unitary ? "Activate my council account" : "Activate my USG account"),
       fallbackLink(url),
       paragraph(
         "The link is unique to your registration — using it proves the address is yours. If you did not register on SmartGov, you can ignore this email.",
@@ -343,7 +347,7 @@ export function activationEmail(opts: {
   });
 
   const text = [
-    "ACTIVATE YOUR USG ACCOUNT",
+    title.toUpperCase(),
     "",
     `Your SmartGov workspace for ${where} is ready.`,
     "",
@@ -351,7 +355,7 @@ export function activationEmail(opts: {
     opts.organizationName && opts.organizationName !== where
       ? `Organization: ${opts.organizationName}`
       : "",
-    "Scope: Federated student government",
+    `Scope: ${scope}`,
     "",
     "Click or paste this into your browser to activate and open your dashboard:",
     url,
@@ -361,7 +365,7 @@ export function activationEmail(opts: {
     .filter(Boolean)
     .join("\n");
 
-  return { to: opts.to, subject: `Activate your USG account — SmartGov`, html, text };
+  return { to: opts.to, subject: `${title} — SmartGov`, html, text };
 }
 
 // ---------------------------------------------------------------- passcode
@@ -687,6 +691,112 @@ export function officerDeactivationEmail(opts: {
   return {
     to: opts.to,
     subject: `Your SmartGov access for ${opts.organizationName} has been deactivated`,
+    html,
+    text,
+  };
+}
+
+// ---------------------------------------------------------------- account action OTP
+
+export function accountActionOtpEmail(opts: {
+  to: string;
+  code: string;
+  actorName: string | null;
+  action: "deactivate" | "delete";
+  targetName: string | null;
+  targetEmail: string;
+  organizationName: string;
+  minutes: number;
+}): BrandedMail {
+  const who = opts.actorName ? opts.actorName : "USG administrator";
+  const target = opts.targetName ? `${opts.targetName} (${opts.targetEmail})` : opts.targetEmail;
+  const verb = opts.action === "delete" ? "delete" : "deactivate";
+
+  const html = shell({
+    preheader: `${opts.code} is your SmartGov confirmation code.`,
+    body: [
+      eyebrow("Account action"),
+      heading("Confirm this account change"),
+      paragraph(
+        `Hi ${who}, you asked to ${verb} ${target} for ${opts.organizationName}. Enter the code below to confirm it is really you making the change.`,
+      ),
+      codePanel(opts.code, `Expires in ${opts.minutes} minutes`),
+      paragraph(
+        opts.action === "delete"
+          ? "Deletion is permanent. Once confirmed, that account and its seat are removed. Authored records stay with the organization under your own account."
+          : "Deactivation suspends the account and keeps every record it authored. You can reactivate it later from Council Management.",
+      ),
+      paragraph(
+        "If you did not ask for this, do not enter the code. Your account may be signed in somewhere you do not control — change your password.",
+      ),
+    ].join(""),
+    footnote: "This code is personal to you. Never forward it.",
+  });
+
+  const text = [
+    "ACCOUNT ACTION CONFIRMATION",
+    "",
+    `You asked to ${verb}: ${target}`,
+    `Organization: ${opts.organizationName}`,
+    "",
+    `Your SmartGov code is: ${opts.code}`,
+    "",
+    `It expires in ${opts.minutes} minutes.`,
+    "",
+    "If you did not ask for this, do not enter the code and change your password.",
+  ].join("\n");
+
+  return { to: opts.to, subject: `${opts.code} is your SmartGov confirmation code`, html, text };
+}
+
+// ---------------------------------------------------------------- deletion undo
+
+export function accountDeletionUndoEmail(opts: {
+  to: string;
+  ownerName: string | null;
+  organizationName: string;
+  url: string;
+  undoDeadline: string;
+}): BrandedMail {
+  const who = opts.ownerName ? opts.ownerName : opts.to;
+
+  const html = shell({
+    preheader: `Undo the scheduled deletion of ${opts.organizationName}.`,
+    body: [
+      eyebrow("Deletion scheduled"),
+      heading("You can still keep your account"),
+      paragraph(
+        `Hi ${who}, the account for ${opts.organizationName} is scheduled for deletion. You asked for a way back, so here it is.`,
+      ),
+      paragraph(
+        `Press the button below to cancel the deletion and unlock every dashboard in your organization. This link works only once, and only until ${opts.undoDeadline}.`,
+      ),
+      button(opts.url, "Reactivate account"),
+      fallbackLink(opts.url),
+      paragraph(
+        "If you did not ask to undo this, you can ignore this email. The scheduled deletion will continue as planned.",
+      ),
+      signOff(),
+    ].join(""),
+    footnote: "You are receiving this because a USG account requested an undo link.",
+  });
+
+  const text = [
+    "UNDO SCHEDULED DELETION",
+    "",
+    `Hi ${who},`,
+    "",
+    `The account for ${opts.organizationName} is scheduled for deletion.`,
+    `Open this link to cancel the deletion and unlock every dashboard: ${opts.url}`,
+    "",
+    `This link works once and expires at ${opts.undoDeadline}.`,
+    "",
+    "If this was not you, ignore this email and the deletion will continue.",
+  ].join("\n");
+
+  return {
+    to: opts.to,
+    subject: `Keep your SmartGov account for ${opts.organizationName}`,
     html,
     text,
   };
