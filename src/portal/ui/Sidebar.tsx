@@ -80,8 +80,12 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
   const { isUsg, isUnitary, scopeLabel, roleBadge } = useScope();
   const { unreadCount, user } = useAuth();
-  const adminLinks = ADMIN_LINKS.filter(
-    (item) => !(isUnitary && item.to === "/app/admin/councils"),
+  // Unitary founding admins need Council Management too: it hosts the officer
+  // invite form (position + permissions) and the pending invite directory.
+  const adminLinks = ADMIN_LINKS.map((item) =>
+    isUnitary && item.to === "/app/admin/councils"
+      ? { ...item, label: "Officers & Invites" }
+      : item,
   );
 
   const navContent = (
