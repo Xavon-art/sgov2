@@ -216,9 +216,11 @@ export const GovernmentStructurePage: React.FC = () => {
   // Keep latest loaders in refs so effects don't re-run in a loop when
   // context callbacks (pushToast/navigate) change identity.
   const loadDetailRef = useRef(loadDetail);
-  loadDetailRef.current = loadDetail;
   const loadListRef = useRef(loadList);
-  loadListRef.current = loadList;
+  useEffect(() => {
+    loadDetailRef.current = loadDetail;
+    loadListRef.current = loadList;
+  }, [loadDetail, loadList]);
 
   // Editor initialization is deliberately separate from background refresh:
   // reloading a draft on a tick/signal would discard unsaved edits.

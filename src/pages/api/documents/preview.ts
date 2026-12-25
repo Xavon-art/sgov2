@@ -44,7 +44,7 @@ export async function GET(request: Request) {
     if (!sb) return new Response("Storage unavailable.", { status: 500 });
 
     // Try exact key first (storagePath), then fallback to searching by filename suffix.
-    let objectPath = id;
+    const objectPath = id;
     let data: Blob | null = null;
     let err: any = null;
 

@@ -49887,7 +49887,7 @@ async function GET32(request) {
     if (!key) return new Response("Missing id.", { status: 400 });
     const sb = getSupabase();
     if (!sb) return new Response("Storage unavailable.", { status: 500 });
-    let objectPath = id;
+    const objectPath = id;
     let data = null;
     let err = null;
     if (objectPath) {

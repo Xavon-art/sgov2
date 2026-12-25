@@ -1,4 +1,4 @@
-import { defineConfig } from "eslint/config";
+﻿import { defineConfig } from "eslint/config";
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
@@ -19,6 +19,7 @@ export default defineConfig([
       "probe_owner.js",
       "dbg-upload.mjs",
       "scripts/**/*.mjs",
+      "functions/**",
       "server/routes.generated.ts",
     ],
   },
@@ -47,3 +48,5 @@ export default defineConfig([
     },
   },
 ]);
+
+
