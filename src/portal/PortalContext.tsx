@@ -54,6 +54,7 @@ const EMPTY_PERMISSIONS: PortalPermissions = {
   createDraft: false,
   submitFinal: false,
   requestBudgetRelease: false,
+  moduleGrants: [],
 };
 
 const EMPTY_SNAPSHOT: PortalSnapshot = {
@@ -100,7 +101,7 @@ const EMPTY_SNAPSHOT: PortalSnapshot = {
   notifications: [],
   unreadCount: 0,
   featuredSummary: null,
-  permissions: EMPTY_PERMISSIONS,
+  permissions: { ...EMPTY_PERMISSIONS, moduleGrants: [] },
   isUsg: false,
   isUnitary: false,
   governanceModel: "",
@@ -110,6 +111,7 @@ const EMPTY_SNAPSHOT: PortalSnapshot = {
   scopeLabel: "",
   roleBadge: "",
   serverNow: EMPTY_NOW,
+  lock: null,
 };
 
 const PortalContext = createContext<PortalContextValue | null>(null);
@@ -438,6 +440,7 @@ export function useScope() {
   return {
     councils: portal.councils,
     isUsg: portal.isUsg,
+    isAdmin: portal.isAdmin,
     isUnitary: portal.isUnitary,
     governanceModel: portal.governanceModel,
     accountKind: portal.accountKind,

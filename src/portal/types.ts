@@ -29,6 +29,20 @@ export interface Council {
   email?: string;
 }
 
+/**
+ * The whole-organization lock shown while a USG account deletion is counting
+ * down. Everyone in the organization sees the countdown; only the owner can
+ * request the emailed undo link.
+ */
+export interface AccountLock {
+  organizationName: string;
+  requestedAt: string;
+  scheduledFor: string;
+  undoDeadline: string;
+  canUndo: boolean;
+  isOwner: boolean;
+}
+
 export interface PublicUser {
   id: string;
   councilId: string;
@@ -175,4 +189,6 @@ export interface PortalPermissions {
   createDraft: boolean;
   submitFinal: boolean;
   requestBudgetRelease: boolean;
+  /** Raw module grants for permission-scoped central officers. */
+  moduleGrants: string[];
 }

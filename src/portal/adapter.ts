@@ -414,6 +414,7 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     createDraft: canRead("submissions") || (!scopedCentral && isUsg),
     submitFinal: canWrite("submissions") || !scopedCentral,
     requestBudgetRelease: canRead("budget") || (!scopedCentral && isUsg),
+    moduleGrants: scopedCentral ? granted : [],
   };
 
   const lockRaw = record(payload.lock);

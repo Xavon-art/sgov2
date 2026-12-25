@@ -78,7 +78,7 @@ export const SmartGovCrest: React.FC<{ className?: string }> = ({
 );
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
-  const { isUsg, isUnitary, scopeLabel, roleBadge } = useScope();
+  const { isUsg, isUnitary, isAdmin, scopeLabel, roleBadge, can } = useScope();
   const { unreadCount, user } = useAuth();
   // Unitary founding admins need Council Management too: it hosts the officer
   // invite form (position + permissions) and the pending invite directory.
@@ -87,6 +87,28 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       ? { ...item, label: "Officers & Invites" }
       : item,
   );
+
+  // Invited central officers share the same workspace but only see modules
+  // granted on their invitation (None / Read / Read-Write).
+  const scopedCentral = isUnitary && isUsg && !isAdmin;
+  const moduleGrants = can.moduleGrants ?? [];
+  const hasModule = (...modules: string[]) =>
+    !scopedCentral ||
+    modules.some((m) => moduleGrants.includes(m + ".read") || moduleGrants.includes(m + ".write"));
+  const visibleNav = PRIMARY_LINKS.filter((item) => {
+    if (!scopedCentral) return true;
+    if (item.to.startsWith("/app/budget")) return hasModule("budget");
+    if (["/app/government-structure", "/app/reports"].includes(item.to)) return hasModule("org");
+    if (
+      ["/app/submissions", "/app/requirements", "/app/verification", "/app/status-tracking", "/app/surveys", "/app/events"].includes(item.to)
+    ) return hasModule("submissions");
+    return true;
+  });
+  const visibleAdmin = adminLinks.filter((item) => {
+    if (!scopedCentral) return true;
+    if (item.to === "/app/admin/councils") return hasModule("org") || can.manageUsers;
+    return hasModule("org");
+  });
 
   const navContent = (
     <aside className="w-60 h-full bg-[var(--color-canvas-sunk)] hairline-r flex flex-col justify-between overflow-y-auto">
@@ -127,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
         </div>
 
         <nav className="px-2.5 py-3 flex flex-col gap-0.5" aria-label="Main navigation">
-          {PRIMARY_LINKS.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -161,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                   Administration
                 </span>
               </div>
-              {adminLinks.map((item) => {
+              {visibleAdmin.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
