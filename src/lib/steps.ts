@@ -73,14 +73,11 @@ export function stepIndex(id: string) {
 /**
  * The steps that exist under one governance model only.
  *
- * A unitary organization has no local tier, so it is never asked to declare
- * one. The record stays in STEPS so the federated flow keeps the ordinals the
- * rest of the wizard is written against, and everything that counts, links, or
- * steps through the list filters on this instead of special-casing the id.
+ * Every form step now applies to both models: the `units` step (id retained for
+ * historical reasons) only asks for the organization name, description, and
+ * charter year, while local LSG units are added later from the org chart.
  */
-const MODEL_SCOPED: Partial<Record<StepId, readonly GovernanceModel[]>> = {
-  units: ["federated"],
-};
+const MODEL_SCOPED: Partial<Record<StepId, readonly GovernanceModel[]>> = {};
 
 export function stepAppliesTo(id: StepId, model: GovernanceModel | null) {
   const models = MODEL_SCOPED[id];

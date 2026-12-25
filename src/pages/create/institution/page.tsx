@@ -67,14 +67,12 @@ export default function InstitutionPage() {
         <div className="flex items-start gap-3 rounded-xl border border-line-strong/80 bg-canvas/60 px-4 py-3.5">
           <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-brass" />
           <p className="text-[0.8125rem] leading-relaxed text-muted">
-            You are registering the University Student Government, which sits above
-            every local council. Add the colleges and satellite campuses from your
-            org chart once setup is done, then invite a council officer into each
-            one.
+            {draft.model === "federated"
+              ? "You are registering the University Student Government, which sits above every local council. Add the colleges and satellite campuses from your org chart once setup is done, then invite a council officer into each one."
+              : "You are registering one unified student council for the whole institution. Officers, permissions, and approvals all live in this single workspace — colleges and departments can be described in your org chart later without creating a separate tier."}
           </p>
         </div>
       </div>
     </StepShell>
   );
 }
-
