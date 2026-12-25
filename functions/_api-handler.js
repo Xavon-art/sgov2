@@ -24698,20 +24698,23 @@ function surveyInviteEmail(opts) {
 function activationEmail(opts) {
   const url2 = `${siteUrl()}/activate?token=${opts.token}`;
   const where = opts.campusName || opts.organizationName;
+  const unitary = opts.governanceModel === "unitary";
+  const scope = unitary ? "Centralized (unitary) student council" : "Federated student government";
+  const title = unitary ? "Activate your council account" : "Activate your USG account";
   const html = shell({
     preheader: `Your SmartGov account for ${where} is ready to activate.`,
     body: [
       eyebrow("Almost there"),
-      heading("Activate your USG account"),
+      heading(title),
       paragraph(
-        `Your workspace for ${where} is set up. Click the button below to activate your account and open your dashboard \u2014 it signs you in as your student government's administrator.`
+        `Your workspace for ${where} is set up. Click the button below to activate your account and open your dashboard \u2014 it signs you in as your ${unitary ? "student council" : "student government"}'s administrator.`
       ),
       detailsPanel([
         detail("Workspace", where),
         opts.organizationName && opts.organizationName !== where ? detail("Organization", opts.organizationName) : "",
-        detail("Scope", "Federated student government")
+        detail("Scope", scope)
       ]),
-      button(url2, "Activate my USG account"),
+      button(url2, unitary ? "Activate my council account" : "Activate my USG account"),
       fallbackLink(url2),
       paragraph(
         "The link is unique to your registration \u2014 using it proves the address is yours. If you did not register on SmartGov, you can ignore this email."
@@ -24720,20 +24723,20 @@ function activationEmail(opts) {
     footnote: "This link activates your account and opens your dashboard."
   });
   const text = [
-    "ACTIVATE YOUR USG ACCOUNT",
+    title.toUpperCase(),
     "",
     `Your SmartGov workspace for ${where} is ready.`,
     "",
     `Workspace: ${where}`,
     opts.organizationName && opts.organizationName !== where ? `Organization: ${opts.organizationName}` : "",
-    "Scope: Federated student government",
+    `Scope: ${scope}`,
     "",
     "Click or paste this into your browser to activate and open your dashboard:",
     url2,
     "",
     "If you did not register on SmartGov, ignore this email."
   ].filter(Boolean).join("\n");
-  return { to: opts.to, subject: `Activate your USG account \u2014 SmartGov`, html, text };
+  return { to: opts.to, subject: `${title} \u2014 SmartGov`, html, text };
 }
 function otpEmail(opts) {
   const html = shell({
@@ -25524,6 +25527,7 @@ async function POST10(req) {
           to: email3,
           organizationName: String(created.organizationName ?? ""),
           campusName: String(created.campusName ?? ""),
+          governanceModel: typeof created.governanceModel === "string" ? created.governanceModel : null,
           token: verifyToken
         })
       );
@@ -50372,20 +50376,24 @@ async function GET36(request) {
     const unreadCount = notificationsRes.ok ? asNumber2(notificationsRes.count) : 0;
     const today = todayStart2();
     const upcoming = events.filter((event) => !isCancelled2(event)).filter((event) => /* @__PURE__ */ new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= today).sort((a, b) => a.eventDate.localeCompare(b.eventDate));
-    if (unitsRes.ok) {
-      const budgetsRes = await callRpc(
-        "list_budget_requests_filtered",
-        {
-          p_session_token: token,
-          p_period_id: period?.id ?? null,
-          p_campus: null,
-          p_unit_type: null,
-          p_unit_id: null,
-          p_status: null
+    if (unitsRes.ok || unitsRes.reason === "not_found") {
+      let budgets2 = [];
+      if (unitsRes.ok) {
+        const budgetsRes = await callRpc(
+          "list_budget_requests_filtered",
+          {
+            p_session_token: token,
+            p_period_id: period?.id ?? null,
+            p_campus: null,
+            p_unit_type: null,
+            p_unit_id: null,
+            p_status: null
+          }
+        );
+        if (!budgetsRes.ok) {
+          return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
         }
-      );
-      if (!budgetsRes.ok) {
-        return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
+        budgets2 = budgetsRes.budgets ?? [];
       }
       const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
       const councils = units.map((unit) => {
@@ -50403,7 +50411,6 @@ async function GET36(request) {
           remaining: asNumber2(unit.remainingAllocation)
         };
       });
-      const budgets2 = budgetsRes.budgets ?? [];
       const allocated2 = asNumber2(period?.allocatedTotal);
       return NextResponse.json({
         ok: true,
