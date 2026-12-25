@@ -35,7 +35,7 @@ function Row({
           mono && "font-mono text-[0.8125rem]",
         )}
       >
-        <span className="text-right">{value || "â€”"}</span>
+        <span className="text-right">{value || "—"}</span>
         {editHref ? <EditLink href={editHref} label={label} /> : null}
       </dd>
     </div>
@@ -75,7 +75,7 @@ export default function ReviewPage() {
       step="review"
       tone="bare"
       title="Review your charter"
-      lede="Nothing has been submitted yet. Check every line â€” you can jump back to any step to change something."
+      lede="Nothing has been submitted yet. Check every line — you can jump back to any step to change something."
     >
       <article data-tour="review-charter" className="grain relative overflow-hidden rounded-2xl border border-line-strong/80 bg-paper/85 p-6 shadow-seal backdrop-blur-xl sm:p-9">
         <div aria-hidden className="hairline-grid absolute inset-0 opacity-40" />
@@ -96,7 +96,7 @@ export default function ReviewPage() {
               {inst.universityName}
             </p>
             <p className="mt-3 font-mono text-[0.75rem] tracking-[0.12em] text-brass-deep">
-              {charter ?? "SGV-â€”â€”â€”â€”â€”â€”â€”"}
+              {charter ?? "SGV-———————"}
             </p>
           </div>
         </header>
@@ -145,7 +145,7 @@ export default function ReviewPage() {
                 <Row label="Email" value={account.email} editHref={STEPS[2].path} />
                 <Row
                   label="Role"
-                  value={ROLE_LABELS[account.role as MemberRole] ?? "â€”"}
+                  value={ROLE_LABELS[account.role as MemberRole] ?? "—"}
                   editHref={STEPS[2].path}
                 />
               </dl>

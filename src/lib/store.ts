@@ -36,7 +36,7 @@ export type InstitutionDraft = {
 };
 
 /**
- * The organization is not a separate step or a separate object any more â€” there
+ * The organization is not a separate step or a separate object any more — there
  * is no Org screen to go back to. Its three remaining fields sit at the root of
  * the draft and are edited on the Units step, beside the councils they describe.
  */
@@ -126,7 +126,7 @@ type Store = OrgDraft & {
   // Verification step.
   //
   // The verification page is also reachable from a failed sign-in, so it cannot
-  // treat "no organization yet" as "go create one" â€” that would mint a second
+  // treat "no organization yet" as "go create one" — that would mint a second
   // organization for a person who had simply followed a link. This flag is the
   // explicit permission to write, and it is cleared as soon as it is used.
   confirmIntent: boolean;
@@ -245,8 +245,8 @@ export function validateStep(id: string, state: OrgDraft): string[] {
       errors.push("Enter your organization's name.");
     if (organizationDescription.trim().length < 12)
       errors.push("Add a short description (at least 12 characters).");
-    if (!/^\d{4}\s*[â€“â€”-]\s*\d{4}$/.test(academicYear.trim()))
-      errors.push("Academic year must look like 2026 â€“ 2027.");
+    if (!/^\d{4}\s*[–—-]\s*\d{4}$/.test(academicYear.trim()))
+      errors.push("Academic year must look like 2026 – 2027.");
   }
 
   return errors;

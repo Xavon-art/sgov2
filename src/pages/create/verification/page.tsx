@@ -108,7 +108,7 @@ export default function VerificationPage() {
 
   async function resend() {
     setError(null);
-    setNotice("Sending a fresh activation emailâ€¦");
+    setNotice("Sending a fresh activation email…");
     setBusy(true);
     try {
       const res = await fetch("/api/auth/resend-owner-code", {
@@ -128,7 +128,7 @@ export default function VerificationPage() {
       // Only a genuinely sent email clears the failure state. A denied resend
       // (cooldown/duplicate) must keep the direct activation rescue visible.
       if (data.code === "resend_denied") {
-        setNotice(data.message ?? "A fresh activation email is already on its way â€” check your inbox.");
+        setNotice(data.message ?? "A fresh activation email is already on its way — check your inbox.");
         return;
       }
 
@@ -182,10 +182,10 @@ export default function VerificationPage() {
           : phase === "failed"
             ? "Nothing was activated. You can go back and try again."
             : phase === "no-registration"
-              ? "Your registration exists, but this browser does not hold it. If the email is still in your inbox, click its button â€” it works from any browser."
+              ? "Your registration exists, but this browser does not hold it. If the email is still in your inbox, click its button — it works from any browser."
                 : mailFailed
                   ? `Your registration was saved, but the activation email could not be delivered to ${ownerVerify ? maskEmail(ownerVerify.email) : "your email"}. Use the activation button below or fix the mail settings and try again.`
-                  : `We emailed an activation link to ${ownerVerify ? maskEmail(ownerVerify.email) : "your email"}. Click â€œActivate my accountâ€ and you'll land on your dashboard.`
+                  : `We emailed an activation link to ${ownerVerify ? maskEmail(ownerVerify.email) : "your email"}. Click “Activate my account” and you'll land on your dashboard.`
       }
     >
       {submitting ? (
@@ -209,7 +209,7 @@ export default function VerificationPage() {
       ) : phase === "no-registration" ? (
         <div className="mx-auto flex max-w-md flex-col items-center gap-5">
           <p className="rounded-xl border border-line bg-paper/70 px-4 py-3.5 text-left text-[0.8125rem] leading-relaxed text-muted">
-            To resend it, sign back in on the tab where you started the setup â€”
+            To resend it, sign back in on the tab where you started the setup —
             that tab can send a new email. Re-running setup would create a
             second organization, so we do not offer it.
           </p>
@@ -268,7 +268,7 @@ export default function VerificationPage() {
               </a>
               <p>
                 This is the same one-time link the email would have carried. After
-                mail is fixed, â€œSend the email againâ€ delivers the normal email too.
+                mail is fixed, “Send the email again” delivers the normal email too.
               </p>
             </div>
           ) : null}
@@ -276,13 +276,13 @@ export default function VerificationPage() {
           {mailFailed ? (
             <p className="rounded-xl border border-[#dcc3b9] bg-[#faf1ec] px-4 py-3.5 text-[0.8125rem] leading-relaxed text-[#8e3b26]">
               Use the red activation button above to enter your dashboard now. Once
-              mail is working, â€œSend the email againâ€ will also deliver the normal
+              mail is working, “Send the email again” will also deliver the normal
               email to your inbox.
             </p>
           ) : (
             <p className="rounded-xl border border-brass/35 bg-brass-soft/20 px-4 py-3.5 text-[0.8125rem] leading-relaxed text-ink-soft">
               Open the email and tap{" "}
-              <span className="font-semibold text-ink">â€œActivate my accountâ€</span> â€”
+              <span className="font-semibold text-ink">“Activate my account”</span> —
               it opens your dashboard right away. If you cannot see it, check spam.
             </p>
           )}
