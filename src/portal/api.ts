@@ -49,12 +49,16 @@ export const api = {
         createdAt: string;
         activatedAt: string | null;
         expiresAt: string;
+        positionTitle?: string;
+        permissions?: string[];
       }> }>("/api/invites"),
     create: (payload: {
       email: string;
       campusName: string;
       unitType?: string;
       unitId?: string;
+      positionTitle?: string;
+      permissions?: string[];
     }) =>
       request<{ ok: boolean; delivered: boolean; email: string; message?: string }>(
         "/api/invites",
@@ -66,6 +70,8 @@ export const api = {
             campusName: payload.campusName,
             unitType: payload.unitType ?? "lsg",
             unitId: payload.unitId ?? undefined,
+            positionTitle: payload.positionTitle,
+            permissions: payload.permissions,
           }),
         },
       ),

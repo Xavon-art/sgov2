@@ -1,4 +1,5 @@
 import type {
+  AccountLock,
   Announcement,
   Budget,
   BudgetPool,
@@ -31,6 +32,7 @@ type SessionPayload = {
   serverNow?: string;
   governanceModel?: string;
   accountKind?: string;
+  lock?: Json;
 };
 
 export type PortalSnapshot = {
@@ -57,6 +59,7 @@ export type PortalSnapshot = {
   scopeLabel: string;
   roleBadge: string;
   serverNow: string;
+  lock: AccountLock | null;
 };
 
 function record(value: unknown): Json {
@@ -388,22 +391,43 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
 
   const granted = Array.isArray(role.permissions) ? role.permissions.map(String) : [];
   const canInvite = Boolean(role.canInvite) || granted.includes("can_invite");
+  // Owner and federated USG accounts keep full access. A centralized invited
+  // officer works in the same workspace, but every module is gated by the
+  // None/Read/Read-Write grants stored with their invitation.
+  const scopedCentral = isUnitary && isUsg && !isAdmin;
+  const canRead = (module: string) =>
+    !scopedCentral || granted.includes(module + ".read") || granted.includes(module + ".write");
+  const canWrite = (module: string) => !scopedCentral || granted.includes(module + ".write");
+  const anyAccess = canRead("budget") || canRead("submissions") || canRead("org") || canRead("settings");
 
   const permissions: PortalPermissions = {
-    reviewSubmissions: isUsg,
-    bulkReview: isUsg,
-    allocateBudget: isUsg,
-    approveReleases: isUsg,
-    reviewBudgetReleases: isUsg,
-    flagOverdueLiquidation: isUsg,
-    manageUsers: isUsg && (isAdmin || canInvite),
-    broadcastAnnouncement: isUsg && isAdmin,
-    exportUniversityReport: isUsg,
-    viewAdminPages: isUsg,
-    createDraft: isUsg,
-    submitFinal: true,
-    requestBudgetRelease: true,
+    reviewSubmissions: canWrite("submissions"),
+    bulkReview: canWrite("submissions"),
+    allocateBudget: canWrite("budget"),
+    approveReleases: canWrite("budget"),
+    reviewBudgetReleases: canWrite("budget"),
+    flagOverdueLiquidation: canWrite("budget"),
+    manageUsers: isAdmin || (scopedCentral ? canWrite("org") || canInvite : canInvite),
+    broadcastAnnouncement: isAdmin || (scopedCentral && canWrite("org")),
+    exportUniversityReport: canRead("org") || (!scopedCentral && isUsg),
+    viewAdminPages: isAdmin || (scopedCentral ? anyAccess : isUsg),
+    createDraft: canRead("submissions") || (!scopedCentral && isUsg),
+    submitFinal: canWrite("submissions") || !scopedCentral,
+    requestBudgetRelease: canRead("budget") || (!scopedCentral && isUsg),
   };
+
+  const lockRaw = record(payload.lock);
+  const lock: AccountLock | null =
+    lockRaw.locked === true && typeof lockRaw.scheduledFor === "string"
+      ? {
+          organizationName: text(lockRaw.organizationName, "your organization"),
+          requestedAt: text(lockRaw.requestedAt, now),
+          scheduledFor: text(lockRaw.scheduledFor),
+          undoDeadline: text(lockRaw.undoDeadline),
+          canUndo: Boolean(lockRaw.canUndo),
+          isOwner: Boolean(lockRaw.isOwner),
+        }
+      : null;
 
   return {
     user,
@@ -427,7 +451,8 @@ export function buildPortalSnapshot(payload: SessionPayload): PortalSnapshot {
     isAdmin,
     ownCouncilId,
     scopeLabel: isUsg ? `${university} · ${campus}` : (unitName || campus),
-    roleBadge: isUnitary ? "Central Officer" : isUsg ? "USG Admin" : "LSG Officer",
+    roleBadge: isUnitary ? (isAdmin ? "Faculty Adviser" : text(role.positionTitle, "Central Officer")) : isUsg ? "USG Admin" : "LSG Officer",
     serverNow: now,
+    lock,
   };
 }

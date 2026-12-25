@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { create } from "zustand";
 import { type DraftUnit } from "@/lib/units";
@@ -36,7 +36,7 @@ export type InstitutionDraft = {
 };
 
 /**
- * The organization is not a separate step or a separate object any more — there
+ * The organization is not a separate step or a separate object any more â€” there
  * is no Org screen to go back to. Its three remaining fields sit at the root of
  * the draft and are edited on the Units step, beside the councils they describe.
  */
@@ -89,7 +89,8 @@ export const ROLE_HINTS: Record<MemberRole, string> = {
 
 export function rolesForModel(model: GovernanceModel | null): MemberRole[] {
   if (model === "federated") return ["usg_officer", "lsg_officer", "advisor"];
-  if (model === "unitary") return ["council_officer", "advisor"];
+  // Unitary/Centralized founder is the Faculty Advisor (full admin of the council).
+  if (model === "unitary") return ["advisor"];
   return [];
 }
 
@@ -107,7 +108,8 @@ export function effectiveRole(
   role: MemberRole | "",
 ): MemberRole | "" {
   if (model === "federated") return "usg_officer";
-  if (model === "unitary") return role || "council_officer";
+  // Unitary founder is always the Faculty Advisor.
+  if (model === "unitary") return "advisor";
   return role;
 }
 
@@ -124,7 +126,7 @@ type Store = OrgDraft & {
   // Verification step.
   //
   // The verification page is also reachable from a failed sign-in, so it cannot
-  // treat "no organization yet" as "go create one" — that would mint a second
+  // treat "no organization yet" as "go create one" â€” that would mint a second
   // organization for a person who had simply followed a link. This flag is the
   // explicit permission to write, and it is cleared as soon as it is used.
   confirmIntent: boolean;
@@ -171,19 +173,13 @@ export const useOrgDraft = create<Store>()((set) => ({
   setModel: (model) =>
     set((state) => ({
       model,
-      // Federated is USG-only, so the role is settled here rather than
-      // asked. Unitary keeps the picker and defaults to its founding role.
-      account: {
-        ...state.account,
-        role:
-          model === "federated"
-            ? "usg_officer"
-            : model === "unitary"
-              ? rolesForModel(model).includes(state.account.role as MemberRole)
-                ? state.account.role
-                : "council_officer"
-              : "",
-      },
+      // Federated is USG-only. Unitary founder is always the Faculty Advisor (admin).
+      account:
+        model === "federated"
+          ? { ...state.account, role: "usg_officer" }
+          : model === "unitary"
+            ? { ...state.account, role: "advisor" }
+            : { ...state.account, role: "" },
     })),
   patchAccount: (patch) =>
     set((state) => ({ account: { ...state.account, ...patch } })),
@@ -249,9 +245,12 @@ export function validateStep(id: string, state: OrgDraft): string[] {
       errors.push("Enter your organization's name.");
     if (organizationDescription.trim().length < 12)
       errors.push("Add a short description (at least 12 characters).");
-    if (!/^\d{4}\s*[–—-]\s*\d{4}$/.test(academicYear.trim()))
-      errors.push("Academic year must look like 2026 – 2027.");
+    if (!/^\d{4}\s*[â€“â€”-]\s*\d{4}$/.test(academicYear.trim()))
+      errors.push("Academic year must look like 2026 â€“ 2027.");
   }
 
   return errors;
 }
+
+
+

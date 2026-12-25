@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   Copy,
   FileText,
   Megaphone,
+  Power,
   RotateCcw,
+  Trash2,
   UserPlus,
+  UserX,
 } from "lucide-react";
 import { useAuth, usePortal, useScope } from "../PortalContext";
 import type { AlertSettings, AuditLogEntry, ComplianceRow } from "../sourceDomain";
 import { api } from "../api";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SummaryStrip } from "../components/ui/SummaryStrip";
+import { UnitaryInviteForm } from "../components/UnitaryInviteForm";
+import {
+  AccountActionDialog,
+  SelfDeleteDialog,
+  type ManagedAccount,
+} from "../components/AccountLifecycleDialogs";
 
 function formatPhp(n: number): string {
   return `₱${n.toLocaleString("en-PH")}`;
@@ -525,10 +535,71 @@ export const AlertsPage: React.FC = () => {
 
 // ==================== 3. COUNCIL MANAGEMENT ====================
 export const CouncilManagementPage: React.FC = () => {
-  const { pushToast } = useAuth();
+  const { pushToast, triggerRefresh } = useAuth();
   const portal = usePortal();
 
   const councils = portal.councils;
+
+  // ===== Accounts under the USG =====
+  const [managed, setManaged] = useState<ManagedAccount[]>([]);
+  const [managedLoading, setManagedLoading] = useState(false);
+  const [actionTarget, setActionTarget] = useState<{
+    account: ManagedAccount;
+    action: "deactivate" | "delete";
+  } | null>(null);
+  const [selfDeleteOpen, setSelfDeleteOpen] = useState(false);
+  const [reactivatingId, setReactivatingId] = useState<string | null>(null);
+
+  const loadManaged = useCallback(async () => {
+    setManagedLoading(true);
+    try {
+      const res = await fetch("/api/account/managed", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) setManaged((data.accounts ?? []) as ManagedAccount[]);
+    } catch {
+      // The list simply stays as it was; the poll retries.
+    } finally {
+      setManagedLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadManaged();
+  }, [loadManaged, portal.pollTick]);
+
+  const handleReactivateAccount = async (account: ManagedAccount) => {
+    if (
+      !window.confirm(
+        `Reactivate ${account.displayName || account.email}? They will be able to sign in again.`,
+      )
+    ) {
+      return;
+    }
+    setReactivatingId(account.id);
+    try {
+      const res = await fetch("/api/account/actions/reactivate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetId: account.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message ?? "Could not reactivate that account.");
+      }
+      pushToast("Account reactivated", data.message ?? "The account is active again.", "success");
+      void loadManaged();
+      void loadInvites();
+      triggerRefresh();
+    } catch (err) {
+      pushToast(
+        "Reactivate failed",
+        err instanceof Error ? err.message : "Unable to reactivate that account.",
+        "error",
+      );
+    } finally {
+      setReactivatingId(null);
+    }
+  };
 
   // ===== Invite LSG state =====
   type InviteRow = {
@@ -542,6 +613,8 @@ export const CouncilManagementPage: React.FC = () => {
     createdAt: string;
     activatedAt: string | null;
     expiresAt: string;
+    positionTitle?: string;
+    permissions?: string[];
   };
 
   const [invites, setInvites] = useState<InviteRow[]>([]);
@@ -586,8 +659,8 @@ export const CouncilManagementPage: React.FC = () => {
 
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !campusName.trim()) {
-      pushToast("Missing fields", "Please enter both email and campus/location.", "error");
+    if (!email.trim() || (!portal.isUnitary && !campusName.trim())) {
+      pushToast("Missing fields", portal.isUnitary ? "Please enter an email." : "Please enter both email and campus/location.", "error");
       return;
     }
     setInviting(true);
@@ -595,7 +668,7 @@ export const CouncilManagementPage: React.FC = () => {
       const res = await api.invites.create({
         email: email.trim(),
         campusName: campusName.trim(),
-        unitType: "lsg",
+        unitType: portal.isUnitary ? "council" : "lsg",
       });
 
       if (res.ok) {
@@ -663,50 +736,54 @@ export const CouncilManagementPage: React.FC = () => {
         <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
           <div className="flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-[#16324F]" />
-            <h2 className="text-[15px] font-semibold text-[#0D2135]">Invite LSG Council</h2>
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">{portal.isUnitary ? "Invite Central Council Officers" : "Invite LSG Council"}</h2>
           </div>
           <div className="text-[12px] font-semibold text-[#4A6580]">
             {pendingInvites.length} pending
           </div>
         </div>
         <div className="px-5 py-4">
-          <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
-            <div className="col-span-1 sm:col-span-2 lg:col-span-2">
-              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-                Email address
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="officer@campus.edu"
-                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
-                disabled={inviting}
-              />
-            </div>
-            <div className="col-span-1 sm:col-span-2 lg:col-span-1">
-              <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
-                Campus / Department location
-              </label>
-              <input
-                type="text"
-                value={campusName}
-                onChange={(e) => setCampusName(e.target.value)}
-                placeholder="e.g. Sumacab Campus"
-                className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
-                disabled={inviting}
-              />
-            </div>
-            <div className="col-span-1 sm:col-span-1 lg:col-span-1">
-              <button
-                type="submit"
-                disabled={inviting}
-                className="w-full px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {inviting ? "Sending…" : "Send Invitation"}
-              </button>
-            </div>
-          </form>
+          {portal.isUnitary ? (
+            <UnitaryInviteForm onInvited={() => { void loadInvites(); }} pushToast={pushToast} />
+          ) : (
+            <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
+              <div className="col-span-1 sm:col-span-2 lg:col-span-2">
+                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                  Email address
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="officer@campus.edu"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
+                  disabled={inviting}
+                />
+              </div>
+              <div className="col-span-1 sm:col-span-2 lg:col-span-1">
+                <label className="block text-[12px] font-semibold text-[#0D2135] mb-1">
+                  Campus / Department location
+                </label>
+                <input
+                  type="text"
+                  value={campusName}
+                  onChange={(e) => setCampusName(e.target.value)}
+                  placeholder="e.g. Sumacab Campus"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FAFAF7] hairline-border text-[13px] disabled:opacity-50"
+                  disabled={inviting}
+                />
+              </div>
+              <div className="col-span-1 sm:col-span-1 lg:col-span-1">
+                <button
+                  type="submit"
+                  disabled={inviting}
+                  className="w-full px-4 py-2 rounded-[8px] bg-[#16324F] text-white text-[12px] font-semibold hover:bg-[#0D2135] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {inviting ? "Sending…" : "Send Invitation"}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </section>
 
@@ -725,6 +802,8 @@ export const CouncilManagementPage: React.FC = () => {
                 <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Campus / Department location</th>
+                  <th className="py-3 px-4">Position</th>
+                  <th className="py-3 px-4">Permissions</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-center">Created</th>
                   <th className="py-3 px-4 text-center">Expires</th>
@@ -738,7 +817,9 @@ export const CouncilManagementPage: React.FC = () => {
                       <p className="font-medium text-[#0D2135]">{invite.email}</p>
                       <p className="text-[11px] text-[#7D8EA1]">Invited by {invite.invitedBy}</p>
                     </td>
-                    <td className="py-3.5 px-4 text-[#4A6580]">{invite.campusName}</td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">{invite.campusName || "Central"}</td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">{invite.positionTitle || "-"}</td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">{Array.isArray(invite.permissions) && invite.permissions.length ? invite.permissions.join(", ") : "None"}</td>
                     <td className="py-3.5 px-4 text-center">
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${invite.status.toLowerCase() === "activated" ? "bg-[#EAF2EC] text-[#4F7A5A]" : "bg-[#F4F2EA] text-[#16324F]"}`}>
                         {invite.status.charAt(0).toUpperCase() + invite.status.slice(1)}
@@ -787,6 +868,106 @@ export const CouncilManagementPage: React.FC = () => {
         </section>
       )}
 
+      {/* ===== ACCOUNTS UNDER THE USG ===== */}
+      <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
+        <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <UserX className="w-5 h-5 text-[#16324F]" />
+            <h2 className="text-[15px] font-semibold text-[#0D2135]">Accounts under you</h2>
+          </div>
+          <div className="text-[12px] font-semibold text-[#4A6580]">
+            {managedLoading ? "Loading…" : `${managed.length} account${managed.length === 1 ? "" : "s"}`}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-[#FAFAF7] text-[#4A6580] text-[11px] font-semibold uppercase tracking-wider hairline-b">
+                <th className="py-3 px-4">Account</th>
+                <th className="py-3 px-4">Kind</th>
+                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[rgba(22,50,79,0.08)] text-[13px]">
+              {managed.map((account) => {
+                const suspended = account.statusLabel === "deactivated" || account.status === "suspended";
+                return (
+                  <tr key={account.id} className="hover:bg-[#FAFAF7] transition-colors">
+                    <td className="py-3.5 px-4">
+                      <p className="font-medium text-[#0D2135]">
+                        {account.displayName || account.email}
+                      </p>
+                      <p className="text-[11px] text-[#7D8EA1]">{account.email}</p>
+                    </td>
+                    <td className="py-3.5 px-4 text-[#4A6580]">
+                      {account.isUnitAccount ? "LSG council" : "USG officer"}
+                      {account.unitName ? ` · ${account.unitName}` : ""}
+                    </td>
+                    <td className="py-3.5 px-4 text-center">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          suspended
+                            ? "bg-[#FBEAEA] text-[#A64545]"
+                            : account.status === "pending"
+                              ? "bg-[#F4F2EA] text-[#16324F]"
+                              : "bg-[#EAF2EC] text-[#4F7A5A]"
+                        }`}
+                      >
+                        {account.statusLabel.charAt(0).toUpperCase() + account.statusLabel.slice(1)}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center justify-end gap-2">
+                        {suspended ? (
+                          <button
+                            type="button"
+                            disabled={reactivatingId === account.id}
+                            onClick={() => void handleReactivateAccount(account)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#EAF2EC] text-[#4F7A5A] text-[11px] font-semibold hover:bg-[#DCEBE0] cursor-pointer disabled:opacity-60"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            {reactivatingId === account.id ? "Working…" : "Reactivate"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setActionTarget({ account, action: "deactivate" })}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#F4F2EA] text-[#16324F] text-[11px] font-semibold hover:bg-[#EAE7DC] cursor-pointer"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            Deactivate
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActionTarget({ account, action: "delete" })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#FBEAEA] text-[#A64545] text-[11px] font-semibold hover:bg-[#FDECEC] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!managedLoading && managed.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="py-8 px-4 text-center text-[#7D8EA1] text-[13px]">
+                    No accounts under you yet. Invite an LSG council to get started.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="px-5 py-3 hairline-t bg-[#FAFAF7] text-[11px] text-[#7D8EA1]">
+          Deactivating or deleting sends a confirmation code to your own email. Nothing changes
+          until that code is entered.
+        </div>
+      </section>
+
       <section className="bg-white rounded-[16px] hairline-border overflow-hidden">
         <div className="px-5 py-3.5 hairline-b flex items-center justify-between">
           <h2 className="text-[15px] font-semibold text-[#0D2135]">Council Directory</h2>
@@ -832,6 +1013,61 @@ export const CouncilManagementPage: React.FC = () => {
           </table>
         </div>
       </section>
+
+      {/* ===== DANGER ZONE: DELETE MY ACCOUNT ===== */}
+      <section className="bg-white rounded-[16px] border border-[#A64545]/25 overflow-hidden">
+        <div className="px-5 py-3.5 hairline-b flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-[#A64545]" />
+          <h2 className="text-[15px] font-semibold text-[#A64545]">Delete my account</h2>
+        </div>
+        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <p className="text-[12px] leading-relaxed text-[#4A6580] max-w-xl">
+            Deleting your account also deletes every account under you and all organization
+            data. The deletion waits three days, locks every dashboard, and can be undone
+            during the first two days.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSelfDeleteOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[8px] bg-[#A64545] text-white text-[12px] font-semibold hover:bg-[#8A3434] cursor-pointer shrink-0"
+          >
+            <Trash2 className="w-4 h-4" />
+            Delete my account
+          </button>
+        </div>
+      </section>
+
+      {actionTarget && (
+        <AccountActionDialog
+          account={actionTarget.account}
+          action={actionTarget.action}
+          pushToast={pushToast}
+          onClose={() => setActionTarget(null)}
+          onDone={(message) => {
+            setActionTarget(null);
+            pushToast("Account updated", message, "success");
+            void loadManaged();
+            void loadInvites();
+            triggerRefresh();
+          }}
+        />
+      )}
+
+      {selfDeleteOpen && (
+        <SelfDeleteDialog
+          organizationName={portal.ownCouncil?.name ?? "your organization"}
+          onClose={() => setSelfDeleteOpen(false)}
+          onDone={() => {
+            setSelfDeleteOpen(false);
+            pushToast(
+              "Deletion scheduled",
+              "Every dashboard is locked for three days. You can undo during the first two.",
+              "warning",
+            );
+            triggerRefresh();
+          }}
+        />
+      )}
     </div>
   );
 };

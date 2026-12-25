@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { StepShell } from "@/components/create/StepShell";
 import { TextField } from "@/components/ui/Field";
@@ -21,7 +21,7 @@ export default function InstitutionPage() {
     <StepShell
       step="institution"
       title="Tell us about your institution"
-      lede="Your university sits at the top of the federated structure. You are registering as the USG, which sits above every local council."
+      lede="Name the institution this student council represents. For a federated setup this is the university your USG sits above; for a centralized council it is the institution you serve."
       errors={showErrors ? errors : []}
       onContinue={continueStep}
     >
@@ -77,3 +77,4 @@ export default function InstitutionPage() {
     </StepShell>
   );
 }
+

@@ -46,6 +46,73 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
+// src/lib/auth/central-scope.ts
+function centralModule(fn) {
+  if (SESSION_RPCS.has(fn)) return null;
+  const n = fn.toLowerCase();
+  const write = /^(create|add|set|update|delete|decide|submit|approve|publish|review|drain|bulk|grant|revoke|send|post|record|confirm|mark|attach|close|cancel|assign|resend|reclaim|apply|clear|begin|complete|discard|edit|import|open|save|sync|toggle|withdraw|reject)_/.test(n);
+  if (/budget|liquidation|pool_deposit|fund_allocation|usg_expense/.test(n)) return { module: "budget", write };
+  if (/task|event|proposal|requirement|accomplishment|resolution|assignment/.test(n)) return { module: "submissions", write };
+  if (/invite|unit|position|officer|roster|structure|permission|managed_account|org_profile/.test(n)) return { module: "org", write };
+  if (/profile|palette|appearance|alert_settings|dashboard_preferences/.test(n)) return { module: "settings", write };
+  return null;
+}
+async function assertCentralRpcPermission(query2, fn, args) {
+  const scope = centralModule(fn);
+  const token = args.p_session_token;
+  if (!scope || typeof token !== "string" || !token) return;
+  const { rows } = await query2(
+    `select a.account_kind::text as account_kind,
+            a.account_scope::text as account_scope,
+            coalesce(array_agg(ap.permission) filter (where ap.permission is not null), array[]::text[]) as perms
+       from smartgov.sessions s
+       join smartgov.accounts a on a.id = s.account_id
+       left join smartgov.account_permissions ap
+         on ap.account_id = a.id and ap.organization_id = a.organization_id
+      where s.token_hash = smartgov.sha256($1) and s.expires_at > now()
+      group by a.id`,
+    [token]
+  );
+  const row = rows[0];
+  if (!row || row.account_scope === "owner" || row.account_kind !== "central") return;
+  const perms = new Set(row.perms || []);
+  const required2 = scope.write ? scope.module + ".write" : scope.module + ".read";
+  if (!perms.has(required2)) {
+    throw new Error("permission_denied:" + required2);
+  }
+}
+var SESSION_RPCS;
+var init_central_scope = __esm({
+  "src/lib/auth/central-scope.ts"() {
+    "use strict";
+    SESSION_RPCS = /* @__PURE__ */ new Set([
+      "account_workspace",
+      "account_workspace_role",
+      "list_dashboard",
+      "unit_chart",
+      "lsg_budget_dashboard",
+      "list_notifications",
+      "unread_notification_count",
+      "my_profile",
+      "get_my_profile",
+      "get_my_palette",
+      "save_my_palette",
+      "get_dashboard_layout",
+      "save_dashboard_layout",
+      "get_tour_progress",
+      "save_tour_progress",
+      "consume_ai_quota",
+      "consume_rate_limit",
+      "mark_notification_read",
+      "mark_all_notifications_read",
+      "clear_notifications",
+      "delete_notification",
+      "resolve_account",
+      "authenticate"
+    ]);
+  }
+});
+
 // node_modules/@supabase/supabase-js/dist/tracingRegistry.mjs
 function getTraceContextExtractor() {
   return globalThis[EXTRACTOR_KEY];
@@ -21296,6 +21363,15 @@ async function callDirect(fn, args) {
 }
 async function callRpc(fn, args) {
   try {
+    const db2 = await pool();
+    await assertCentralRpcPermission((sql, params) => db2.query(sql, params), fn, args);
+  } catch (error63) {
+    const message = error63 instanceof Error ? error63.message : "";
+    if (message.startsWith("permission_denied:")) {
+      throw new Error("You do not have permission to do that.");
+    }
+  }
+  try {
     if (databaseUrl() && !globalForRpc.__smartgovRpcDirectUnavailable) {
       return await callDirect(fn, args);
     }
@@ -21323,6 +21399,7 @@ var globalForRpc;
 var init_rpc = __esm({
   "src/lib/auth/rpc.ts"() {
     "use strict";
+    init_central_scope();
     init_supabase();
     globalForRpc = globalThis;
   }
@@ -23820,6 +23897,24 @@ async function cookies() {
   }
   return context.cookieJar;
 }
+function requestOrigin() {
+  const context = storage.getStore();
+  if (!context) return null;
+  const forwardedHost = context.requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = context.requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host = context.requestHeaders.get("host");
+  if (forwardedHost) {
+    return `${forwardedProto || protocolFor(forwardedHost)}://${forwardedHost}`.replace(/\/+$/, "");
+  }
+  const raw = context.origin ?? (host ? `${protocolFor(host)}://${host}` : null);
+  return raw ? raw.replace(/\/+$/, "") : null;
+}
+function protocolFor(host) {
+  if (host.startsWith("localhost") || host.startsWith("127.0.0.1") || host.startsWith("[::1]")) {
+    return "http";
+  }
+  return "https";
+}
 
 // src/lib/auth/session.ts
 init_rpc();
@@ -23955,51 +24050,11 @@ async function GET(req) {
   }
 }
 
-// src/pages/api/structures/[id]/remove/route.ts
+// src/pages/api/account/actions/confirm/route.ts
 var route_exports2 = {};
 __export(route_exports2, {
-  DELETE: () => DELETE,
-  dynamic: () => dynamic,
-  runtime: () => runtime2
-});
-init_rpc();
-var runtime2 = "nodejs";
-var dynamic = "force-dynamic";
-async function DELETE(_request2, ctx) {
-  const token = await readSessionToken();
-  if (!token) {
-    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-  }
-  const account = await currentAccount();
-  if (!account) {
-    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
-  }
-  const { id } = await ctx.params;
-  try {
-    const res = await callRpc("delete_gov_structure", {
-      p_session_token: token,
-      p_structure_id: id
-    });
-    if (!res.ok) {
-      const status = res.reason === "unauthenticated" ? 401 : res.reason === "not_found" ? 404 : res.reason === "forbidden" ? 403 : 400;
-      const message = res.reason === "not_found" ? "Structure not found." : res.reason === "forbidden" ? "You are not allowed to delete this structure." : res.reason === "unauthenticated" ? "Sign in to continue." : "Unable to delete structure.";
-      return NextResponse.json({ ok: false, message }, { status });
-    }
-    return NextResponse.json({ ok: true });
-  } catch (error62) {
-    console.error("[structures:remove]", error62);
-    return NextResponse.json(
-      { ok: false, message: "Unable to delete structure. Please try again." },
-      { status: 503 }
-    );
-  }
-}
-
-// src/pages/api/auth/forgot-password/route.ts
-var route_exports3 = {};
-__export(route_exports3, {
   POST: () => POST,
-  runtime: () => runtime3
+  runtime: () => runtime2
 });
 init_rpc();
 
@@ -24021,6 +24076,307 @@ function hmacOtp(code) {
   return createHmac("sha256", pepper()).update(code).digest("hex");
 }
 
+// src/lib/auth/messages.ts
+var RPC_MESSAGES = {
+  invalid_credentials: "Email or password is incorrect.",
+  account_pending: "Finish activating your account using the link we emailed you.",
+  unauthenticated: "Your session has expired. Please sign in again.",
+  forbidden: "Your account is not allowed to do that.",
+  no_organization: "This workspace is not linked to an organization yet.",
+  no_unit: "Your organization has no campus or department yet.",
+  invalid_email: "Enter a valid email address.",
+  replacement_registered: "That email already has an account. Choose a different replacement address.",
+  confirm_mismatch: "The email you typed does not match the officer's address. Check it and try again.",
+  weak_password: "Use a password of at least 8 characters.",
+  missing_name: "Enter your full name.",
+  email_taken: "That email already has an account.",
+  already_registered: "That email already has an account. Sign in instead.",
+  invalid_invite: "This invitation is no longer valid. Ask the officer who invited you to send a new one.",
+  otp_expired: "That code has expired. Request a new one.",
+  otp_required: "Verify your email before opening this survey.",
+  otp_mismatch: "That code is not correct.",
+  too_many_attempts: "Too many wrong attempts. Ask your officer for a new invitation.",
+  verify_failed: "We could not verify that code. Please try again.",
+  invite_activated: "That invitation has already been accepted.",
+  // Only `resend_invite` can return this: revoke is idempotent on a revoked row.
+  invite_cancelled: "That invitation was cancelled.",
+  retry: "That did not save. Please try again in a moment.",
+  invalid_organization: "That organization could not be found.",
+  not_organization_founder: "This sign-in email is not the officer who created the organization. Use the address you set up the organization with.",
+  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
+  invalid_request: "Something went wrong. Please try again.",
+  database_unavailable: "The database is not configured, so this cannot run yet.",
+  invalid_label: "Give the position a name before adding it.",
+  duplicate_label: "Your organization already has a position with that name.",
+  not_found: "That unit or position is not part of your organization.",
+  seat_occupied: "This seat still has a holder \u2014 release them first.",
+  seat_not_enabled: "This position is not enabled for that unit yet.",
+  invalid_name: "Give the campus or department a name before adding it.",
+  invalid_type: "That unit type is not one you can add here.",
+  duplicate_unit_name: "Your organization already has a campus or department by that name.",
+  account_not_found: "No active account with that email is in this organization. Check the address, or invite them first.",
+  unknown_permission: "That permission does not exist.",
+  owner_is_always_admin: "The USG Admin already has every permission.",
+  unitary_model: "Only a decentralized student government can add campuses or departments. Your organization's structure is fixed.",
+  no_program: "You must attach this submission to a program, or the owner has to add what office will accept it.",
+  no_proposal: "That submission no longer exists.",
+  not_in_unit: "Your account is not seated in a candidate unit yet, so you cannot submit for one.",
+  incomplete_submission: "The owner has not finalized the template for this program yet, so no standalone submission is accepted. Come back once the items are set.",
+  unsupported_file_type: "That file type is not accepted here. Choose one of the allowed types for this item.",
+  file_too_large: "That file is larger than the 25 MB limit for one file.",
+  already_uploaded: "A file is already attached to this item. Replace it to upload a different one.",
+  missing_document: "That file has not finished uploading. Upload it again before submitting.",
+  incomplete_upload: "That file has not finished uploading. Try uploading it again.",
+  offset_mismatch: "The upload was out of step with the server. Wait a moment and upload it again.",
+  size_mismatch: "That file did not finish uploading intact. Try it again.",
+  not_returned: "Only a submission that was returned can be resubmitted with changes.",
+  already_reviewed: "That submission has already been acted on, so it can no longer be reviewed.",
+  invalid_title: "Give the request a name of at least 4 characters.",
+  invalid_items: "Each line needs a name, a quantity above zero, and a unit cost of zero or more.",
+  proposal_not_open: "That proposal has already been decided, so it cannot take a budget any more.",
+  already_decided: "This request has already been decided. An approved or rejected request is final.",
+  invalid_amount: "The approved amount has to be between zero and the amount that was requested.",
+  allocation_exceeded: "That total is above the unit's remaining allocation. Reduce it or ask USG to adjust the allocation.",
+  spending_exceeded: "That would put spending above the approved total.",
+  period_closed: "That budget period is closed, so it cannot take new requests.",
+  invalid_status: "Only an approved budget can record spending.",
+  invalid_kind: "Choose a valid budget file category.",
+  invalid_file: "That file has not finished uploading for this budget. Upload it again.",
+  remark_required: "Write a short note so the officer knows what to change.",
+  cannot_delete: "This can no longer be deleted because it was already turned in or approved.",
+  files_required: "Attach at least one supporting file before submitting the liquidation.",
+  items_required: "List at least one expense with an amount before turning the report in.",
+  invalid_dates: "Set a start and end date. The end date cannot come before the start date.",
+  pool_exceeded: "That allocation would push the total above the pool. Raise the pool or lower another council.",
+  pool_empty: "The university pool is empty. Add funds to the pool before allocating to a council.",
+  scope_outside: "That spend window falls outside this period's scope. Pick months inside the period.",
+  event_past: "That event has already passed. Link an upcoming or ongoing event.",
+  event_outside_scope: "That event happens outside the spend window. Widen the window or choose another event.",
+  event_scope: "That event is not scoped to this council. Choose an event that covers the council.",
+  invalid_event: "Choose an upcoming event from the events page.",
+  pool_below_allocated: "The pool cannot be smaller than what is already allocated to councils.",
+  reason_required: "Write the reason for draining these funds.",
+  reason_too_short: "Write a reason of at least 5 characters.",
+  past_deadline: "Pick a deadline from today onwards. A date already past cannot be worked to.",
+  not_your_decision: "Only the USG office marks a task done. You can mark it in progress.",
+  // ---- government structure (02960, 02980, 02990)
+  //
+  // Three of these are not failures but refusals of a specific edit, so the wording
+  // has to say what to change rather than that something went wrong: a document with
+  // two councils marked as the council is wrong in a way the officer can fix.
+  duplicate_committee_key: "Two committees have the same key. Give each one a distinct key.",
+  duplicate_position_key: "Two seats in the same committee have the same key. Give each one a distinct key.",
+  duplicate_holder: "The same person is listed in more than one seat. Each officer may hold only one seat.",
+  self_review: "You cannot review your own structure. Ask the USG office to decide it.",
+  awaiting_review: "This structure is already with the USG office for review.",
+  already_in_progress: "There is already an open revision of this structure. Finish that one first.",
+  no_approved_structure: "There is no approved structure to renew yet.",
+  conflict: "This structure was changed somewhere else. Reload their version, or keep yours and save again.",
+  invalid_parent: "That seat reports to a position that is missing, or its reporting line loops. Choose another parent.",
+  too_many_holders: "That seat has more holders than it allows. Raise the limit or remove a holder.",
+  // ---- federated dashboard remodel (03100-03104)
+  display_name_invalid: "Use a name of 2 to 80 characters.",
+  invalid_identity: "Enter a university name of 2 to 160 characters.",
+  wrong_password: "That password is not correct.",
+  same_password: "Choose a password you have not used for this account.",
+  invalid_theme: "Choose Light, Dark, or Match the system.",
+  invalid_accent: "Pick a colour as a six-digit hex value, like #16324f.",
+  logo_too_large: "That logo is too large. Choose an image under about 150 KB.",
+  missing_start: "Choose the date the deactivation starts.",
+  end_before_start: "The end date has to be after the start date.",
+  immutable_field: "Email and role cannot be changed here. Use the existing account actions for those.",
+  invalid_officer_field: "Keep each profile field under 200 characters.",
+  // ---- request module (03110-03115)
+  //
+  // The distinct-answer failures are worded as instructions, because each one
+  // has exactly one fix and the person reading it can apply it directly.
+  invalid_requirement: "Give every checklist item a name of at least 2 characters.",
+  answer_required: "Attach a file or paste a link before saving your answer.",
+  unaccepted_type: "That file type is not accepted for this item. Check the types the office listed.",
+  note_required: "Write a short note so the unit knows what to change.",
+  task_closed: "This task is closed, so it no longer takes answers or messages.",
+  already_closed: "This task has already been closed.",
+  already_done: "The office has already marked this unit done.",
+  already_submitted: "This task is already waiting for USG review.",
+  missing_requirements: "Answer every required item before submitting for review.",
+  not_under_review: "This task is not waiting for review, so it cannot be withdrawn.",
+  under_review: "This item is already waiting for review.",
+  review_started: "USG has already opened this submission, so it can no longer be withdrawn.",
+  invalid_body: "Write the resolution clauses in at least 10 characters.",
+  invalid_resolution_no: "Enter a resolution number of 80 characters or fewer.",
+  invalid_date_passed: "Choose the date the resolution was passed.",
+  invalid_summary: "Write a short summary of 10 to 1000 characters.",
+  invalid_budget: "Enter a proposed budget of zero or more.",
+  extension_pending: "That unit already has a pending extension request for this task.",
+  invalid_subject: "Give the request a subject of 4 to 160 characters.",
+  invalid_feedback_subject: "Give the feedback a subject of 3 to 160 characters.",
+  invalid_message: "Write feedback of at least 10 characters.",
+  invalid_cover_letter: "Write a cover letter of at least 10 characters.",
+  message_empty: "Write something before sending.",
+  message_too_long: "That message is too long. Keep it under 4000 characters.",
+  not_your_message: "Only the person who sent this message can unsend it.",
+  invalid_reaction: "That reaction is not one of the four available.",
+  invalid_narrative: "Write what was accomplished in at least 10 characters.",
+  // ---- task lifecycle (SLICE 2A)
+  cannot_withdraw: "This submission can no longer be withdrawn.",
+  incomplete_review: "Review every required item before sending a decision.",
+  not_draft: "Only a draft task can be published or discarded.",
+  invalid_highlights: "Keep the highlights under 2000 characters.",
+  duplicate_report: "A report for this event has already been filed. Wait for it to be returned before revising it.",
+  attachment_not_allowed: "That attachment is not one you can use for this report.",
+  event_not_available: "That event can no longer take an accomplishment report.",
+  not_assigned: "Only people assigned to this event by the USG can file an accomplishment report.",
+  invalid_assignees: "Choose only active accounts from your organization.",
+  // ---- feedback forms (03300)
+  invalid_form_title: "Enter a form title between 3 and 200 characters.",
+  invalid_form_description: "Keep the description under 4,000 characters.",
+  invalid_questions: "Check the questions and try again.",
+  no_questions: "Add at least one question before opening the form.",
+  questions_locked: "Questions cannot change after the first response.",
+  form_locked: "Access, identity, and audience cannot change after the form opens.",
+  form_not_open: "This form is not accepting responses.",
+  invalid_audience: "Choose a valid audience for this form.",
+  invalid_answers: "Check the answers and try again.",
+  invalid_slug: "This feedback link is not valid.",
+  invalid_respondent: "Enter your name, year and section, course, department or campus, and email to continue.",
+  responses_exist: "Forms with responses cannot be deleted.",
+  // ---- account lifecycle (20261205020000)
+  invalid_action: "Choose either deactivate or delete.",
+  invalid_code: "That code is not correct. Check the email and try again.",
+  expired_code: "That code has expired. Request a new one.",
+  already_used: "That code has already been used. Start the action again.",
+  confirmation_incomplete: "Tick every confirmation before continuing. Deleting the account removes everyone under it.",
+  not_scheduled: "This account is not scheduled for deletion.",
+  undo_window_closed: "The undo window has closed. Deletion can no longer be cancelled from here.",
+  invalid_token: "This reactivation link is invalid or has already been used."
+};
+function messageFor(reason) {
+  if (!reason) return "Something went wrong. Please try again.";
+  return RPC_MESSAGES[reason] ?? "Something went wrong. Please try again.";
+}
+function maskEmail(email3) {
+  const at = email3.indexOf("@");
+  if (at <= 0) return "your email";
+  return `${email3.slice(0, 1)}${"*".repeat(Math.min(6, at - 1))}${email3.slice(at)}`;
+}
+
+// src/pages/api/account/actions/confirm/route.ts
+var runtime2 = "nodejs";
+var IP_LIMIT2 = 20;
+var IP_WINDOW_MS2 = 10 * 6e4;
+async function POST(req) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  let body;
+  try {
+    body = await req.json() ?? {};
+  } catch {
+    return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
+  }
+  const challengeId = typeof body.challengeId === "string" ? body.challengeId : "";
+  const code = typeof body.code === "string" ? body.code.trim() : "";
+  if (!challengeId || !/^\d{6}$/.test(code)) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("invalid_code") },
+      { status: 400 }
+    );
+  }
+  const limit = rateLimit(`account-action:confirm:${clientIp(req)}`, IP_LIMIT2, IP_WINDOW_MS2);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("rate_limited") },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+  try {
+    const result = await callRpc("confirm_managed_account_action", {
+      p_session_token: token,
+      p_challenge_id: challengeId,
+      p_code_hash: hmacOtp(code)
+    });
+    if (!result.ok) {
+      const status = result.reason === "unauthenticated" ? 401 : result.reason === "invalid_code" || result.reason === "expired_code" ? 400 : 409;
+      return NextResponse.json(
+        { ok: false, reason: result.reason, message: messageFor(result.reason) },
+        { status }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      action: result.action,
+      targetName: result.targetName ?? result.targetEmail ?? "That account",
+      message: result.action === "delete" ? "The account and its seat were deleted." : "The account was deactivated. Its records stay with the organization."
+    });
+  } catch (error62) {
+    console.error("[account:action:confirm]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not complete that account action." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/actions/reactivate/route.ts
+var route_exports3 = {};
+__export(route_exports3, {
+  POST: () => POST2,
+  runtime: () => runtime3
+});
+init_rpc();
+var runtime3 = "nodejs";
+async function POST2(req) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  let body;
+  try {
+    body = await req.json() ?? {};
+  } catch {
+    return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
+  }
+  const targetId = typeof body.targetId === "string" ? body.targetId : "";
+  if (!targetId) {
+    return NextResponse.json(
+      { ok: false, message: "Choose an account to reactivate." },
+      { status: 400 }
+    );
+  }
+  try {
+    const result = await callRpc(
+      "reactivate_managed_account",
+      { p_session_token: token, p_target_id: targetId }
+    );
+    if (!result.ok) {
+      return NextResponse.json(
+        { ok: false, reason: result.reason, message: messageFor(result.reason) },
+        { status: result.reason === "unauthenticated" ? 401 : 400 }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      message: "The account is active again.",
+      targetName: result.targetName ?? null
+    });
+  } catch (error62) {
+    console.error("[account:action:reactivate]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not reactivate that account." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/actions/request/route.ts
+var route_exports4 = {};
+__export(route_exports4, {
+  POST: () => POST3,
+  runtime: () => runtime4
+});
+init_rpc();
+
 // src/lib/mail/send.ts
 var transporter = null;
 var MARK_CID = "smartgov-mark";
@@ -24031,6 +24387,8 @@ function mailPassword() {
   return process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS;
 }
 function siteUrl() {
+  const origin = requestOrigin();
+  if (origin) return origin;
   return (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 }
 async function getTransporter() {
@@ -24521,20 +24879,431 @@ function welcomeEmail(opts) {
   ].filter(Boolean).join("\n");
   return { to: opts.to, subject: `Your SmartGov account is active`, html, text };
 }
+function accountActionOtpEmail(opts) {
+  const who = opts.actorName ? opts.actorName : "USG administrator";
+  const target = opts.targetName ? `${opts.targetName} (${opts.targetEmail})` : opts.targetEmail;
+  const verb = opts.action === "delete" ? "delete" : "deactivate";
+  const html = shell({
+    preheader: `${opts.code} is your SmartGov confirmation code.`,
+    body: [
+      eyebrow("Account action"),
+      heading("Confirm this account change"),
+      paragraph(
+        `Hi ${who}, you asked to ${verb} ${target} for ${opts.organizationName}. Enter the code below to confirm it is really you making the change.`
+      ),
+      codePanel(opts.code, `Expires in ${opts.minutes} minutes`),
+      paragraph(
+        opts.action === "delete" ? "Deletion is permanent. Once confirmed, that account and its seat are removed. Authored records stay with the organization under your own account." : "Deactivation suspends the account and keeps every record it authored. You can reactivate it later from Council Management."
+      ),
+      paragraph(
+        "If you did not ask for this, do not enter the code. Your account may be signed in somewhere you do not control \u2014 change your password."
+      )
+    ].join(""),
+    footnote: "This code is personal to you. Never forward it."
+  });
+  const text = [
+    "ACCOUNT ACTION CONFIRMATION",
+    "",
+    `You asked to ${verb}: ${target}`,
+    `Organization: ${opts.organizationName}`,
+    "",
+    `Your SmartGov code is: ${opts.code}`,
+    "",
+    `It expires in ${opts.minutes} minutes.`,
+    "",
+    "If you did not ask for this, do not enter the code and change your password."
+  ].join("\n");
+  return { to: opts.to, subject: `${opts.code} is your SmartGov confirmation code`, html, text };
+}
+function accountDeletionUndoEmail(opts) {
+  const who = opts.ownerName ? opts.ownerName : opts.to;
+  const html = shell({
+    preheader: `Undo the scheduled deletion of ${opts.organizationName}.`,
+    body: [
+      eyebrow("Deletion scheduled"),
+      heading("You can still keep your account"),
+      paragraph(
+        `Hi ${who}, the account for ${opts.organizationName} is scheduled for deletion. You asked for a way back, so here it is.`
+      ),
+      paragraph(
+        `Press the button below to cancel the deletion and unlock every dashboard in your organization. This link works only once, and only until ${opts.undoDeadline}.`
+      ),
+      button(opts.url, "Reactivate account"),
+      fallbackLink(opts.url),
+      paragraph(
+        "If you did not ask to undo this, you can ignore this email. The scheduled deletion will continue as planned."
+      ),
+      signOff()
+    ].join(""),
+    footnote: "You are receiving this because a USG account requested an undo link."
+  });
+  const text = [
+    "UNDO SCHEDULED DELETION",
+    "",
+    `Hi ${who},`,
+    "",
+    `The account for ${opts.organizationName} is scheduled for deletion.`,
+    `Open this link to cancel the deletion and unlock every dashboard: ${opts.url}`,
+    "",
+    `This link works once and expires at ${opts.undoDeadline}.`,
+    "",
+    "If this was not you, ignore this email and the deletion will continue."
+  ].join("\n");
+  return {
+    to: opts.to,
+    subject: `Keep your SmartGov account for ${opts.organizationName}`,
+    html,
+    text
+  };
+}
+
+// src/pages/api/account/actions/request/route.ts
+var runtime4 = "nodejs";
+var OTP_MINUTES = 15;
+var IP_LIMIT3 = 10;
+var IP_WINDOW_MS3 = 10 * 6e4;
+async function POST3(req) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  let body;
+  try {
+    body = await req.json() ?? {};
+  } catch {
+    return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
+  }
+  const targetId = typeof body.targetId === "string" ? body.targetId : "";
+  const action = body.action === "delete" ? "delete" : body.action === "deactivate" ? "deactivate" : "";
+  if (!targetId || !action) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("invalid_action") },
+      { status: 400 }
+    );
+  }
+  const limit = rateLimit(`account-action:${clientIp(req)}`, IP_LIMIT3, IP_WINDOW_MS3);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("rate_limited") },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+  const code = otpCode();
+  const expiresAt2 = new Date(Date.now() + OTP_MINUTES * 6e4).toISOString();
+  try {
+    const began = await callRpc("begin_managed_account_action", {
+      p_session_token: token,
+      p_target_id: targetId,
+      p_action: action,
+      p_code_hash: hmacOtp(code),
+      p_expires_at: expiresAt2
+    });
+    if (!began.ok || !began.challengeId) {
+      return NextResponse.json(
+        { ok: false, reason: began.reason, message: messageFor(began.reason) },
+        { status: began.reason === "unauthenticated" ? 401 : 400 }
+      );
+    }
+    let delivered = false;
+    try {
+      await sendBranded(
+        accountActionOtpEmail({
+          to: began.actorEmail ?? "",
+          code,
+          actorName: began.actorName ?? null,
+          action,
+          targetName: began.targetName ?? null,
+          targetEmail: began.targetEmail ?? "",
+          organizationName: began.organizationName ?? "your organization",
+          minutes: OTP_MINUTES
+        })
+      );
+      delivered = true;
+    } catch (mailError) {
+      console.error("[account:action:request] mail failed", mailError);
+    }
+    return NextResponse.json({
+      ok: true,
+      challengeId: began.challengeId,
+      action,
+      targetName: began.targetName ?? began.targetEmail ?? "that account",
+      delivered,
+      message: delivered ? `We emailed a confirmation code to ${maskEmail(began.actorEmail ?? "")}.` : "We could not send the confirmation email. Check the mail settings and try again."
+    });
+  } catch (error62) {
+    console.error("[account:action:request]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not start that account action." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/managed/route.ts
+var route_exports5 = {};
+__export(route_exports5, {
+  GET: () => GET2,
+  runtime: () => runtime5
+});
+init_rpc();
+var runtime5 = "nodejs";
+async function GET2() {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  try {
+    const res = await callRpc("list_managed_accounts", {
+      p_session_token: token
+    });
+    if (!res.ok) {
+      return NextResponse.json(
+        { ok: false, message: messageFor(res.reason) },
+        { status: res.reason === "unauthenticated" ? 401 : 403 }
+      );
+    }
+    return NextResponse.json({ ok: true, accounts: res.accounts ?? [] });
+  } catch (error62) {
+    console.error("[account:managed]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not load the accounts under you." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/reactivate/route.ts
+var route_exports6 = {};
+__export(route_exports6, {
+  POST: () => POST4,
+  runtime: () => runtime6
+});
+init_rpc();
+var runtime6 = "nodejs";
+async function POST4(req) {
+  let body;
+  try {
+    body = await req.json() ?? {};
+  } catch {
+    return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
+  }
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  if (!token) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("invalid_token") },
+      { status: 400 }
+    );
+  }
+  try {
+    const result = await callRpc("reactivate_self_deletion", {
+      p_token: token
+    });
+    if (!result.ok) {
+      return NextResponse.json(
+        { ok: false, reason: result.reason, message: messageFor(result.reason) },
+        { status: 400 }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      organizationName: result.organizationName ?? "your organization",
+      reactivatedAt: result.reactivatedAt ?? (/* @__PURE__ */ new Date()).toISOString()
+    });
+  } catch (error62) {
+    console.error("[account:reactivate]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not reactivate the account." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/self-delete/route.ts
+var route_exports7 = {};
+__export(route_exports7, {
+  POST: () => POST5,
+  runtime: () => runtime7
+});
+init_rpc();
+var runtime7 = "nodejs";
+async function POST5(req) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  let body;
+  try {
+    body = await req.json() ?? {};
+  } catch {
+    return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
+  }
+  const confirmation = body.confirmation ?? {};
+  try {
+    const result = await callRpc("request_self_deletion", {
+      p_session_token: token,
+      p_confirmation: {
+        understandIrreversible: Boolean(confirmation.understandIrreversible),
+        understandEveryone: Boolean(confirmation.understandEveryone),
+        understandData: Boolean(confirmation.understandData),
+        confirmPhrase: typeof confirmation.confirmPhrase === "string" ? confirmation.confirmPhrase : ""
+      }
+    });
+    if (!result.ok) {
+      return NextResponse.json(
+        { ok: false, reason: result.reason, message: messageFor(result.reason) },
+        { status: result.reason === "unauthenticated" ? 401 : 400 }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      alreadyScheduled: Boolean(result.alreadyScheduled),
+      scheduledFor: result.scheduledFor,
+      requestedAt: result.requestedAt,
+      organizationName: result.organizationName,
+      message: result.alreadyScheduled ? "The deletion is already scheduled." : "The deletion is scheduled. Every dashboard is locked until you reactivate or the countdown ends."
+    });
+  } catch (error62) {
+    console.error("[account:self-delete]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not schedule the deletion." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/account/self-delete/undo/route.ts
+var route_exports8 = {};
+__export(route_exports8, {
+  POST: () => POST6,
+  runtime: () => runtime8
+});
+init_rpc();
+var runtime8 = "nodejs";
+var IP_LIMIT4 = 6;
+var IP_WINDOW_MS4 = 15 * 6e4;
+function formatDeadline(iso) {
+  try {
+    return new Date(iso).toLocaleString("en-PH", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit"
+    });
+  } catch {
+    return iso;
+  }
+}
+async function POST6(req) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  const limit = rateLimit(`account:undo:${clientIp(req)}`, IP_LIMIT4, IP_WINDOW_MS4);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { ok: false, message: messageFor("rate_limited") },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+  try {
+    const result = await callRpc("request_deletion_undo", { p_session_token: token });
+    if (!result.ok || !result.token) {
+      return NextResponse.json(
+        { ok: false, reason: result.reason, message: messageFor(result.reason) },
+        { status: result.reason === "unauthenticated" ? 401 : 400 }
+      );
+    }
+    const url2 = `${siteUrl()}/account/reactivate?token=${encodeURIComponent(result.token)}`;
+    let delivered = false;
+    try {
+      await sendBranded(
+        accountDeletionUndoEmail({
+          to: result.ownerEmail ?? "",
+          ownerName: result.ownerName ?? null,
+          organizationName: result.organizationName ?? "your organization",
+          url: url2,
+          undoDeadline: formatDeadline(result.undoDeadline ?? "")
+        })
+      );
+      delivered = true;
+    } catch (mailError) {
+      console.error("[account:undo] mail failed", mailError);
+    }
+    return NextResponse.json({
+      ok: true,
+      delivered,
+      undoDeadline: result.undoDeadline,
+      message: delivered ? `We emailed a reactivation link to ${maskEmail(result.ownerEmail ?? "")}. Open it before the undo window closes.` : "We could not send the reactivation email. Check the mail settings and try again."
+    });
+  } catch (error62) {
+    console.error("[account:undo]", error62);
+    return NextResponse.json(
+      { ok: false, message: "We could not start the reactivation email." },
+      { status: 500 }
+    );
+  }
+}
+
+// src/pages/api/structures/[id]/remove/route.ts
+var route_exports9 = {};
+__export(route_exports9, {
+  DELETE: () => DELETE,
+  dynamic: () => dynamic,
+  runtime: () => runtime9
+});
+init_rpc();
+var runtime9 = "nodejs";
+var dynamic = "force-dynamic";
+async function DELETE(_request2, ctx) {
+  const token = await readSessionToken();
+  if (!token) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  const account = await currentAccount();
+  if (!account) {
+    return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
+  }
+  const { id } = await ctx.params;
+  try {
+    const res = await callRpc("delete_gov_structure", {
+      p_session_token: token,
+      p_structure_id: id
+    });
+    if (!res.ok) {
+      const status = res.reason === "unauthenticated" ? 401 : res.reason === "not_found" ? 404 : res.reason === "forbidden" ? 403 : 400;
+      const message = res.reason === "not_found" ? "Structure not found." : res.reason === "forbidden" ? "You are not allowed to delete this structure." : res.reason === "unauthenticated" ? "Sign in to continue." : "Unable to delete structure.";
+      return NextResponse.json({ ok: false, message }, { status });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error62) {
+    console.error("[structures:remove]", error62);
+    return NextResponse.json(
+      { ok: false, message: "Unable to delete structure. Please try again." },
+      { status: 503 }
+    );
+  }
+}
 
 // src/pages/api/auth/forgot-password/route.ts
-var runtime3 = "nodejs";
-var OTP_MINUTES = 15;
-var IP_LIMIT2 = 6;
-var IP_WINDOW_MS2 = 15 * 6e4;
-async function POST(req) {
+var route_exports10 = {};
+__export(route_exports10, {
+  POST: () => POST7,
+  runtime: () => runtime10
+});
+init_rpc();
+var runtime10 = "nodejs";
+var OTP_MINUTES2 = 15;
+var IP_LIMIT5 = 6;
+var IP_WINDOW_MS5 = 15 * 6e4;
+async function POST7(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`password-reset:forgot:ip:${clientIp(req)}`, IP_LIMIT2, IP_WINDOW_MS2);
+  const limit = rateLimit(`password-reset:forgot:ip:${clientIp(req)}`, IP_LIMIT5, IP_WINDOW_MS5);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many attempts. Please wait a few minutes and try again." },
@@ -24547,7 +25316,7 @@ async function POST(req) {
     const started = await callRpc("begin_password_reset", {
       p_email: email3,
       p_otp_hash: hmacOtp(code),
-      p_ttl_minutes: OTP_MINUTES
+      p_ttl_minutes: OTP_MINUTES2
     });
     if (!started) {
       return NextResponse.json({ ok: true });
@@ -24557,7 +25326,7 @@ async function POST(req) {
         passwordResetEmail({
           to: email3,
           code,
-          minutes: OTP_MINUTES,
+          minutes: OTP_MINUTES2,
           url: `${siteUrl()}/login?mode=reset&email=${encodeURIComponent(email3)}&code=${code}`
         })
       );
@@ -24580,200 +25349,23 @@ async function POST(req) {
 }
 
 // src/pages/api/auth/login/route.ts
-var route_exports4 = {};
-__export(route_exports4, {
-  POST: () => POST2,
-  runtime: () => runtime4
+var route_exports11 = {};
+__export(route_exports11, {
+  POST: () => POST8,
+  runtime: () => runtime11
 });
 init_rpc();
-
-// src/lib/auth/messages.ts
-var RPC_MESSAGES = {
-  invalid_credentials: "Email or password is incorrect.",
-  account_pending: "Finish activating your account using the link we emailed you.",
-  unauthenticated: "Your session has expired. Please sign in again.",
-  forbidden: "Your account is not allowed to do that.",
-  no_organization: "This workspace is not linked to an organization yet.",
-  no_unit: "Your organization has no campus or department yet.",
-  invalid_email: "Enter a valid email address.",
-  replacement_registered: "That email already has an account. Choose a different replacement address.",
-  confirm_mismatch: "The email you typed does not match the officer's address. Check it and try again.",
-  weak_password: "Use a password of at least 8 characters.",
-  missing_name: "Enter your full name.",
-  email_taken: "That email already has an account.",
-  already_registered: "That email already has an account. Sign in instead.",
-  invalid_invite: "This invitation is no longer valid. Ask the officer who invited you to send a new one.",
-  otp_expired: "That code has expired. Request a new one.",
-  otp_required: "Verify your email before opening this survey.",
-  otp_mismatch: "That code is not correct.",
-  too_many_attempts: "Too many wrong attempts. Ask your officer for a new invitation.",
-  verify_failed: "We could not verify that code. Please try again.",
-  invite_activated: "That invitation has already been accepted.",
-  // Only `resend_invite` can return this: revoke is idempotent on a revoked row.
-  invite_cancelled: "That invitation was cancelled.",
-  retry: "That did not save. Please try again in a moment.",
-  invalid_organization: "That organization could not be found.",
-  not_organization_founder: "This sign-in email is not the officer who created the organization. Use the address you set up the organization with.",
-  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
-  invalid_request: "Something went wrong. Please try again.",
-  database_unavailable: "The database is not configured, so this cannot run yet.",
-  invalid_label: "Give the position a name before adding it.",
-  duplicate_label: "Your organization already has a position with that name.",
-  not_found: "That unit or position is not part of your organization.",
-  seat_occupied: "This seat still has a holder \u2014 release them first.",
-  seat_not_enabled: "This position is not enabled for that unit yet.",
-  invalid_name: "Give the campus or department a name before adding it.",
-  invalid_type: "That unit type is not one you can add here.",
-  duplicate_unit_name: "Your organization already has a campus or department by that name.",
-  account_not_found: "No active account with that email is in this organization. Check the address, or invite them first.",
-  unknown_permission: "That permission does not exist.",
-  owner_is_always_admin: "The USG Admin already has every permission.",
-  unitary_model: "Only a decentralized student government can add campuses or departments. Your organization's structure is fixed.",
-  no_program: "You must attach this submission to a program, or the owner has to add what office will accept it.",
-  no_proposal: "That submission no longer exists.",
-  not_in_unit: "Your account is not seated in a candidate unit yet, so you cannot submit for one.",
-  incomplete_submission: "The owner has not finalized the template for this program yet, so no standalone submission is accepted. Come back once the items are set.",
-  unsupported_file_type: "That file type is not accepted here. Choose one of the allowed types for this item.",
-  file_too_large: "That file is larger than the 25 MB limit for one file.",
-  already_uploaded: "A file is already attached to this item. Replace it to upload a different one.",
-  missing_document: "That file has not finished uploading. Upload it again before submitting.",
-  incomplete_upload: "That file has not finished uploading. Try uploading it again.",
-  offset_mismatch: "The upload was out of step with the server. Wait a moment and upload it again.",
-  size_mismatch: "That file did not finish uploading intact. Try it again.",
-  not_returned: "Only a submission that was returned can be resubmitted with changes.",
-  already_reviewed: "That submission has already been acted on, so it can no longer be reviewed.",
-  invalid_title: "Give the request a name of at least 4 characters.",
-  invalid_items: "Each line needs a name, a quantity above zero, and a unit cost of zero or more.",
-  proposal_not_open: "That proposal has already been decided, so it cannot take a budget any more.",
-  already_decided: "This request has already been decided. An approved or rejected request is final.",
-  invalid_amount: "The approved amount has to be between zero and the amount that was requested.",
-  allocation_exceeded: "That total is above the unit's remaining allocation. Reduce it or ask USG to adjust the allocation.",
-  spending_exceeded: "That would put spending above the approved total.",
-  period_closed: "That budget period is closed, so it cannot take new requests.",
-  invalid_status: "Only an approved budget can record spending.",
-  invalid_kind: "Choose a valid budget file category.",
-  invalid_file: "That file has not finished uploading for this budget. Upload it again.",
-  remark_required: "Write a short note so the officer knows what to change.",
-  cannot_delete: "This can no longer be deleted because it was already turned in or approved.",
-  files_required: "Attach at least one supporting file before submitting the liquidation.",
-  items_required: "List at least one expense with an amount before turning the report in.",
-  invalid_dates: "Set a start and end date. The end date cannot come before the start date.",
-  pool_exceeded: "That allocation would push the total above the pool. Raise the pool or lower another council.",
-  pool_empty: "The university pool is empty. Add funds to the pool before allocating to a council.",
-  scope_outside: "That spend window falls outside this period's scope. Pick months inside the period.",
-  event_past: "That event has already passed. Link an upcoming or ongoing event.",
-  event_outside_scope: "That event happens outside the spend window. Widen the window or choose another event.",
-  event_scope: "That event is not scoped to this council. Choose an event that covers the council.",
-  invalid_event: "Choose an upcoming event from the events page.",
-  pool_below_allocated: "The pool cannot be smaller than what is already allocated to councils.",
-  reason_required: "Write the reason for draining these funds.",
-  reason_too_short: "Write a reason of at least 5 characters.",
-  past_deadline: "Pick a deadline from today onwards. A date already past cannot be worked to.",
-  not_your_decision: "Only the USG office marks a task done. You can mark it in progress.",
-  // ---- government structure (02960, 02980, 02990)
-  //
-  // Three of these are not failures but refusals of a specific edit, so the wording
-  // has to say what to change rather than that something went wrong: a document with
-  // two councils marked as the council is wrong in a way the officer can fix.
-  duplicate_committee_key: "Two committees have the same key. Give each one a distinct key.",
-  duplicate_position_key: "Two seats in the same committee have the same key. Give each one a distinct key.",
-  duplicate_holder: "The same person is listed in more than one seat. Each officer may hold only one seat.",
-  self_review: "You cannot review your own structure. Ask the USG office to decide it.",
-  awaiting_review: "This structure is already with the USG office for review.",
-  already_in_progress: "There is already an open revision of this structure. Finish that one first.",
-  no_approved_structure: "There is no approved structure to renew yet.",
-  conflict: "This structure was changed somewhere else. Reload their version, or keep yours and save again.",
-  invalid_parent: "That seat reports to a position that is missing, or its reporting line loops. Choose another parent.",
-  too_many_holders: "That seat has more holders than it allows. Raise the limit or remove a holder.",
-  // ---- federated dashboard remodel (03100-03104)
-  display_name_invalid: "Use a name of 2 to 80 characters.",
-  invalid_identity: "Enter a university name of 2 to 160 characters.",
-  wrong_password: "That password is not correct.",
-  same_password: "Choose a password you have not used for this account.",
-  invalid_theme: "Choose Light, Dark, or Match the system.",
-  invalid_accent: "Pick a colour as a six-digit hex value, like #16324f.",
-  logo_too_large: "That logo is too large. Choose an image under about 150 KB.",
-  missing_start: "Choose the date the deactivation starts.",
-  end_before_start: "The end date has to be after the start date.",
-  immutable_field: "Email and role cannot be changed here. Use the existing account actions for those.",
-  invalid_officer_field: "Keep each profile field under 200 characters.",
-  // ---- request module (03110-03115)
-  //
-  // The distinct-answer failures are worded as instructions, because each one
-  // has exactly one fix and the person reading it can apply it directly.
-  invalid_requirement: "Give every checklist item a name of at least 2 characters.",
-  answer_required: "Attach a file or paste a link before saving your answer.",
-  unaccepted_type: "That file type is not accepted for this item. Check the types the office listed.",
-  note_required: "Write a short note so the unit knows what to change.",
-  task_closed: "This task is closed, so it no longer takes answers or messages.",
-  already_closed: "This task has already been closed.",
-  already_done: "The office has already marked this unit done.",
-  already_submitted: "This task is already waiting for USG review.",
-  missing_requirements: "Answer every required item before submitting for review.",
-  not_under_review: "This task is not waiting for review, so it cannot be withdrawn.",
-  under_review: "This item is already waiting for review.",
-  review_started: "USG has already opened this submission, so it can no longer be withdrawn.",
-  invalid_body: "Write the resolution clauses in at least 10 characters.",
-  invalid_resolution_no: "Enter a resolution number of 80 characters or fewer.",
-  invalid_date_passed: "Choose the date the resolution was passed.",
-  invalid_summary: "Write a short summary of 10 to 1000 characters.",
-  invalid_budget: "Enter a proposed budget of zero or more.",
-  extension_pending: "That unit already has a pending extension request for this task.",
-  invalid_subject: "Give the request a subject of 4 to 160 characters.",
-  invalid_feedback_subject: "Give the feedback a subject of 3 to 160 characters.",
-  invalid_message: "Write feedback of at least 10 characters.",
-  invalid_cover_letter: "Write a cover letter of at least 10 characters.",
-  message_empty: "Write something before sending.",
-  message_too_long: "That message is too long. Keep it under 4000 characters.",
-  not_your_message: "Only the person who sent this message can unsend it.",
-  invalid_reaction: "That reaction is not one of the four available.",
-  invalid_narrative: "Write what was accomplished in at least 10 characters.",
-  // ---- task lifecycle (SLICE 2A)
-  cannot_withdraw: "This submission can no longer be withdrawn.",
-  incomplete_review: "Review every required item before sending a decision.",
-  not_draft: "Only a draft task can be published or discarded.",
-  invalid_highlights: "Keep the highlights under 2000 characters.",
-  duplicate_report: "A report for this event has already been filed. Wait for it to be returned before revising it.",
-  attachment_not_allowed: "That attachment is not one you can use for this report.",
-  event_not_available: "That event can no longer take an accomplishment report.",
-  not_assigned: "Only people assigned to this event by the USG can file an accomplishment report.",
-  invalid_assignees: "Choose only active accounts from your organization.",
-  // ---- feedback forms (03300)
-  invalid_form_title: "Enter a form title between 3 and 200 characters.",
-  invalid_form_description: "Keep the description under 4,000 characters.",
-  invalid_questions: "Check the questions and try again.",
-  no_questions: "Add at least one question before opening the form.",
-  questions_locked: "Questions cannot change after the first response.",
-  form_locked: "Access, identity, and audience cannot change after the form opens.",
-  form_not_open: "This form is not accepting responses.",
-  invalid_audience: "Choose a valid audience for this form.",
-  invalid_answers: "Check the answers and try again.",
-  invalid_slug: "This feedback link is not valid.",
-  invalid_respondent: "Enter your name, year and section, course, department or campus, and email to continue.",
-  responses_exist: "Forms with responses cannot be deleted."
-};
-function messageFor(reason) {
-  if (!reason) return "Something went wrong. Please try again.";
-  return RPC_MESSAGES[reason] ?? "Something went wrong. Please try again.";
-}
-function maskEmail(email3) {
-  const at = email3.indexOf("@");
-  if (at <= 0) return "your email";
-  return `${email3.slice(0, 1)}${"*".repeat(Math.min(6, at - 1))}${email3.slice(at)}`;
-}
-
-// src/pages/api/auth/login/route.ts
-var runtime4 = "nodejs";
-var IP_LIMIT3 = 20;
-var IP_WINDOW_MS3 = 5 * 6e4;
-async function POST2(req) {
+var runtime11 = "nodejs";
+var IP_LIMIT6 = 20;
+var IP_WINDOW_MS6 = 5 * 6e4;
+async function POST8(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`login:ip:${clientIp(req)}`, IP_LIMIT3, IP_WINDOW_MS3);
+  const limit = rateLimit(`login:ip:${clientIp(req)}`, IP_LIMIT6, IP_WINDOW_MS6);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -24840,14 +25432,14 @@ async function POST2(req) {
 }
 
 // src/pages/api/auth/logout/route.ts
-var route_exports5 = {};
-__export(route_exports5, {
-  POST: () => POST3,
-  runtime: () => runtime5
+var route_exports12 = {};
+__export(route_exports12, {
+  POST: () => POST9,
+  runtime: () => runtime12
 });
 init_rpc();
-var runtime5 = "nodejs";
-async function POST3() {
+var runtime12 = "nodejs";
+async function POST9() {
   const token = await readSessionToken();
   if (token) {
     try {
@@ -24861,13 +25453,13 @@ async function POST3() {
 }
 
 // src/pages/api/auth/me/route.ts
-var route_exports6 = {};
-__export(route_exports6, {
-  GET: () => GET2,
-  runtime: () => runtime6
+var route_exports13 = {};
+__export(route_exports13, {
+  GET: () => GET3,
+  runtime: () => runtime13
 });
-var runtime6 = "nodejs";
-async function GET2() {
+var runtime13 = "nodejs";
+async function GET3() {
   const account = await currentAccount();
   if (!account) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -24876,23 +25468,23 @@ async function GET2() {
 }
 
 // src/pages/api/auth/register/route.ts
-var route_exports7 = {};
-__export(route_exports7, {
-  POST: () => POST4,
-  runtime: () => runtime7
+var route_exports14 = {};
+__export(route_exports14, {
+  POST: () => POST10,
+  runtime: () => runtime14
 });
 init_rpc();
-var runtime7 = "nodejs";
-var IP_LIMIT4 = 8;
-var IP_WINDOW_MS4 = 10 * 6e4;
-async function POST4(req) {
+var runtime14 = "nodejs";
+var IP_LIMIT7 = 8;
+var IP_WINDOW_MS7 = 10 * 6e4;
+async function POST10(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`register:ip:${clientIp(req)}`, IP_LIMIT4, IP_WINDOW_MS4);
+  const limit = rateLimit(`register:ip:${clientIp(req)}`, IP_LIMIT7, IP_WINDOW_MS7);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -24963,23 +25555,23 @@ async function POST4(req) {
 }
 
 // src/pages/api/auth/resend-owner-code/route.ts
-var route_exports8 = {};
-__export(route_exports8, {
-  POST: () => POST5,
-  runtime: () => runtime8
+var route_exports15 = {};
+__export(route_exports15, {
+  POST: () => POST11,
+  runtime: () => runtime15
 });
 init_rpc();
-var runtime8 = "nodejs";
-var IP_LIMIT5 = 6;
-var IP_WINDOW_MS5 = 15 * 6e4;
-async function POST5(req) {
+var runtime15 = "nodejs";
+var IP_LIMIT8 = 6;
+var IP_WINDOW_MS8 = 15 * 6e4;
+async function POST11(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`owner:resend:ip:${clientIp(req)}`, IP_LIMIT5, IP_WINDOW_MS5);
+  const limit = rateLimit(`owner:resend:ip:${clientIp(req)}`, IP_LIMIT8, IP_WINDOW_MS8);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25039,23 +25631,23 @@ async function POST5(req) {
 }
 
 // src/pages/api/auth/reset-password/route.ts
-var route_exports9 = {};
-__export(route_exports9, {
-  POST: () => POST6,
-  runtime: () => runtime9
+var route_exports16 = {};
+__export(route_exports16, {
+  POST: () => POST12,
+  runtime: () => runtime16
 });
 init_rpc();
-var runtime9 = "nodejs";
-var IP_LIMIT6 = 20;
-var IP_WINDOW_MS6 = 5 * 6e4;
-async function POST6(req) {
+var runtime16 = "nodejs";
+var IP_LIMIT9 = 20;
+var IP_WINDOW_MS9 = 5 * 6e4;
+async function POST12(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`password-reset:complete:ip:${clientIp(req)}`, IP_LIMIT6, IP_WINDOW_MS6);
+  const limit = rateLimit(`password-reset:complete:ip:${clientIp(req)}`, IP_LIMIT9, IP_WINDOW_MS9);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25092,16 +25684,16 @@ async function POST6(req) {
 }
 
 // src/pages/api/cron/tick/route.ts
-var route_exports10 = {};
-__export(route_exports10, {
-  GET: () => GET3,
+var route_exports17 = {};
+__export(route_exports17, {
+  GET: () => GET4,
   dynamic: () => dynamic2,
-  runtime: () => runtime10
+  runtime: () => runtime17
 });
 init_rpc();
-var runtime10 = "nodejs";
+var runtime17 = "nodejs";
 var dynamic2 = "force-dynamic";
-async function GET3(request) {
+async function GET4(request) {
   const secret = process.env.CRON_SECRET;
   if (secret) {
     const auth = request.headers.get("authorization");
@@ -25118,24 +25710,24 @@ async function GET3(request) {
 }
 
 // src/pages/api/invites/accept/route.ts
-var route_exports11 = {};
-__export(route_exports11, {
-  POST: () => POST7,
-  runtime: () => runtime11
+var route_exports18 = {};
+__export(route_exports18, {
+  POST: () => POST13,
+  runtime: () => runtime18
 });
 init_rpc();
-var runtime11 = "nodejs";
-var OTP_MINUTES2 = 15;
-var IP_LIMIT7 = 15;
-var IP_WINDOW_MS7 = 10 * 6e4;
-async function POST7(req) {
+var runtime18 = "nodejs";
+var OTP_MINUTES3 = 15;
+var IP_LIMIT10 = 15;
+var IP_WINDOW_MS10 = 10 * 6e4;
+async function POST13(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:accept:ip:${clientIp(req)}`, IP_LIMIT7, IP_WINDOW_MS7);
+  const limit = rateLimit(`invite:accept:ip:${clientIp(req)}`, IP_LIMIT10, IP_WINDOW_MS10);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25157,7 +25749,7 @@ async function POST7(req) {
     const stored = await callRpc("set_otp", {
       p_invite_token: token,
       p_otp_hash: hmacOtp(code),
-      p_ttl_minutes: OTP_MINUTES2
+      p_ttl_minutes: OTP_MINUTES3
     });
     if (!stored) {
       return NextResponse.json(
@@ -25172,7 +25764,7 @@ async function POST7(req) {
           code,
           organizationName: String(accepted.organizationName ?? ""),
           campusName: String(accepted.campusName ?? ""),
-          minutes: OTP_MINUTES2
+          minutes: OTP_MINUTES3
         })
       );
     } catch (mailError) {
@@ -25199,17 +25791,17 @@ async function POST7(req) {
 }
 
 // src/pages/api/invites/cancel/route.ts
-var route_exports12 = {};
-__export(route_exports12, {
-  POST: () => POST8,
-  runtime: () => runtime12
+var route_exports19 = {};
+__export(route_exports19, {
+  POST: () => POST14,
+  runtime: () => runtime19
 });
 init_rpc();
-var runtime12 = "nodejs";
-var IP_LIMIT8 = 60;
-var IP_WINDOW_MS8 = 10 * 6e4;
+var runtime19 = "nodejs";
+var IP_LIMIT11 = 60;
+var IP_WINDOW_MS11 = 10 * 6e4;
 var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function POST8(req) {
+async function POST14(req) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25224,7 +25816,7 @@ async function POST8(req) {
   if (!UUID_RE.test(inviteId)) {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:cancel:ip:${clientIp(req)}`, IP_LIMIT8, IP_WINDOW_MS8);
+  const limit = rateLimit(`invite:cancel:ip:${clientIp(req)}`, IP_LIMIT11, IP_WINDOW_MS11);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25251,14 +25843,14 @@ async function POST8(req) {
 }
 
 // src/pages/api/invites/probe/route.ts
-var route_exports13 = {};
-__export(route_exports13, {
-  GET: () => GET4,
-  runtime: () => runtime13
+var route_exports20 = {};
+__export(route_exports20, {
+  GET: () => GET5,
+  runtime: () => runtime20
 });
 init_rpc();
-var runtime13 = "nodejs";
-async function GET4(request) {
+var runtime20 = "nodejs";
+async function GET5(request) {
   const token = new URL(request.url).searchParams.get("token");
   if (!token) {
     return NextResponse.json({ ok: false, message: "This link is no longer valid." }, { status: 400 });
@@ -25281,17 +25873,17 @@ async function GET4(request) {
 }
 
 // src/pages/api/invites/resend/route.ts
-var route_exports14 = {};
-__export(route_exports14, {
-  POST: () => POST9,
-  runtime: () => runtime14
+var route_exports21 = {};
+__export(route_exports21, {
+  POST: () => POST15,
+  runtime: () => runtime21
 });
 init_rpc();
-var runtime14 = "nodejs";
-var IP_LIMIT9 = 20;
-var IP_WINDOW_MS9 = 10 * 6e4;
+var runtime21 = "nodejs";
+var IP_LIMIT12 = 20;
+var IP_WINDOW_MS12 = 10 * 6e4;
 var UUID_RE2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function POST9(req) {
+async function POST15(req) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25306,7 +25898,7 @@ async function POST9(req) {
   if (!UUID_RE2.test(inviteId)) {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:resend:ip:${clientIp(req)}`, IP_LIMIT9, IP_WINDOW_MS9);
+  const limit = rateLimit(`invite:resend:ip:${clientIp(req)}`, IP_LIMIT12, IP_WINDOW_MS12);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25355,24 +25947,24 @@ async function POST9(req) {
 }
 
 // src/pages/api/invites/resend-code/route.ts
-var route_exports15 = {};
-__export(route_exports15, {
-  POST: () => POST10,
-  runtime: () => runtime15
+var route_exports22 = {};
+__export(route_exports22, {
+  POST: () => POST16,
+  runtime: () => runtime22
 });
 init_rpc();
-var runtime15 = "nodejs";
-var OTP_MINUTES3 = 15;
-var IP_LIMIT10 = 6;
-var IP_WINDOW_MS10 = 15 * 6e4;
-async function POST10(req) {
+var runtime22 = "nodejs";
+var OTP_MINUTES4 = 15;
+var IP_LIMIT13 = 6;
+var IP_WINDOW_MS13 = 15 * 6e4;
+async function POST16(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:resend:ip:${clientIp(req)}`, IP_LIMIT10, IP_WINDOW_MS10);
+  const limit = rateLimit(`invite:resend:ip:${clientIp(req)}`, IP_LIMIT13, IP_WINDOW_MS13);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25391,7 +25983,7 @@ async function POST10(req) {
     const stored = await callRpc("set_otp", {
       p_invite_token: token,
       p_otp_hash: hmacOtp(code),
-      p_ttl_minutes: OTP_MINUTES3
+      p_ttl_minutes: OTP_MINUTES4
     });
     if (!stored) {
       return NextResponse.json({
@@ -25407,7 +25999,7 @@ async function POST10(req) {
           code,
           organizationName: String(probe.organizationName ?? ""),
           campusName: String(probe.campusName ?? ""),
-          minutes: OTP_MINUTES3
+          minutes: OTP_MINUTES4
         })
       );
     } catch (mailError) {
@@ -25429,19 +26021,19 @@ async function POST10(req) {
 }
 
 // src/pages/api/invites/route.ts
-var route_exports16 = {};
-__export(route_exports16, {
-  GET: () => GET5,
-  POST: () => POST11,
-  runtime: () => runtime16
+var route_exports23 = {};
+__export(route_exports23, {
+  GET: () => GET6,
+  POST: () => POST17,
+  runtime: () => runtime23
 });
 init_rpc();
-var runtime16 = "nodejs";
-var IP_LIMIT11 = 30;
-var IP_WINDOW_MS11 = 10 * 6e4;
+var runtime23 = "nodejs";
+var IP_LIMIT14 = 30;
+var IP_WINDOW_MS14 = 10 * 6e4;
 var UUID_RE3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 var TREE_UNIT_TYPES = /* @__PURE__ */ new Set(["campus", "college", "department"]);
-async function GET5() {
+async function GET6() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25462,7 +26054,7 @@ async function GET5() {
     );
   }
 }
-async function POST11(req) {
+async function POST17(req) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25477,7 +26069,7 @@ async function POST11(req) {
   if (unitId !== "" && !UUID_RE3.test(unitId)) {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:create:ip:${clientIp(req)}`, IP_LIMIT11, IP_WINDOW_MS11);
+  const limit = rateLimit(`invite:create:ip:${clientIp(req)}`, IP_LIMIT14, IP_WINDOW_MS14);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25564,23 +26156,23 @@ async function POST11(req) {
 }
 
 // src/pages/api/invites/verify-otp/route.ts
-var route_exports17 = {};
-__export(route_exports17, {
-  POST: () => POST12,
-  runtime: () => runtime17
+var route_exports24 = {};
+__export(route_exports24, {
+  POST: () => POST18,
+  runtime: () => runtime24
 });
 init_rpc();
-var runtime17 = "nodejs";
-var IP_LIMIT12 = 20;
-var IP_WINDOW_MS12 = 10 * 6e4;
-async function POST12(req) {
+var runtime24 = "nodejs";
+var IP_LIMIT15 = 20;
+var IP_WINDOW_MS15 = 10 * 6e4;
+async function POST18(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`invite:verify-otp:ip:${clientIp(req)}`, IP_LIMIT12, IP_WINDOW_MS12);
+  const limit = rateLimit(`invite:verify-otp:ip:${clientIp(req)}`, IP_LIMIT15, IP_WINDOW_MS15);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -25632,14 +26224,14 @@ async function POST12(req) {
 }
 
 // src/pages/api/locations/route.ts
-var route_exports18 = {};
-__export(route_exports18, {
-  GET: () => GET6,
-  runtime: () => runtime18
+var route_exports25 = {};
+__export(route_exports25, {
+  GET: () => GET7,
+  runtime: () => runtime25
 });
-var runtime18 = "nodejs";
-var IP_LIMIT13 = 120;
-var IP_WINDOW_MS13 = 10 * 6e4;
+var runtime25 = "nodejs";
+var IP_LIMIT16 = 120;
+var IP_WINDOW_MS16 = 10 * 6e4;
 var CODE_RE = /^[0-9]{9}$/;
 var UPSTREAM = "https://psgc.gitlab.io/api";
 var CACHE_TTL_MS = 864e5;
@@ -25650,8 +26242,8 @@ function clean(value) {
 function isCode(value) {
   return CODE_RE.test(value);
 }
-async function GET6(req) {
-  const limit = rateLimit(`locations:read:ip:${clientIp(req)}`, IP_LIMIT13, IP_WINDOW_MS13);
+async function GET7(req) {
+  const limit = rateLimit(`locations:read:ip:${clientIp(req)}`, IP_LIMIT16, IP_WINDOW_MS16);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many location lookups. Try again shortly." },
@@ -25743,14 +26335,14 @@ async function GET6(req) {
 }
 
 // src/pages/api/notifications/clear/route.ts
-var route_exports19 = {};
-__export(route_exports19, {
+var route_exports26 = {};
+__export(route_exports26, {
   DELETE: () => DELETE2,
   dynamic: () => dynamic3,
-  runtime: () => runtime19
+  runtime: () => runtime26
 });
 init_rpc();
-var runtime19 = "nodejs";
+var runtime26 = "nodejs";
 var dynamic3 = "force-dynamic";
 async function DELETE2() {
   const token = await readSessionToken();
@@ -25772,13 +26364,13 @@ async function DELETE2() {
 }
 
 // src/pages/api/notifications/[id]/delete/route.ts
-var route_exports20 = {};
-__export(route_exports20, {
+var route_exports27 = {};
+__export(route_exports27, {
   DELETE: () => DELETE3,
-  runtime: () => runtime20
+  runtime: () => runtime27
 });
 init_rpc();
-var runtime20 = "nodejs";
+var runtime27 = "nodejs";
 async function DELETE3(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) {
@@ -25801,14 +26393,14 @@ async function DELETE3(_request2, ctx) {
 }
 
 // src/pages/api/notifications/[id]/read/route.ts
-var route_exports21 = {};
-__export(route_exports21, {
-  POST: () => POST13,
-  runtime: () => runtime21
+var route_exports28 = {};
+__export(route_exports28, {
+  POST: () => POST19,
+  runtime: () => runtime28
 });
 init_rpc();
-var runtime21 = "nodejs";
-async function POST13(_request2, ctx) {
+var runtime28 = "nodejs";
+async function POST19(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25830,14 +26422,14 @@ async function POST13(_request2, ctx) {
 }
 
 // src/pages/api/notifications/read-all/route.ts
-var route_exports22 = {};
-__export(route_exports22, {
-  POST: () => POST14,
-  runtime: () => runtime22
+var route_exports29 = {};
+__export(route_exports29, {
+  POST: () => POST20,
+  runtime: () => runtime29
 });
 init_rpc();
-var runtime22 = "nodejs";
-async function POST14() {
+var runtime29 = "nodejs";
+async function POST20() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -25855,11 +26447,11 @@ async function POST14() {
 }
 
 // src/pages/api/ai/chat/route.ts
-var route_exports23 = {};
-__export(route_exports23, {
-  POST: () => POST15,
+var route_exports30 = {};
+__export(route_exports30, {
+  POST: () => POST21,
   dynamic: () => dynamic4,
-  runtime: () => runtime23
+  runtime: () => runtime30
 });
 
 // node_modules/zod/v4/classic/external.js
@@ -45697,7 +46289,7 @@ async function generateAnswer(input2) {
 }
 
 // src/pages/api/ai/chat/route.ts
-var runtime23 = "nodejs";
+var runtime30 = "nodejs";
 var dynamic4 = "force-dynamic";
 var Body = external_exports.object({
   question: external_exports.string().trim().min(3).max(1e3),
@@ -45709,7 +46301,7 @@ function roleFor(account) {
   if (account.governanceModel === "unitary" || account.accountKind === "central") return "central";
   return account.isUnitAccount ? "lsg" : "usg";
 }
-async function POST15(request) {
+async function POST21(request) {
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ ok: false, message: "Ask a question between 3 and 1000 characters." }, { status: 400 });
@@ -45752,15 +46344,15 @@ async function POST15(request) {
 }
 
 // src/pages/api/tour/progress/route.ts
-var route_exports24 = {};
-__export(route_exports24, {
-  GET: () => GET7,
-  POST: () => POST16,
+var route_exports31 = {};
+__export(route_exports31, {
+  GET: () => GET8,
+  POST: () => POST22,
   dynamic: () => dynamic5,
-  runtime: () => runtime24
+  runtime: () => runtime31
 });
 init_rpc();
-var runtime24 = "nodejs";
+var runtime31 = "nodejs";
 var dynamic5 = "force-dynamic";
 var Body2 = external_exports.object({
   completed: external_exports.record(external_exports.string(), external_exports.string()).default({}),
@@ -45782,7 +46374,7 @@ function validRecord(value) {
     ([key, item]) => ENTRY_KEY.test(key) && item.length > 0 && item.length <= 40
   );
 }
-async function GET7() {
+async function GET8() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({
@@ -45811,7 +46403,7 @@ async function GET7() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST16(request) {
+async function POST22(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: true, guest: true });
@@ -45843,17 +46435,17 @@ async function POST16(request) {
 }
 
 // src/pages/api/notifications/route.ts
-var route_exports25 = {};
-__export(route_exports25, {
-  GET: () => GET8,
-  POST: () => POST17,
+var route_exports32 = {};
+__export(route_exports32, {
+  GET: () => GET9,
+  POST: () => POST23,
   dynamic: () => dynamic6,
-  runtime: () => runtime25
+  runtime: () => runtime32
 });
 init_rpc();
-var runtime25 = "nodejs";
+var runtime32 = "nodejs";
 var dynamic6 = "force-dynamic";
-async function GET8() {
+async function GET9() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -45872,7 +46464,7 @@ async function GET8() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST17(request) {
+async function POST23(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -45900,10 +46492,10 @@ async function POST17(request) {
 }
 
 // src/pages/api/notifications/unread/route.ts
-var route_exports26 = {};
-__export(route_exports26, {
-  GET: () => GET9,
-  runtime: () => runtime26
+var route_exports33 = {};
+__export(route_exports33, {
+  GET: () => GET10,
+  runtime: () => runtime33
 });
 init_rpc();
 
@@ -45926,8 +46518,8 @@ function maybeSweep() {
 }
 
 // src/pages/api/notifications/unread/route.ts
-var runtime26 = "nodejs";
-async function GET9() {
+var runtime33 = "nodejs";
+async function GET10() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -45948,20 +46540,20 @@ async function GET9() {
 }
 
 // src/pages/api/profile/route.ts
-var route_exports27 = {};
-__export(route_exports27, {
-  GET: () => GET10,
+var route_exports34 = {};
+__export(route_exports34, {
+  GET: () => GET11,
   PATCH: () => PATCH,
   dynamic: () => dynamic7,
-  runtime: () => runtime27
+  runtime: () => runtime34
 });
 init_rpc();
-var runtime27 = "nodejs";
+var runtime34 = "nodejs";
 var dynamic7 = "force-dynamic";
 function fail(reason, status = 400) {
   return NextResponse.json({ ok: false, message: messageFor(reason) }, { status });
 }
-async function GET10() {
+async function GET11() {
   const token = await readSessionToken();
   if (!token) return fail("unauthenticated", 401);
   try {
@@ -46053,17 +46645,17 @@ async function PATCH(request) {
 }
 
 // src/pages/api/profile/avatar/route.ts
-var route_exports28 = {};
-__export(route_exports28, {
+var route_exports35 = {};
+__export(route_exports35, {
   AVATAR_MAX_BYTES: () => AVATAR_MAX_BYTES,
   DELETE: () => DELETE4,
-  GET: () => GET11,
+  GET: () => GET12,
   MIME_EXT: () => MIME_EXT,
-  POST: () => POST18,
+  POST: () => POST24,
   PUT: () => PUT,
   detectImageMime: () => detectImageMime,
   dynamic: () => dynamic8,
-  runtime: () => runtime28,
+  runtime: () => runtime35,
   sanitizeName: () => sanitizeName
 });
 import { randomUUID } from "node:crypto";
@@ -46087,7 +46679,7 @@ function buildTaskAssignmentStoragePath(args) {
 }
 
 // src/pages/api/profile/avatar/route.ts
-var runtime28 = "nodejs";
+var runtime35 = "nodejs";
 var dynamic8 = "force-dynamic";
 var AVATAR_MAX_BYTES = 10 * 1024 * 1024;
 var MIME_EXT = {
@@ -46148,7 +46740,7 @@ function detectImageMime(bytes) {
 function isAllowedImageMime(mime) {
   return mime.startsWith("image/") && !!MIME_EXT[mime];
 }
-async function GET11() {
+async function GET12() {
   const token = await readSessionToken();
   if (!token) return fail2("unauthenticated", 401);
   try {
@@ -46186,7 +46778,7 @@ async function GET11() {
     return fail2("retry", 503);
   }
 }
-async function POST18(request) {
+async function POST24(request) {
   const token = await readSessionToken();
   if (!token) return fail2("unauthenticated", 401);
   let body;
@@ -46301,15 +46893,15 @@ async function DELETE4() {
 }
 
 // src/pages/api/profile/appearance/route.ts
-var route_exports29 = {};
-__export(route_exports29, {
-  GET: () => GET12,
-  POST: () => POST19,
+var route_exports36 = {};
+__export(route_exports36, {
+  GET: () => GET13,
+  POST: () => POST25,
   dynamic: () => dynamic9,
-  runtime: () => runtime29
+  runtime: () => runtime36
 });
 init_rpc();
-var runtime29 = "nodejs";
+var runtime36 = "nodejs";
 var dynamic9 = "force-dynamic";
 function fail3(reason, status = 400) {
   return NextResponse.json({ ok: false, message: messageFor(reason), reason }, { status });
@@ -46322,7 +46914,7 @@ function normalizeHex(value) {
 function normalizeMode(value) {
   return value === "light" || value === "dark" || value === "system" ? value : null;
 }
-async function GET12() {
+async function GET13() {
   const token = await readSessionToken();
   if (!token) return fail3("unauthenticated", 401);
   try {
@@ -46343,7 +46935,7 @@ async function GET12() {
     return fail3("retry", 503);
   }
 }
-async function POST19(request) {
+async function POST25(request) {
   const token = await readSessionToken();
   if (!token) return fail3("unauthenticated", 401);
   let body;
@@ -46371,15 +46963,15 @@ async function POST19(request) {
 }
 
 // src/pages/api/profile/picture/route.ts
-var route_exports30 = {};
-__export(route_exports30, {
-  POST: () => POST20,
+var route_exports37 = {};
+__export(route_exports37, {
+  POST: () => POST26,
   dynamic: () => dynamic10,
-  runtime: () => runtime30
+  runtime: () => runtime37
 });
 import { randomUUID as randomUUID2 } from "node:crypto";
 init_rpc();
-var runtime30 = "nodejs";
+var runtime37 = "nodejs";
 var dynamic10 = "force-dynamic";
 var MAX_SIZE = 10 * 1024 * 1024;
 var MIME_EXT2 = {
@@ -46416,7 +47008,7 @@ function detectImageMime2(bytes) {
   }
   return null;
 }
-async function POST20(request) {
+async function POST26(request) {
   const token = await readSessionToken();
   if (!token) return fail4("unauthenticated", 401);
   try {
@@ -46470,24 +47062,24 @@ async function POST20(request) {
 }
 
 // src/pages/api/profile/password/request/route.ts
-var route_exports31 = {};
-__export(route_exports31, {
-  POST: () => POST21,
+var route_exports38 = {};
+__export(route_exports38, {
+  POST: () => POST27,
   dynamic: () => dynamic11,
-  runtime: () => runtime31
+  runtime: () => runtime38
 });
 init_rpc();
-var runtime31 = "nodejs";
+var runtime38 = "nodejs";
 var dynamic11 = "force-dynamic";
-var OTP_MINUTES4 = 15;
-var IP_LIMIT14 = 6;
-var IP_WINDOW_MS14 = 15 * 6e4;
-async function POST21(request) {
+var OTP_MINUTES5 = 15;
+var IP_LIMIT17 = 6;
+var IP_WINDOW_MS17 = 15 * 6e4;
+async function POST27(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   }
-  const limit = rateLimit(`profile:password:ip:${clientIp(request)}`, IP_LIMIT14, IP_WINDOW_MS14);
+  const limit = rateLimit(`profile:password:ip:${clientIp(request)}`, IP_LIMIT17, IP_WINDOW_MS17);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: messageFor("rate_limited") },
@@ -46506,12 +47098,12 @@ async function POST21(request) {
     const started = await callRpc("begin_password_reset", {
       p_email: email3,
       p_otp_hash: hmacOtp(code),
-      p_ttl_minutes: OTP_MINUTES4
+      p_ttl_minutes: OTP_MINUTES5
     });
     if (!started) return NextResponse.json({ ok: true });
     const url2 = `${siteUrl()}/login?mode=change-password&email=${encodeURIComponent(email3)}&code=${code}`;
     try {
-      await sendBranded(passwordChangeEmail({ to: email3, code, minutes: OTP_MINUTES4, url: url2 }));
+      await sendBranded(passwordChangeEmail({ to: email3, code, minutes: OTP_MINUTES5, url: url2 }));
     } catch (mailError) {
       console.error("[profile:password:mail]", mailError instanceof Error ? mailError.message : "mail failed");
       return NextResponse.json({
@@ -46528,26 +47120,26 @@ async function POST21(request) {
 }
 
 // src/pages/api/organization/route.ts
-var route_exports32 = {};
-__export(route_exports32, {
-  POST: () => POST22,
-  runtime: () => runtime32
+var route_exports39 = {};
+__export(route_exports39, {
+  POST: () => POST28,
+  runtime: () => runtime39
 });
 init_rpc();
-var runtime32 = "nodejs";
-var IP_LIMIT15 = 12;
-var IP_WINDOW_MS15 = 10 * 6e4;
+var runtime39 = "nodejs";
+var IP_LIMIT18 = 12;
+var IP_WINDOW_MS18 = 10 * 6e4;
 var GOVERNANCE_MODELS = ["federated", "unitary"];
 var MEMBER_ROLES = ["usg_officer", "lsg_officer", "council_officer", "advisor"];
 var UNIT_TYPES = ["usg", "lsg", "college", "campus", "department", "council"];
-async function POST22(req) {
+async function POST28(req) {
   let body;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ ok: false, message: "Malformed request." }, { status: 400 });
   }
-  const limit = rateLimit(`organization:ip:${clientIp(req)}`, IP_LIMIT15, IP_WINDOW_MS15);
+  const limit = rateLimit(`organization:ip:${clientIp(req)}`, IP_LIMIT18, IP_WINDOW_MS18);
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many organizations created from this connection. Please try again later." },
@@ -46634,12 +47226,12 @@ async function POST22(req) {
 }
 
 // src/pages/api/portal/palette/route.ts
-var route_exports33 = {};
-__export(route_exports33, {
-  GET: () => GET13,
-  POST: () => POST23,
+var route_exports40 = {};
+__export(route_exports40, {
+  GET: () => GET14,
+  POST: () => POST29,
   dynamic: () => dynamic12,
-  runtime: () => runtime33
+  runtime: () => runtime40
 });
 init_rpc();
 
@@ -46650,12 +47242,12 @@ function isPalette(value) {
 }
 
 // src/pages/api/portal/palette/route.ts
-var runtime33 = "nodejs";
+var runtime40 = "nodejs";
 var dynamic12 = "force-dynamic";
 function fail5(reason, status = 400) {
   return NextResponse.json({ ok: false, message: messageFor(reason) }, { status });
 }
-async function GET13() {
+async function GET14() {
   const token = await readSessionToken();
   if (!token) return fail5("unauthenticated", 401);
   try {
@@ -46667,7 +47259,7 @@ async function GET13() {
     return fail5("retry", 503);
   }
 }
-async function POST23(request) {
+async function POST29(request) {
   const token = await readSessionToken();
   if (!token) return fail5("unauthenticated", 401);
   let body;
@@ -46691,11 +47283,11 @@ async function POST23(request) {
 }
 
 // src/pages/api/portal/session/route.ts
-var route_exports34 = {};
-__export(route_exports34, {
-  GET: () => GET14,
+var route_exports41 = {};
+__export(route_exports41, {
+  GET: () => GET15,
   dynamic: () => dynamic13,
-  runtime: () => runtime34
+  runtime: () => runtime41
 });
 init_rpc();
 
@@ -46724,9 +47316,9 @@ async function resolveWorkspaceRole(token) {
 }
 
 // src/pages/api/portal/session/route.ts
-var runtime34 = "nodejs";
+var runtime41 = "nodejs";
 var dynamic13 = "force-dynamic";
-async function GET14() {
+async function GET15() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -46747,7 +47339,7 @@ async function GET14() {
       return fallback;
     }
   }
-  const [dashboard, unitChart, notificationResult, profile] = await Promise.all([
+  const [dashboard, unitChart, notificationResult, profile, lockState] = await Promise.all([
     read(
       "list_dashboard",
       { p_session_token: token },
@@ -46767,7 +47359,8 @@ async function GET14() {
       { p_session_token: token, p_limit: 50 },
       { ok: true, notifications: [], unreadCount: 0 }
     ),
-    read("get_my_profile", { p_session_token: token }, { ok: false })
+    read("get_my_profile", { p_session_token: token }, { ok: false }),
+    read("self_deletion_state", { p_session_token: token }, { ok: true, locked: false })
   ]);
   const budget = role.side === "lsg" ? await read(
     "lsg_budget_dashboard",
@@ -46792,19 +47385,20 @@ async function GET14() {
     notifications: notificationResult.notifications ?? [],
     unreadCount: notificationResult.unreadCount ?? 0,
     budget,
-    appearance
+    appearance,
+    lock: lockState
   });
 }
 
 // src/pages/api/reports/executive/route.ts
-var route_exports35 = {};
-__export(route_exports35, {
-  GET: () => GET15,
+var route_exports42 = {};
+__export(route_exports42, {
+  GET: () => GET16,
   dynamic: () => dynamic14,
-  runtime: () => runtime35
+  runtime: () => runtime42
 });
 init_rpc();
-var runtime35 = "nodejs";
+var runtime42 = "nodejs";
 var dynamic14 = "force-dynamic";
 var PENDING = /* @__PURE__ */ new Set(["submitted", "returned"]);
 function isCancelled(event) {
@@ -46861,7 +47455,7 @@ function eventTotals(events) {
     cancelledEvents: events.length - live.length
   };
 }
-async function GET15(request) {
+async function GET16(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -47015,14 +47609,14 @@ async function GET15(request) {
 }
 
 // src/pages/api/tasks/[id]/close/route.ts
-var route_exports36 = {};
-__export(route_exports36, {
-  POST: () => POST24,
-  runtime: () => runtime36
+var route_exports43 = {};
+__export(route_exports43, {
+  POST: () => POST30,
+  runtime: () => runtime43
 });
 init_rpc();
-var runtime36 = "nodejs";
-async function POST24(request, ctx) {
+var runtime43 = "nodejs";
+async function POST30(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47045,19 +47639,19 @@ async function POST24(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/comments/route.ts
-var route_exports37 = {};
-__export(route_exports37, {
+var route_exports44 = {};
+__export(route_exports44, {
   DELETE: () => DELETE5,
-  GET: () => GET16,
+  GET: () => GET17,
   PATCH: () => PATCH2,
-  POST: () => POST25,
+  POST: () => POST31,
   dynamic: () => dynamic15,
-  runtime: () => runtime37
+  runtime: () => runtime44
 });
 init_rpc();
-var runtime37 = "nodejs";
+var runtime44 = "nodejs";
 var dynamic15 = "force-dynamic";
-async function GET16(_request2, ctx) {
+async function GET17(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -47136,7 +47730,7 @@ async function PATCH2(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST25(request, ctx) {
+async function POST31(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -47164,14 +47758,14 @@ async function POST25(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/decide/route.ts
-var route_exports38 = {};
-__export(route_exports38, {
-  POST: () => POST26,
-  runtime: () => runtime38
+var route_exports45 = {};
+__export(route_exports45, {
+  POST: () => POST32,
+  runtime: () => runtime45
 });
 init_rpc();
-var runtime38 = "nodejs";
-async function POST26(request, ctx) {
+var runtime45 = "nodejs";
+async function POST32(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47205,14 +47799,14 @@ async function POST26(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/decision/route.ts
-var route_exports39 = {};
-__export(route_exports39, {
-  POST: () => POST27,
-  runtime: () => runtime39
+var route_exports46 = {};
+__export(route_exports46, {
+  POST: () => POST33,
+  runtime: () => runtime46
 });
 init_rpc();
-var runtime39 = "nodejs";
-async function POST27(request, ctx) {
+var runtime46 = "nodejs";
+async function POST33(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47243,14 +47837,14 @@ async function POST27(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/discard/route.ts
-var route_exports40 = {};
-__export(route_exports40, {
-  POST: () => POST28,
-  runtime: () => runtime40
+var route_exports47 = {};
+__export(route_exports47, {
+  POST: () => POST34,
+  runtime: () => runtime47
 });
 init_rpc();
-var runtime40 = "nodejs";
-async function POST28(_request2, ctx) {
+var runtime47 = "nodejs";
+async function POST34(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47269,19 +47863,19 @@ async function POST28(_request2, ctx) {
 }
 
 // src/pages/api/tasks/[id]/files/route.ts
-var route_exports41 = {};
-__export(route_exports41, {
+var route_exports48 = {};
+__export(route_exports48, {
   DELETE: () => DELETE6,
-  GET: () => GET17,
+  GET: () => GET18,
   PATCH: () => PATCH3,
-  POST: () => POST29,
+  POST: () => POST35,
   dynamic: () => dynamic16,
-  runtime: () => runtime41
+  runtime: () => runtime48
 });
 init_rpc();
-var runtime41 = "nodejs";
+var runtime48 = "nodejs";
 var dynamic16 = "force-dynamic";
-async function GET17(_request2, ctx) {
+async function GET18(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -47346,7 +47940,7 @@ async function DELETE6(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST29(request, ctx) {
+async function POST35(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -47378,18 +47972,18 @@ async function POST29(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/post-files/route.ts
-var route_exports42 = {};
-__export(route_exports42, {
+var route_exports49 = {};
+__export(route_exports49, {
   DELETE: () => DELETE7,
-  GET: () => GET18,
-  POST: () => POST30,
+  GET: () => GET19,
+  POST: () => POST36,
   dynamic: () => dynamic17,
-  runtime: () => runtime42
+  runtime: () => runtime49
 });
 init_rpc();
-var runtime42 = "nodejs";
+var runtime49 = "nodejs";
 var dynamic17 = "force-dynamic";
-async function GET18(_request2, ctx) {
+async function GET19(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -47405,7 +47999,7 @@ async function GET18(_request2, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST30(request, ctx) {
+async function POST36(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47470,14 +48064,14 @@ async function DELETE7(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/publish/route.ts
-var route_exports43 = {};
-__export(route_exports43, {
-  POST: () => POST31,
-  runtime: () => runtime43
+var route_exports50 = {};
+__export(route_exports50, {
+  POST: () => POST37,
+  runtime: () => runtime50
 });
 init_rpc();
-var runtime43 = "nodejs";
-async function POST31(_request2, ctx) {
+var runtime50 = "nodejs";
+async function POST37(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47496,14 +48090,14 @@ async function POST31(_request2, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/answer/route.ts
-var route_exports44 = {};
-__export(route_exports44, {
-  POST: () => POST32,
-  runtime: () => runtime44
+var route_exports51 = {};
+__export(route_exports51, {
+  POST: () => POST38,
+  runtime: () => runtime51
 });
 init_rpc();
-var runtime44 = "nodejs";
-async function POST32(request, ctx) {
+var runtime51 = "nodejs";
+async function POST38(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47539,10 +48133,10 @@ async function POST32(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var route_exports45 = {};
-__export(route_exports45, {
-  GET: () => GET19,
-  runtime: () => runtime45
+var route_exports52 = {};
+__export(route_exports52, {
+  GET: () => GET20,
+  runtime: () => runtime52
 });
 init_rpc();
 
@@ -47601,14 +48195,14 @@ function contentDispositionFor(fileName) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/file/route.ts
-var runtime45 = "nodejs";
+var runtime52 = "nodejs";
 function statusForReason(reason) {
   if (reason === "unauthenticated") return 401;
   if (reason === "rate_limited") return 429;
   if (reason === "forbidden") return 403;
   return 400;
 }
-async function GET19(req, ctx) {
+async function GET20(req, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -47657,14 +48251,14 @@ async function GET19(req, ctx) {
 }
 
 // src/pages/api/tasks/[id]/requirements/[reqId]/review/route.ts
-var route_exports46 = {};
-__export(route_exports46, {
-  POST: () => POST33,
-  runtime: () => runtime46
+var route_exports53 = {};
+__export(route_exports53, {
+  POST: () => POST39,
+  runtime: () => runtime53
 });
 init_rpc();
-var runtime46 = "nodejs";
-async function POST33(request, ctx) {
+var runtime53 = "nodejs";
+async function POST39(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47697,21 +48291,21 @@ async function POST33(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/route.ts
-var route_exports47 = {};
-__export(route_exports47, {
+var route_exports54 = {};
+__export(route_exports54, {
   DELETE: () => DELETE8,
-  GET: () => GET20,
+  GET: () => GET21,
   PATCH: () => PATCH4,
   dynamic: () => dynamic18,
-  runtime: () => runtime47
+  runtime: () => runtime54
 });
 init_rpc();
-var runtime47 = "nodejs";
+var runtime54 = "nodejs";
 var dynamic18 = "force-dynamic";
 function isUsg(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET20(_request2, ctx) {
+async function GET21(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -47823,14 +48417,14 @@ async function PATCH4(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/stage/route.ts
-var route_exports48 = {};
-__export(route_exports48, {
-  POST: () => POST34,
-  runtime: () => runtime48
+var route_exports55 = {};
+__export(route_exports55, {
+  POST: () => POST40,
+  runtime: () => runtime55
 });
 init_rpc();
-var runtime48 = "nodejs";
-async function POST34(request, ctx) {
+var runtime55 = "nodejs";
+async function POST40(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47863,14 +48457,14 @@ async function POST34(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/submit/route.ts
-var route_exports49 = {};
-__export(route_exports49, {
-  POST: () => POST35,
-  runtime: () => runtime49
+var route_exports56 = {};
+__export(route_exports56, {
+  POST: () => POST41,
+  runtime: () => runtime56
 });
 init_rpc();
-var runtime49 = "nodejs";
-async function POST35(request, ctx) {
+var runtime56 = "nodejs";
+async function POST41(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47901,14 +48495,14 @@ async function POST35(request, ctx) {
 }
 
 // src/pages/api/tasks/[id]/withdraw/route.ts
-var route_exports50 = {};
-__export(route_exports50, {
-  POST: () => POST36,
-  runtime: () => runtime50
+var route_exports57 = {};
+__export(route_exports57, {
+  POST: () => POST42,
+  runtime: () => runtime57
 });
 init_rpc();
-var runtime50 = "nodejs";
-async function POST36(request, ctx) {
+var runtime57 = "nodejs";
+async function POST42(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const account = await currentAccount();
@@ -47940,20 +48534,20 @@ async function POST36(request, ctx) {
 }
 
 // src/pages/api/tasks/route.ts
-var route_exports51 = {};
-__export(route_exports51, {
-  GET: () => GET21,
-  POST: () => POST37,
+var route_exports58 = {};
+__export(route_exports58, {
+  GET: () => GET22,
+  POST: () => POST43,
   dynamic: () => dynamic19,
-  runtime: () => runtime51
+  runtime: () => runtime58
 });
 init_rpc();
-var runtime51 = "nodejs";
+var runtime58 = "nodejs";
 var dynamic19 = "force-dynamic";
 function isUsg2(account) {
   return Boolean(account && account.accountKind !== "lsg");
 }
-async function GET21(request) {
+async function GET22(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -48013,7 +48607,7 @@ async function GET21(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST37(request) {
+async function POST43(request) {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -48065,12 +48659,12 @@ async function POST37(request) {
 }
 
 // src/pages/api/surveys/route.ts
-var route_exports52 = {};
-__export(route_exports52, {
-  GET: () => GET22,
-  POST: () => POST38,
+var route_exports59 = {};
+__export(route_exports59, {
+  GET: () => GET23,
+  POST: () => POST44,
   dynamic: () => dynamic20,
-  runtime: () => runtime52
+  runtime: () => runtime59
 });
 init_rpc();
 
@@ -48083,9 +48677,9 @@ function normalizeAccessMode(mode) {
 }
 
 // src/pages/api/surveys/route.ts
-var runtime52 = "nodejs";
+var runtime59 = "nodejs";
 var dynamic20 = "force-dynamic";
-async function GET22() {
+async function GET23() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -48097,7 +48691,7 @@ async function GET22() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST38(request) {
+async function POST44(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -48128,18 +48722,18 @@ async function POST38(request) {
 }
 
 // src/pages/api/surveys/[id]/route.ts
-var route_exports53 = {};
-__export(route_exports53, {
+var route_exports60 = {};
+__export(route_exports60, {
   DELETE: () => DELETE9,
-  GET: () => GET23,
+  GET: () => GET24,
   PATCH: () => PATCH5,
   dynamic: () => dynamic21,
-  runtime: () => runtime53
+  runtime: () => runtime60
 });
 init_rpc();
-var runtime53 = "nodejs";
+var runtime60 = "nodejs";
 var dynamic21 = "force-dynamic";
-async function GET23(_request2, ctx) {
+async function GET24(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48204,16 +48798,16 @@ async function DELETE9(_request2, ctx) {
 }
 
 // src/pages/api/surveys/[id]/questions/route.ts
-var route_exports54 = {};
-__export(route_exports54, {
-  POST: () => POST39,
+var route_exports61 = {};
+__export(route_exports61, {
+  POST: () => POST45,
   dynamic: () => dynamic22,
-  runtime: () => runtime54
+  runtime: () => runtime61
 });
 init_rpc();
-var runtime54 = "nodejs";
+var runtime61 = "nodejs";
 var dynamic22 = "force-dynamic";
-async function POST39(request, ctx) {
+async function POST45(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48263,15 +48857,15 @@ async function POST39(request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/questions/[qid]/route.ts
-var route_exports55 = {};
-__export(route_exports55, {
+var route_exports62 = {};
+__export(route_exports62, {
   DELETE: () => DELETE10,
   PATCH: () => PATCH6,
   dynamic: () => dynamic23,
-  runtime: () => runtime55
+  runtime: () => runtime62
 });
 init_rpc();
-var runtime55 = "nodejs";
+var runtime62 = "nodejs";
 var dynamic23 = "force-dynamic";
 async function PATCH6(request, ctx) {
   const token = await readSessionToken();
@@ -48324,16 +48918,16 @@ async function DELETE10(_request2, ctx) {
 }
 
 // src/pages/api/surveys/[id]/status/route.ts
-var route_exports56 = {};
-__export(route_exports56, {
-  POST: () => POST40,
+var route_exports63 = {};
+__export(route_exports63, {
+  POST: () => POST46,
   dynamic: () => dynamic24,
-  runtime: () => runtime56
+  runtime: () => runtime63
 });
 init_rpc();
-var runtime56 = "nodejs";
+var runtime63 = "nodejs";
 var dynamic24 = "force-dynamic";
-async function POST40(request, ctx) {
+async function POST46(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48358,16 +48952,16 @@ async function POST40(request, ctx) {
 }
 
 // src/pages/api/surveys/[id]/results/route.ts
-var route_exports57 = {};
-__export(route_exports57, {
-  GET: () => GET24,
+var route_exports64 = {};
+__export(route_exports64, {
+  GET: () => GET25,
   dynamic: () => dynamic25,
-  runtime: () => runtime57
+  runtime: () => runtime64
 });
 init_rpc();
-var runtime57 = "nodejs";
+var runtime64 = "nodejs";
 var dynamic25 = "force-dynamic";
-async function GET24(_request2, ctx) {
+async function GET25(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48390,11 +48984,11 @@ async function GET24(_request2, ctx) {
 }
 
 // src/pages/api/surveys/[id]/export/route.ts
-var route_exports58 = {};
-__export(route_exports58, {
-  GET: () => GET25,
+var route_exports65 = {};
+__export(route_exports65, {
+  GET: () => GET26,
   dynamic: () => dynamic26,
-  runtime: () => runtime58
+  runtime: () => runtime65
 });
 init_rpc();
 
@@ -48477,7 +49071,7 @@ async function buildXlsx(spec) {
 }
 
 // src/pages/api/surveys/[id]/export/route.ts
-var runtime58 = "nodejs";
+var runtime65 = "nodejs";
 var dynamic26 = "force-dynamic";
 function asText(value) {
   if (value === null || value === void 0) return "";
@@ -48485,7 +49079,7 @@ function asText(value) {
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
-async function GET25(_request2, ctx) {
+async function GET26(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return new Response("Sign in to continue.", { status: 401 });
   const { id } = await ctx.params;
@@ -48533,17 +49127,17 @@ async function GET25(_request2, ctx) {
 }
 
 // src/pages/api/surveys/[id]/viewers/route.ts
-var route_exports59 = {};
-__export(route_exports59, {
-  GET: () => GET26,
-  POST: () => POST41,
+var route_exports66 = {};
+__export(route_exports66, {
+  GET: () => GET27,
+  POST: () => POST47,
   dynamic: () => dynamic27,
-  runtime: () => runtime59
+  runtime: () => runtime66
 });
 init_rpc();
-var runtime59 = "nodejs";
+var runtime66 = "nodejs";
 var dynamic27 = "force-dynamic";
-async function GET26(_request2, ctx) {
+async function GET27(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   await ctx.params;
@@ -48557,7 +49151,7 @@ async function GET26(_request2, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST41(request, ctx) {
+async function POST47(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48582,17 +49176,17 @@ async function POST41(request, ctx) {
 }
 
 // src/pages/api/public/surveys/[id]/route.ts
-var route_exports60 = {};
-__export(route_exports60, {
-  GET: () => GET27,
-  POST: () => POST42,
+var route_exports67 = {};
+__export(route_exports67, {
+  GET: () => GET28,
+  POST: () => POST48,
   dynamic: () => dynamic28,
-  runtime: () => runtime60
+  runtime: () => runtime67
 });
 init_rpc();
-var runtime60 = "nodejs";
+var runtime67 = "nodejs";
 var dynamic28 = "force-dynamic";
-async function GET27(request, ctx) {
+async function GET28(request, ctx) {
   const { id } = await ctx.params;
   const url2 = new URL(request.url);
   const email3 = url2.searchParams.get("email") ?? "";
@@ -48611,7 +49205,7 @@ async function GET27(request, ctx) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST42(request, ctx) {
+async function POST48(request, ctx) {
   const { id } = await ctx.params;
   let body = {};
   try {
@@ -48677,17 +49271,17 @@ async function POST42(request, ctx) {
 }
 
 // src/pages/api/survey-requests/route.ts
-var route_exports61 = {};
-__export(route_exports61, {
-  GET: () => GET28,
-  POST: () => POST43,
+var route_exports68 = {};
+__export(route_exports68, {
+  GET: () => GET29,
+  POST: () => POST49,
   dynamic: () => dynamic29,
-  runtime: () => runtime61
+  runtime: () => runtime68
 });
 init_rpc();
-var runtime61 = "nodejs";
+var runtime68 = "nodejs";
 var dynamic29 = "force-dynamic";
-async function GET28() {
+async function GET29() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -48701,7 +49295,7 @@ async function GET28() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST43(request) {
+async function POST49(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -48726,17 +49320,17 @@ async function POST43(request) {
 }
 
 // src/pages/api/survey-requests/[id]/route.ts
-var route_exports62 = {};
-__export(route_exports62, {
-  GET: () => GET29,
+var route_exports69 = {};
+__export(route_exports69, {
+  GET: () => GET30,
   PATCH: () => PATCH7,
   dynamic: () => dynamic30,
-  runtime: () => runtime62
+  runtime: () => runtime69
 });
 init_rpc();
-var runtime62 = "nodejs";
+var runtime69 = "nodejs";
 var dynamic30 = "force-dynamic";
-async function GET29(_request2, ctx) {
+async function GET30(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48779,17 +49373,17 @@ async function PATCH7(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/files/route.ts
-var route_exports63 = {};
-__export(route_exports63, {
+var route_exports70 = {};
+__export(route_exports70, {
   DELETE: () => DELETE11,
-  POST: () => POST44,
+  POST: () => POST50,
   dynamic: () => dynamic31,
-  runtime: () => runtime63
+  runtime: () => runtime70
 });
 init_rpc();
-var runtime63 = "nodejs";
+var runtime70 = "nodejs";
 var dynamic31 = "force-dynamic";
-async function POST44(request, ctx) {
+async function POST50(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48844,16 +49438,16 @@ async function DELETE11(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/stage/route.ts
-var route_exports64 = {};
-__export(route_exports64, {
-  POST: () => POST45,
+var route_exports71 = {};
+__export(route_exports71, {
+  POST: () => POST51,
   dynamic: () => dynamic32,
-  runtime: () => runtime64
+  runtime: () => runtime71
 });
 init_rpc();
-var runtime64 = "nodejs";
+var runtime71 = "nodejs";
 var dynamic32 = "force-dynamic";
-async function POST45(request, ctx) {
+async function POST51(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48875,16 +49469,16 @@ async function POST45(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/decision/route.ts
-var route_exports65 = {};
-__export(route_exports65, {
-  POST: () => POST46,
+var route_exports72 = {};
+__export(route_exports72, {
+  POST: () => POST52,
   dynamic: () => dynamic33,
-  runtime: () => runtime65
+  runtime: () => runtime72
 });
 init_rpc();
-var runtime65 = "nodejs";
+var runtime72 = "nodejs";
 var dynamic33 = "force-dynamic";
-async function POST46(request, ctx) {
+async function POST52(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48913,16 +49507,16 @@ async function POST46(request, ctx) {
 }
 
 // src/pages/api/survey-requests/[id]/link/route.ts
-var route_exports66 = {};
-__export(route_exports66, {
-  POST: () => POST47,
+var route_exports73 = {};
+__export(route_exports73, {
+  POST: () => POST53,
   dynamic: () => dynamic34,
-  runtime: () => runtime66
+  runtime: () => runtime73
 });
 init_rpc();
-var runtime66 = "nodejs";
+var runtime73 = "nodejs";
 var dynamic34 = "force-dynamic";
-async function POST47(request, ctx) {
+async function POST53(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -48948,16 +49542,16 @@ async function POST47(request, ctx) {
 }
 
 // src/pages/api/units/route.ts
-var route_exports67 = {};
-__export(route_exports67, {
-  GET: () => GET30,
+var route_exports74 = {};
+__export(route_exports74, {
+  GET: () => GET31,
   dynamic: () => dynamic35,
-  runtime: () => runtime67
+  runtime: () => runtime74
 });
 init_rpc();
-var runtime67 = "nodejs";
+var runtime74 = "nodejs";
 var dynamic35 = "force-dynamic";
-async function GET30() {
+async function GET31() {
   const token = await readSessionToken();
   if (!token) {
     return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
@@ -48988,9 +49582,9 @@ async function GET30() {
 }
 
 // src/pages/api/uploads/route.ts
-var route_exports68 = {};
-__export(route_exports68, {
-  POST: () => POST48
+var route_exports75 = {};
+__export(route_exports75, {
+  POST: () => POST54
 });
 init_rpc();
 function fail6(reason, status = 400) {
@@ -49138,7 +49732,7 @@ async function handleJson(req, token) {
   }
   return fail6("invalid_request");
 }
-async function POST48(req) {
+async function POST54(req) {
   const token = await readSessionToken();
   if (!token) return fail6("unauthenticated", 401);
   try {
@@ -49152,12 +49746,12 @@ async function POST48(req) {
 // src/pages/api/documents/upload.ts
 var upload_exports = {};
 __export(upload_exports, {
-  POST: () => POST49,
+  POST: () => POST55,
   dynamic: () => dynamic36,
-  runtime: () => runtime68
+  runtime: () => runtime75
 });
 init_supabase();
-var runtime68 = "nodejs";
+var runtime75 = "nodejs";
 var dynamic36 = "force-dynamic";
 var BUCKET = "smartgov-documents";
 function sanitizeName3(name) {
@@ -49176,7 +49770,7 @@ async function resolveAccount(token) {
     displayName: String(row.display_name || "Unknown")
   };
 }
-async function POST49(request) {
+async function POST55(request) {
   try {
     const token = await readSessionToken();
     if (!token) return NextResponse.json({ ok: false, message: "Not authenticated." }, { status: 401 });
@@ -49240,25 +49834,25 @@ async function POST49(request) {
 // src/pages/api/documents/upload-chunk.ts
 var upload_chunk_exports = {};
 __export(upload_chunk_exports, {
-  POST: () => POST50,
+  POST: () => POST56,
   dynamic: () => dynamic37,
-  runtime: () => runtime69
+  runtime: () => runtime76
 });
-var runtime69 = "nodejs";
+var runtime76 = "nodejs";
 var dynamic37 = "force-dynamic";
-async function POST50() {
+async function POST56() {
   throw new Error("chunk_upload_fallback_to_proxy");
 }
 
 // src/pages/api/documents/preview.ts
 var preview_exports = {};
 __export(preview_exports, {
-  GET: () => GET31,
+  GET: () => GET32,
   dynamic: () => dynamic38,
-  runtime: () => runtime70
+  runtime: () => runtime77
 });
 init_supabase();
-var runtime70 = "nodejs";
+var runtime77 = "nodejs";
 var dynamic38 = "force-dynamic";
 var BUCKET2 = "smartgov-documents";
 function inferMime(name) {
@@ -49280,7 +49874,7 @@ async function resolveAccount2(token) {
   const row = Array.isArray(data) ? data[0] : data;
   return row ? row : null;
 }
-async function GET31(request) {
+async function GET32(request) {
   try {
     const token = await readSessionToken();
     if (!token) return new Response("Not authenticated.", { status: 401 });
@@ -49328,12 +49922,12 @@ async function GET31(request) {
 // src/pages/api/documents/download.ts
 var download_exports = {};
 __export(download_exports, {
-  GET: () => GET32,
+  GET: () => GET33,
   dynamic: () => dynamic39,
-  runtime: () => runtime71
+  runtime: () => runtime78
 });
 init_supabase();
-var runtime71 = "nodejs";
+var runtime78 = "nodejs";
 var dynamic39 = "force-dynamic";
 var BUCKET3 = "smartgov-documents";
 function inferMime2(name) {
@@ -49353,7 +49947,7 @@ async function resolveAccount3(token) {
   const row = Array.isArray(data) ? data[0] : data;
   return row ? row : null;
 }
-async function GET32(request) {
+async function GET33(request) {
   try {
     const token = await readSessionToken();
     if (!token) return new Response("Not authenticated.", { status: 401 });
@@ -49387,17 +49981,17 @@ async function GET32(request) {
 }
 
 // src/pages/api/events/route.ts
-var route_exports69 = {};
-__export(route_exports69, {
-  GET: () => GET33,
-  POST: () => POST51,
+var route_exports76 = {};
+__export(route_exports76, {
+  GET: () => GET34,
+  POST: () => POST57,
   dynamic: () => dynamic40,
-  runtime: () => runtime72
+  runtime: () => runtime79
 });
 init_rpc();
-var runtime72 = "nodejs";
+var runtime79 = "nodejs";
 var dynamic40 = "force-dynamic";
-async function GET33() {
+async function GET34() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -49409,7 +50003,7 @@ async function GET33() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST51(request) {
+async function POST57(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -49464,15 +50058,15 @@ async function POST51(request) {
 }
 
 // src/pages/api/events/[id]/route.ts
-var route_exports70 = {};
-__export(route_exports70, {
+var route_exports77 = {};
+__export(route_exports77, {
   DELETE: () => DELETE12,
   PATCH: () => PATCH8,
   dynamic: () => dynamic41,
-  runtime: () => runtime73
+  runtime: () => runtime80
 });
 init_rpc();
-var runtime73 = "nodejs";
+var runtime80 = "nodejs";
 var dynamic41 = "force-dynamic";
 async function PATCH8(request, ctx) {
   const token = await readSessionToken();
@@ -49527,16 +50121,16 @@ async function DELETE12(_request2, ctx) {
 }
 
 // src/pages/api/events/[id]/decision/route.ts
-var route_exports71 = {};
-__export(route_exports71, {
-  POST: () => POST52,
+var route_exports78 = {};
+__export(route_exports78, {
+  POST: () => POST58,
   dynamic: () => dynamic42,
-  runtime: () => runtime74
+  runtime: () => runtime81
 });
 init_rpc();
-var runtime74 = "nodejs";
+var runtime81 = "nodejs";
 var dynamic42 = "force-dynamic";
-async function POST52(request, ctx) {
+async function POST58(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -49569,16 +50163,16 @@ async function POST52(request, ctx) {
 }
 
 // src/pages/api/events/[id]/cancel/route.ts
-var route_exports72 = {};
-__export(route_exports72, {
-  POST: () => POST53,
+var route_exports79 = {};
+__export(route_exports79, {
+  POST: () => POST59,
   dynamic: () => dynamic43,
-  runtime: () => runtime75
+  runtime: () => runtime82
 });
 init_rpc();
-var runtime75 = "nodejs";
+var runtime82 = "nodejs";
 var dynamic43 = "force-dynamic";
-async function POST53(request, ctx) {
+async function POST59(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -49607,15 +50201,15 @@ async function POST53(request, ctx) {
 }
 
 // src/pages/api/events/[id]/budget/route.ts
-var route_exports73 = {};
-__export(route_exports73, {
-  GET: () => GET34,
-  POST: () => POST54,
+var route_exports80 = {};
+__export(route_exports80, {
+  GET: () => GET35,
+  POST: () => POST60,
   dynamic: () => dynamic44,
-  runtime: () => runtime76
+  runtime: () => runtime83
 });
 init_rpc();
-var runtime76 = "nodejs";
+var runtime83 = "nodejs";
 var dynamic44 = "force-dynamic";
 function isPeriodClosed(error62) {
   const text = error62 instanceof Error ? error62.message : String(error62);
@@ -49628,7 +50222,7 @@ function failure2(error62, context) {
   }
   return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
 }
-async function GET34(_request2, ctx) {
+async function GET35(_request2, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -49670,7 +50264,7 @@ async function GET34(_request2, ctx) {
     return failure2(error62, "events:budget:get");
   }
 }
-async function POST54(request, ctx) {
+async function POST60(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -49718,14 +50312,14 @@ async function POST54(request, ctx) {
 }
 
 // src/pages/api/overview/route.ts
-var route_exports74 = {};
-__export(route_exports74, {
-  GET: () => GET35,
+var route_exports81 = {};
+__export(route_exports81, {
+  GET: () => GET36,
   dynamic: () => dynamic45,
-  runtime: () => runtime77
+  runtime: () => runtime84
 });
 init_rpc();
-var runtime77 = "nodejs";
+var runtime84 = "nodejs";
 var dynamic45 = "force-dynamic";
 function todayStart2() {
   const date5 = /* @__PURE__ */ new Date();
@@ -49745,7 +50339,7 @@ function asNumber2(value) {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
 }
-async function GET35(request) {
+async function GET36(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -49883,14 +50477,14 @@ async function GET35(request) {
 }
 
 // src/pages/api/audit/route.ts
-var route_exports75 = {};
-__export(route_exports75, {
-  GET: () => GET36,
+var route_exports82 = {};
+__export(route_exports82, {
+  GET: () => GET37,
   dynamic: () => dynamic46,
-  runtime: () => runtime78
+  runtime: () => runtime85
 });
 init_rpc();
-var runtime78 = "nodejs";
+var runtime85 = "nodejs";
 var dynamic46 = "force-dynamic";
 function summarize(detail2) {
   if (!detail2 || typeof detail2 !== "object") return "";
@@ -49903,7 +50497,7 @@ function summarize(detail2) {
   }
   return parts.join(" \xB7 ");
 }
-async function GET36(request) {
+async function GET37(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -49939,14 +50533,14 @@ async function GET36(request) {
 }
 
 // src/pages/api/compliance/route.ts
-var route_exports76 = {};
-__export(route_exports76, {
-  GET: () => GET37,
+var route_exports83 = {};
+__export(route_exports83, {
+  GET: () => GET38,
   dynamic: () => dynamic47,
-  runtime: () => runtime79
+  runtime: () => runtime86
 });
 init_rpc();
-var runtime79 = "nodejs";
+var runtime86 = "nodejs";
 var dynamic47 = "force-dynamic";
 var PENDING2 = /* @__PURE__ */ new Set(["submitted", "returned"]);
 function clamp(value) {
@@ -49995,7 +50589,7 @@ function buildRow(input2) {
     standing: score >= 80 ? "On track" : score >= 50 ? "Needs follow-up" : "At risk"
   };
 }
-async function GET37() {
+async function GET38() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -50064,16 +50658,16 @@ async function GET37() {
 }
 
 // src/pages/api/compliance/[councilId]/remind/route.ts
-var route_exports77 = {};
-__export(route_exports77, {
-  POST: () => POST55,
+var route_exports84 = {};
+__export(route_exports84, {
+  POST: () => POST61,
   dynamic: () => dynamic48,
-  runtime: () => runtime80
+  runtime: () => runtime87
 });
 init_rpc();
-var runtime80 = "nodejs";
+var runtime87 = "nodejs";
 var dynamic48 = "force-dynamic";
-async function POST55(request, ctx) {
+async function POST61(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { councilId } = await ctx.params;
@@ -50099,14 +50693,14 @@ async function POST55(request, ctx) {
 }
 
 // src/pages/api/alerts/route.ts
-var route_exports78 = {};
-__export(route_exports78, {
-  GET: () => GET38,
+var route_exports85 = {};
+__export(route_exports85, {
+  GET: () => GET39,
   dynamic: () => dynamic49,
-  runtime: () => runtime81
+  runtime: () => runtime88
 });
 init_rpc();
-var runtime81 = "nodejs";
+var runtime88 = "nodejs";
 var dynamic49 = "force-dynamic";
 var STUCK_CATEGORIES = /* @__PURE__ */ new Set(["In Verification", "Verification Stuck", "stuck"]);
 function formatDate(iso) {
@@ -50129,7 +50723,7 @@ function daysUntil(iso) {
   if (!Number.isFinite(then)) return Number.NaN;
   return Math.ceil((then - Date.now()) / 864e5);
 }
-async function GET38() {
+async function GET39() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -50245,17 +50839,17 @@ async function GET38() {
 }
 
 // src/pages/api/alerts/settings/route.ts
-var route_exports79 = {};
-__export(route_exports79, {
-  GET: () => GET39,
+var route_exports86 = {};
+__export(route_exports86, {
+  GET: () => GET40,
   PATCH: () => PATCH9,
   dynamic: () => dynamic50,
-  runtime: () => runtime82
+  runtime: () => runtime89
 });
 init_rpc();
-var runtime82 = "nodejs";
+var runtime89 = "nodejs";
 var dynamic50 = "force-dynamic";
-async function GET39() {
+async function GET40() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -50309,17 +50903,17 @@ async function PATCH9(request) {
 }
 
 // src/pages/api/budget/allocations/route.ts
-var route_exports80 = {};
-__export(route_exports80, {
-  POST: () => POST56,
+var route_exports87 = {};
+__export(route_exports87, {
+  POST: () => POST62,
   PUT: () => PUT2,
   dynamic: () => dynamic51,
-  runtime: () => runtime83
+  runtime: () => runtime90
 });
 init_rpc();
-var runtime83 = "nodejs";
+var runtime90 = "nodejs";
 var dynamic51 = "force-dynamic";
-async function POST56(request) {
+async function POST62(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -50397,17 +50991,17 @@ async function PUT2(request) {
 }
 
 // src/pages/api/budget/expenses/route.ts
-var route_exports81 = {};
-__export(route_exports81, {
-  GET: () => GET40,
-  POST: () => POST57,
+var route_exports88 = {};
+__export(route_exports88, {
+  GET: () => GET41,
+  POST: () => POST63,
   dynamic: () => dynamic52,
-  runtime: () => runtime84
+  runtime: () => runtime91
 });
 init_rpc();
-var runtime84 = "nodejs";
+var runtime91 = "nodejs";
 var dynamic52 = "force-dynamic";
-async function GET40(request) {
+async function GET41(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -50435,7 +51029,7 @@ async function GET40(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST57(request) {
+async function POST63(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -50488,16 +51082,16 @@ async function POST57(request) {
 }
 
 // src/pages/api/budget/overview/route.ts
-var route_exports82 = {};
-__export(route_exports82, {
-  GET: () => GET41,
+var route_exports89 = {};
+__export(route_exports89, {
+  GET: () => GET42,
   dynamic: () => dynamic53,
-  runtime: () => runtime85
+  runtime: () => runtime92
 });
 init_rpc();
-var runtime85 = "nodejs";
+var runtime92 = "nodejs";
 var dynamic53 = "force-dynamic";
-async function GET41(request) {
+async function GET42(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -50623,17 +51217,17 @@ async function GET41(request) {
 }
 
 // src/pages/api/budget/periods/route.ts
-var route_exports83 = {};
-__export(route_exports83, {
-  GET: () => GET42,
-  POST: () => POST58,
+var route_exports90 = {};
+__export(route_exports90, {
+  GET: () => GET43,
+  POST: () => POST64,
   dynamic: () => dynamic54,
-  runtime: () => runtime86
+  runtime: () => runtime93
 });
 init_rpc();
-var runtime86 = "nodejs";
+var runtime93 = "nodejs";
 var dynamic54 = "force-dynamic";
-async function GET42() {
+async function GET43() {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   try {
@@ -50647,7 +51241,7 @@ async function GET42() {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST58(request) {
+async function POST64(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -50683,14 +51277,14 @@ async function POST58(request) {
 }
 
 // src/pages/api/budget/periods/[id]/route.ts
-var route_exports84 = {};
-__export(route_exports84, {
+var route_exports91 = {};
+__export(route_exports91, {
   PATCH: () => PATCH10,
   dynamic: () => dynamic55,
-  runtime: () => runtime87
+  runtime: () => runtime94
 });
 init_rpc();
-var runtime87 = "nodejs";
+var runtime94 = "nodejs";
 var dynamic55 = "force-dynamic";
 async function PATCH10(request, ctx) {
   const token = await readSessionToken();
@@ -50730,15 +51324,15 @@ async function PATCH10(request, ctx) {
 }
 
 // src/pages/api/budget/requests/route.ts
-var route_exports85 = {};
-__export(route_exports85, {
-  GET: () => GET43,
-  POST: () => POST59,
+var route_exports92 = {};
+__export(route_exports92, {
+  GET: () => GET44,
+  POST: () => POST65,
   dynamic: () => dynamic56,
-  runtime: () => runtime88
+  runtime: () => runtime95
 });
 init_rpc();
-var runtime88 = "nodejs";
+var runtime95 = "nodejs";
 var dynamic56 = "force-dynamic";
 function withEventLink(row) {
   return {
@@ -50759,7 +51353,7 @@ function failure3(error62, context) {
   }
   return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
 }
-async function GET43(request) {
+async function GET44(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const url2 = new URL(request.url);
@@ -50798,7 +51392,7 @@ async function GET43(request) {
     return failure3(error62, "budget:requests:list");
   }
 }
-async function POST59(request) {
+async function POST65(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -50861,14 +51455,14 @@ async function POST59(request) {
 }
 
 // src/pages/api/budget/requests/[id]/route.ts
-var route_exports86 = {};
-__export(route_exports86, {
+var route_exports93 = {};
+__export(route_exports93, {
   DELETE: () => DELETE13,
   dynamic: () => dynamic57,
-  runtime: () => runtime89
+  runtime: () => runtime96
 });
 init_rpc();
-var runtime89 = "nodejs";
+var runtime96 = "nodejs";
 var dynamic57 = "force-dynamic";
 async function DELETE13(_request2, ctx) {
   const token = await readSessionToken();
@@ -50888,16 +51482,16 @@ async function DELETE13(_request2, ctx) {
 }
 
 // src/pages/api/budget/requests/[id]/decide/route.ts
-var route_exports87 = {};
-__export(route_exports87, {
-  POST: () => POST60,
+var route_exports94 = {};
+__export(route_exports94, {
+  POST: () => POST66,
   dynamic: () => dynamic58,
-  runtime: () => runtime90
+  runtime: () => runtime97
 });
 init_rpc();
-var runtime90 = "nodejs";
+var runtime97 = "nodejs";
 var dynamic58 = "force-dynamic";
-async function POST60(request, ctx) {
+async function POST66(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -50942,18 +51536,18 @@ async function POST60(request, ctx) {
 }
 
 // src/pages/api/budget/funds/route.ts
-var route_exports88 = {};
-__export(route_exports88, {
+var route_exports95 = {};
+__export(route_exports95, {
   DELETE: () => DELETE14,
-  GET: () => GET44,
-  POST: () => POST61,
+  GET: () => GET45,
+  POST: () => POST67,
   dynamic: () => dynamic59,
-  runtime: () => runtime91
+  runtime: () => runtime98
 });
 init_rpc();
-var runtime91 = "nodejs";
+var runtime98 = "nodejs";
 var dynamic59 = "force-dynamic";
-async function GET44(request) {
+async function GET45(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const periodId = new URL(request.url).searchParams.get("periodId");
@@ -50988,7 +51582,7 @@ async function GET44(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST61(request) {
+async function POST67(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -51041,18 +51635,18 @@ async function DELETE14(request) {
 }
 
 // src/pages/api/budget/deposits/route.ts
-var route_exports89 = {};
-__export(route_exports89, {
+var route_exports96 = {};
+__export(route_exports96, {
   DELETE: () => DELETE15,
-  GET: () => GET45,
-  POST: () => POST62,
+  GET: () => GET46,
+  POST: () => POST68,
   dynamic: () => dynamic60,
-  runtime: () => runtime92
+  runtime: () => runtime99
 });
 init_rpc();
-var runtime92 = "nodejs";
+var runtime99 = "nodejs";
 var dynamic60 = "force-dynamic";
-async function GET45(request) {
+async function GET46(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const periodId = new URL(request.url).searchParams.get("periodId");
@@ -51097,7 +51691,7 @@ async function DELETE15(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST62(request) {
+async function POST68(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -51128,18 +51722,18 @@ async function POST62(request) {
 }
 
 // src/pages/api/budget/deposits/[id]/files/route.ts
-var route_exports90 = {};
-__export(route_exports90, {
+var route_exports97 = {};
+__export(route_exports97, {
   DELETE: () => DELETE16,
-  POST: () => POST63,
+  POST: () => POST69,
   dynamic: () => dynamic61,
-  runtime: () => runtime93
+  runtime: () => runtime100
 });
 init_rpc();
-var runtime93 = "nodejs";
+var runtime100 = "nodejs";
 var dynamic61 = "force-dynamic";
 var MAX_BYTES = 26214400;
-async function POST63(request, ctx) {
+async function POST69(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51189,14 +51783,14 @@ async function DELETE16(request, ctx) {
 }
 
 // src/pages/api/budget/deposits/[id]/route.ts
-var route_exports91 = {};
-__export(route_exports91, {
+var route_exports98 = {};
+__export(route_exports98, {
   DELETE: () => DELETE17,
   dynamic: () => dynamic62,
-  runtime: () => runtime94
+  runtime: () => runtime101
 });
 init_rpc();
-var runtime94 = "nodejs";
+var runtime101 = "nodejs";
 var dynamic62 = "force-dynamic";
 async function DELETE17(request, ctx) {
   const token = await readSessionToken();
@@ -51230,17 +51824,17 @@ async function DELETE17(request, ctx) {
 }
 
 // src/pages/api/budget/liquidations/route.ts
-var route_exports92 = {};
-__export(route_exports92, {
-  GET: () => GET46,
-  POST: () => POST64,
+var route_exports99 = {};
+__export(route_exports99, {
+  GET: () => GET47,
+  POST: () => POST70,
   dynamic: () => dynamic63,
-  runtime: () => runtime95
+  runtime: () => runtime102
 });
 init_rpc();
-var runtime95 = "nodejs";
+var runtime102 = "nodejs";
 var dynamic63 = "force-dynamic";
-async function GET46(request) {
+async function GET47(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const periodId = new URL(request.url).searchParams.get("periodId");
@@ -51261,7 +51855,7 @@ async function GET46(request) {
     return NextResponse.json({ ok: false, message: messageFor("retry") }, { status: 503 });
   }
 }
-async function POST64(request) {
+async function POST70(request) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   let body = {};
@@ -51301,14 +51895,14 @@ async function POST64(request) {
 }
 
 // src/pages/api/budget/liquidations/[id]/route.ts
-var route_exports93 = {};
-__export(route_exports93, {
+var route_exports100 = {};
+__export(route_exports100, {
   DELETE: () => DELETE18,
   dynamic: () => dynamic64,
-  runtime: () => runtime96
+  runtime: () => runtime103
 });
 init_rpc();
-var runtime96 = "nodejs";
+var runtime103 = "nodejs";
 var dynamic64 = "force-dynamic";
 async function DELETE18(request, ctx) {
   const token = await readSessionToken();
@@ -51342,16 +51936,16 @@ async function DELETE18(request, ctx) {
 }
 
 // src/pages/api/budget/liquidations/[id]/submit/route.ts
-var route_exports94 = {};
-__export(route_exports94, {
-  POST: () => POST65,
+var route_exports101 = {};
+__export(route_exports101, {
+  POST: () => POST71,
   dynamic: () => dynamic65,
-  runtime: () => runtime97
+  runtime: () => runtime104
 });
 init_rpc();
-var runtime97 = "nodejs";
+var runtime104 = "nodejs";
 var dynamic65 = "force-dynamic";
-async function POST65(request, ctx) {
+async function POST71(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51385,16 +51979,16 @@ async function POST65(request, ctx) {
 }
 
 // src/pages/api/budget/liquidations/[id]/decide/route.ts
-var route_exports95 = {};
-__export(route_exports95, {
-  POST: () => POST66,
+var route_exports102 = {};
+__export(route_exports102, {
+  POST: () => POST72,
   dynamic: () => dynamic66,
-  runtime: () => runtime98
+  runtime: () => runtime105
 });
 init_rpc();
-var runtime98 = "nodejs";
+var runtime105 = "nodejs";
 var dynamic66 = "force-dynamic";
-async function POST66(request, ctx) {
+async function POST72(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51428,18 +52022,18 @@ async function POST66(request, ctx) {
 }
 
 // src/pages/api/budget/liquidations/[id]/files/route.ts
-var route_exports96 = {};
-__export(route_exports96, {
+var route_exports103 = {};
+__export(route_exports103, {
   DELETE: () => DELETE19,
-  POST: () => POST67,
+  POST: () => POST73,
   dynamic: () => dynamic67,
-  runtime: () => runtime99
+  runtime: () => runtime106
 });
 init_rpc();
-var runtime99 = "nodejs";
+var runtime106 = "nodejs";
 var dynamic67 = "force-dynamic";
 var MAX_BYTES2 = 26214400;
-async function POST67(request, ctx) {
+async function POST73(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51489,17 +52083,17 @@ async function DELETE19(request, ctx) {
 }
 
 // src/pages/api/budget/liquidations/[id]/items/route.ts
-var route_exports97 = {};
-__export(route_exports97, {
-  POST: () => POST68,
+var route_exports104 = {};
+__export(route_exports104, {
+  POST: () => POST74,
   dynamic: () => dynamic68,
-  runtime: () => runtime100
+  runtime: () => runtime107
 });
 init_rpc();
-var runtime100 = "nodejs";
+var runtime107 = "nodejs";
 var dynamic68 = "force-dynamic";
 var MAX_ITEMS = 100;
-async function POST68(request, ctx) {
+async function POST74(request, ctx) {
   const token = await readSessionToken();
   if (!token) return NextResponse.json({ ok: false, message: "Sign in to continue." }, { status: 401 });
   const { id } = await ctx.params;
@@ -51544,102 +52138,109 @@ async function POST68(request, ctx) {
 // server/routes.generated.ts
 var routeModules = [
   { path: "/activate", module: route_exports },
-  { path: "/api/structures/:id/remove", module: route_exports2 },
-  { path: "/api/auth/forgot-password", module: route_exports3 },
-  { path: "/api/auth/login", module: route_exports4 },
-  { path: "/api/auth/logout", module: route_exports5 },
-  { path: "/api/auth/me", module: route_exports6 },
-  { path: "/api/auth/register", module: route_exports7 },
-  { path: "/api/auth/resend-owner-code", module: route_exports8 },
-  { path: "/api/auth/reset-password", module: route_exports9 },
-  { path: "/api/cron/tick", module: route_exports10 },
-  { path: "/api/events", module: route_exports69 },
-  { path: "/api/events/:id", module: route_exports70 },
-  { path: "/api/events/:id/decision", module: route_exports71 },
-  { path: "/api/events/:id/cancel", module: route_exports72 },
-  { path: "/api/events/:id/budget", module: route_exports73 },
-  { path: "/api/overview", module: route_exports74 },
-  { path: "/api/audit", module: route_exports75 },
-  { path: "/api/compliance", module: route_exports76 },
-  { path: "/api/compliance/:councilId/remind", module: route_exports77 },
-  { path: "/api/alerts", module: route_exports78 },
-  { path: "/api/alerts/settings", module: route_exports79 },
-  { path: "/api/budget/allocations", module: route_exports80 },
-  { path: "/api/budget/expenses", module: route_exports81 },
-  { path: "/api/budget/overview", module: route_exports82 },
-  { path: "/api/budget/periods", module: route_exports83 },
-  { path: "/api/budget/periods/:id", module: route_exports84 },
-  { path: "/api/budget/requests", module: route_exports85 },
-  { path: "/api/budget/requests/:id/decide", module: route_exports87 },
-  { path: "/api/budget/requests/:id", module: route_exports86 },
-  { path: "/api/budget/funds", module: route_exports88 },
-  { path: "/api/budget/deposits", module: route_exports89 },
-  { path: "/api/budget/deposits/:id", module: route_exports91 },
-  { path: "/api/budget/deposits/:id/files", module: route_exports90 },
-  { path: "/api/budget/liquidations", module: route_exports92 },
-  { path: "/api/budget/liquidations/:id/submit", module: route_exports94 },
-  { path: "/api/budget/liquidations/:id/decide", module: route_exports95 },
-  { path: "/api/budget/liquidations/:id/files", module: route_exports96 },
-  { path: "/api/budget/liquidations/:id/items", module: route_exports97 },
-  { path: "/api/budget/liquidations/:id", module: route_exports93 },
-  { path: "/api/invites/accept", module: route_exports11 },
-  { path: "/api/invites/cancel", module: route_exports12 },
-  { path: "/api/invites/probe", module: route_exports13 },
-  { path: "/api/invites/resend", module: route_exports14 },
-  { path: "/api/invites/resend-code", module: route_exports15 },
-  { path: "/api/invites", module: route_exports16 },
-  { path: "/api/invites/verify-otp", module: route_exports17 },
-  { path: "/api/locations", module: route_exports18 },
-  { path: "/api/notifications/clear", module: route_exports19 },
-  { path: "/api/notifications/:id/delete", module: route_exports20 },
-  { path: "/api/notifications/:id/read", module: route_exports21 },
-  { path: "/api/notifications/read-all", module: route_exports22 },
-  { path: "/api/ai/chat", module: route_exports23 },
-  { path: "/api/tour/progress", module: route_exports24 },
-  { path: "/api/notifications", module: route_exports25 },
-  { path: "/api/notifications/unread", module: route_exports26 },
-  { path: "/api/profile", module: route_exports27 },
-  { path: "/api/profile/avatar", module: route_exports28 },
-  { path: "/api/profile/appearance", module: route_exports29 },
-  { path: "/api/profile/picture", module: route_exports30 },
-  { path: "/api/profile/password/request", module: route_exports31 },
-  { path: "/api/organization", module: route_exports32 },
-  { path: "/api/portal/palette", module: route_exports33 },
-  { path: "/api/portal/session", module: route_exports34 },
-  { path: "/api/reports/executive", module: route_exports35 },
-  { path: "/api/tasks/:id/close", module: route_exports36 },
-  { path: "/api/tasks/:id/comments", module: route_exports37 },
-  { path: "/api/tasks/:id/decide", module: route_exports38 },
-  { path: "/api/tasks/:id/decision", module: route_exports39 },
-  { path: "/api/tasks/:id/discard", module: route_exports40 },
-  { path: "/api/tasks/:id/files", module: route_exports41 },
-  { path: "/api/tasks/:id/post-files", module: route_exports42 },
-  { path: "/api/tasks/:id/publish", module: route_exports43 },
-  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports44 },
-  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports45 },
-  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports46 },
-  { path: "/api/tasks/:id", module: route_exports47 },
-  { path: "/api/tasks/:id/stage", module: route_exports48 },
-  { path: "/api/tasks/:id/submit", module: route_exports49 },
-  { path: "/api/tasks/:id/withdraw", module: route_exports50 },
-  { path: "/api/tasks", module: route_exports51 },
-  { path: "/api/surveys", module: route_exports52 },
-  { path: "/api/surveys/:id", module: route_exports53 },
-  { path: "/api/surveys/:id/questions", module: route_exports54 },
-  { path: "/api/surveys/:id/questions/:qid", module: route_exports55 },
-  { path: "/api/surveys/:id/status", module: route_exports56 },
-  { path: "/api/surveys/:id/results", module: route_exports57 },
-  { path: "/api/surveys/:id/export", module: route_exports58 },
-  { path: "/api/surveys/:id/viewers", module: route_exports59 },
-  { path: "/api/public/surveys/:id", module: route_exports60 },
-  { path: "/api/survey-requests", module: route_exports61 },
-  { path: "/api/survey-requests/:id", module: route_exports62 },
-  { path: "/api/survey-requests/:id/files", module: route_exports63 },
-  { path: "/api/survey-requests/:id/stage", module: route_exports64 },
-  { path: "/api/survey-requests/:id/decision", module: route_exports65 },
-  { path: "/api/survey-requests/:id/link", module: route_exports66 },
-  { path: "/api/units", module: route_exports67 },
-  { path: "/api/uploads", module: route_exports68 },
+  { path: "/api/account/managed", module: route_exports5 },
+  { path: "/api/account/actions/request", module: route_exports4 },
+  { path: "/api/account/actions/confirm", module: route_exports2 },
+  { path: "/api/account/actions/reactivate", module: route_exports3 },
+  { path: "/api/account/self-delete", module: route_exports7 },
+  { path: "/api/account/self-delete/undo", module: route_exports8 },
+  { path: "/api/account/reactivate", module: route_exports6 },
+  { path: "/api/structures/:id/remove", module: route_exports9 },
+  { path: "/api/auth/forgot-password", module: route_exports10 },
+  { path: "/api/auth/login", module: route_exports11 },
+  { path: "/api/auth/logout", module: route_exports12 },
+  { path: "/api/auth/me", module: route_exports13 },
+  { path: "/api/auth/register", module: route_exports14 },
+  { path: "/api/auth/resend-owner-code", module: route_exports15 },
+  { path: "/api/auth/reset-password", module: route_exports16 },
+  { path: "/api/cron/tick", module: route_exports17 },
+  { path: "/api/events", module: route_exports76 },
+  { path: "/api/events/:id", module: route_exports77 },
+  { path: "/api/events/:id/decision", module: route_exports78 },
+  { path: "/api/events/:id/cancel", module: route_exports79 },
+  { path: "/api/events/:id/budget", module: route_exports80 },
+  { path: "/api/overview", module: route_exports81 },
+  { path: "/api/audit", module: route_exports82 },
+  { path: "/api/compliance", module: route_exports83 },
+  { path: "/api/compliance/:councilId/remind", module: route_exports84 },
+  { path: "/api/alerts", module: route_exports85 },
+  { path: "/api/alerts/settings", module: route_exports86 },
+  { path: "/api/budget/allocations", module: route_exports87 },
+  { path: "/api/budget/expenses", module: route_exports88 },
+  { path: "/api/budget/overview", module: route_exports89 },
+  { path: "/api/budget/periods", module: route_exports90 },
+  { path: "/api/budget/periods/:id", module: route_exports91 },
+  { path: "/api/budget/requests", module: route_exports92 },
+  { path: "/api/budget/requests/:id/decide", module: route_exports94 },
+  { path: "/api/budget/requests/:id", module: route_exports93 },
+  { path: "/api/budget/funds", module: route_exports95 },
+  { path: "/api/budget/deposits", module: route_exports96 },
+  { path: "/api/budget/deposits/:id", module: route_exports98 },
+  { path: "/api/budget/deposits/:id/files", module: route_exports97 },
+  { path: "/api/budget/liquidations", module: route_exports99 },
+  { path: "/api/budget/liquidations/:id/submit", module: route_exports101 },
+  { path: "/api/budget/liquidations/:id/decide", module: route_exports102 },
+  { path: "/api/budget/liquidations/:id/files", module: route_exports103 },
+  { path: "/api/budget/liquidations/:id/items", module: route_exports104 },
+  { path: "/api/budget/liquidations/:id", module: route_exports100 },
+  { path: "/api/invites/accept", module: route_exports18 },
+  { path: "/api/invites/cancel", module: route_exports19 },
+  { path: "/api/invites/probe", module: route_exports20 },
+  { path: "/api/invites/resend", module: route_exports21 },
+  { path: "/api/invites/resend-code", module: route_exports22 },
+  { path: "/api/invites", module: route_exports23 },
+  { path: "/api/invites/verify-otp", module: route_exports24 },
+  { path: "/api/locations", module: route_exports25 },
+  { path: "/api/notifications/clear", module: route_exports26 },
+  { path: "/api/notifications/:id/delete", module: route_exports27 },
+  { path: "/api/notifications/:id/read", module: route_exports28 },
+  { path: "/api/notifications/read-all", module: route_exports29 },
+  { path: "/api/ai/chat", module: route_exports30 },
+  { path: "/api/tour/progress", module: route_exports31 },
+  { path: "/api/notifications", module: route_exports32 },
+  { path: "/api/notifications/unread", module: route_exports33 },
+  { path: "/api/profile", module: route_exports34 },
+  { path: "/api/profile/avatar", module: route_exports35 },
+  { path: "/api/profile/appearance", module: route_exports36 },
+  { path: "/api/profile/picture", module: route_exports37 },
+  { path: "/api/profile/password/request", module: route_exports38 },
+  { path: "/api/organization", module: route_exports39 },
+  { path: "/api/portal/palette", module: route_exports40 },
+  { path: "/api/portal/session", module: route_exports41 },
+  { path: "/api/reports/executive", module: route_exports42 },
+  { path: "/api/tasks/:id/close", module: route_exports43 },
+  { path: "/api/tasks/:id/comments", module: route_exports44 },
+  { path: "/api/tasks/:id/decide", module: route_exports45 },
+  { path: "/api/tasks/:id/decision", module: route_exports46 },
+  { path: "/api/tasks/:id/discard", module: route_exports47 },
+  { path: "/api/tasks/:id/files", module: route_exports48 },
+  { path: "/api/tasks/:id/post-files", module: route_exports49 },
+  { path: "/api/tasks/:id/publish", module: route_exports50 },
+  { path: "/api/tasks/:id/requirements/:reqId/answer", module: route_exports51 },
+  { path: "/api/tasks/:id/requirements/:reqId/file", module: route_exports52 },
+  { path: "/api/tasks/:id/requirements/:reqId/review", module: route_exports53 },
+  { path: "/api/tasks/:id", module: route_exports54 },
+  { path: "/api/tasks/:id/stage", module: route_exports55 },
+  { path: "/api/tasks/:id/submit", module: route_exports56 },
+  { path: "/api/tasks/:id/withdraw", module: route_exports57 },
+  { path: "/api/tasks", module: route_exports58 },
+  { path: "/api/surveys", module: route_exports59 },
+  { path: "/api/surveys/:id", module: route_exports60 },
+  { path: "/api/surveys/:id/questions", module: route_exports61 },
+  { path: "/api/surveys/:id/questions/:qid", module: route_exports62 },
+  { path: "/api/surveys/:id/status", module: route_exports63 },
+  { path: "/api/surveys/:id/results", module: route_exports64 },
+  { path: "/api/surveys/:id/export", module: route_exports65 },
+  { path: "/api/surveys/:id/viewers", module: route_exports66 },
+  { path: "/api/public/surveys/:id", module: route_exports67 },
+  { path: "/api/survey-requests", module: route_exports68 },
+  { path: "/api/survey-requests/:id", module: route_exports69 },
+  { path: "/api/survey-requests/:id/files", module: route_exports70 },
+  { path: "/api/survey-requests/:id/stage", module: route_exports71 },
+  { path: "/api/survey-requests/:id/decision", module: route_exports72 },
+  { path: "/api/survey-requests/:id/link", module: route_exports73 },
+  { path: "/api/units", module: route_exports74 },
+  { path: "/api/uploads", module: route_exports75 },
   { path: "/api/documents/upload", module: upload_exports },
   { path: "/api/documents/upload-chunk", module: upload_chunk_exports },
   { path: "/api/documents/preview", module: preview_exports },
@@ -51710,7 +52311,7 @@ async function handleApiRequest(request) {
     if (body !== void 0) init.body = body;
     const webRequest = new Request(url2.toString(), init);
     const context = { params: Promise.resolve(matched.params) };
-    const response = await runWithRequestContext({ cookieJar: jar, requestHeaders: headers }, () => handler(webRequest, context));
+    const response = await runWithRequestContext({ cookieJar: jar, requestHeaders: headers, origin: url2.origin }, () => handler(webRequest, context));
     return withSetCookies(response, jar);
   } catch (err) {
     console.error("[cf-api]", err);

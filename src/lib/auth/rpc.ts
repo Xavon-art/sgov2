@@ -1,3 +1,4 @@
+import { assertCentralRpcPermission } from "./central-scope";
 import { isSupabaseConfigured, getSupabase } from "@/lib/supabase";
 import type { RpcResult } from "@/types/domain";
 
@@ -208,6 +209,17 @@ export async function callRpc<T>(
   fn: string,
   args: Record<string, unknown>,
 ): Promise<T> {
+  try {
+    const db = await pool();
+    await assertCentralRpcPermission((sql, params) => db.query(sql, params), fn, args);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("permission_denied:")) {
+      throw new Error("You do not have permission to do that.");
+    }
+    // A guard failure from an unavailable DB falls through to the RPC path,
+    // where the underlying function still enforces authentication.
+  }
   try {
     if (databaseUrl() && !globalForRpc.__smartgovRpcDirectUnavailable) {
       return await callDirect<T>(fn, args);

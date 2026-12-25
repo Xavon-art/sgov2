@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -35,7 +35,7 @@ function Row({
           mono && "font-mono text-[0.8125rem]",
         )}
       >
-        <span className="text-right">{value || "—"}</span>
+        <span className="text-right">{value || "â€”"}</span>
         {editHref ? <EditLink href={editHref} label={label} /> : null}
       </dd>
     </div>
@@ -75,7 +75,7 @@ export default function ReviewPage() {
       step="review"
       tone="bare"
       title="Review your charter"
-      lede="Nothing has been submitted yet. Check every line — you can jump back to any step to change something."
+      lede="Nothing has been submitted yet. Check every line â€” you can jump back to any step to change something."
     >
       <article data-tour="review-charter" className="grain relative overflow-hidden rounded-2xl border border-line-strong/80 bg-paper/85 p-6 shadow-seal backdrop-blur-xl sm:p-9">
         <div aria-hidden className="hairline-grid absolute inset-0 opacity-40" />
@@ -96,7 +96,7 @@ export default function ReviewPage() {
               {inst.universityName}
             </p>
             <p className="mt-3 font-mono text-[0.75rem] tracking-[0.12em] text-brass-deep">
-              {charter ?? "SGV-———————"}
+              {charter ?? "SGV-â€”â€”â€”â€”â€”â€”â€”"}
             </p>
           </div>
         </header>
@@ -145,7 +145,7 @@ export default function ReviewPage() {
                 <Row label="Email" value={account.email} editHref={STEPS[2].path} />
                 <Row
                   label="Role"
-                  value={ROLE_LABELS[account.role as MemberRole] ?? "—"}
+                  value={ROLE_LABELS[account.role as MemberRole] ?? "â€”"}
                   editHref={STEPS[2].path}
                 />
               </dl>
@@ -195,7 +195,7 @@ export default function ReviewPage() {
               </p>
               <p className="mt-1.5 text-[0.75rem] leading-snug text-ink-soft">
                 Confirming creates the organization and your account, then emails
-                you a link to activate your USG account. Using it proves the
+                you a link to activate your account. Using it proves the
                 address is yours and opens your dashboard.
               </p>
             </div>
@@ -231,3 +231,4 @@ export default function ReviewPage() {
     </StepShell>
   );
 }
+
