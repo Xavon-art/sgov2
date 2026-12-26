@@ -117,7 +117,9 @@ export async function GET() {
     const tasks = tasksRes.ok ? tasksRes.tasks ?? [] : [];
     const chart = chartRes.ok ? chartRes.units ?? [] : [];
 
-    if (unitsRes.ok) {
+    // A freshly chartered organization has no budget period yet, so the
+    // period-scoped budget RPC answers not_found; render an empty scorecard.
+    if (unitsRes.ok || unitsRes.reason === "not_found") {
       const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
       const compliance = units.map((unit) =>
         buildRow({

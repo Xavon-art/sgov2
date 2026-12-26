@@ -192,7 +192,9 @@ export async function GET(request: Request) {
       .filter((event) => new Date(`${event.eventDate.slice(0, 10)}T00:00:00`) >= todayStart())
       .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
 
-    if (unitsRes.ok) {
+    // A freshly chartered organization has no budget period yet, so the
+    // period-scoped budget RPC answers not_found; render an empty report.
+    if (unitsRes.ok || unitsRes.reason === "not_found") {
       const budgetsRes = await callRpc<RpcResult & { budgets?: BudgetRequest[] }>(
         "list_budget_requests_filtered",
         {
@@ -204,11 +206,7 @@ export async function GET(request: Request) {
           p_status: null,
         },
       );
-      if (!budgetsRes.ok) {
-        return NextResponse.json({ ok: false, message: messageFor(budgetsRes.reason) }, { status: 400 });
-      }
-
-      const budgets = budgetsRes.budgets ?? [];
+      const budgets = budgetsRes.ok ? budgetsRes.budgets ?? [] : [];
       const units = (unitsRes.units ?? []).filter((unit) => unit.unitType !== "usg");
       const today = todayStart();
       const councils: CouncilRow[] = units.map((unit) => {
