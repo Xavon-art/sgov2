@@ -33,6 +33,10 @@ import * as api_notifications_id_readRoute from "@/pages/api/notifications/[id]/
 import * as api_notifications_read_allRoute from "@/pages/api/notifications/read-all/route";
 import * as api_ai_chatRoute from "@/pages/api/ai/chat/route";
 import * as api_tour_progressRoute from "@/pages/api/tour/progress/route";
+import * as api_inbox_overviewRoute from "@/pages/api/inbox/overview/route";
+import * as api_inbox_threads_threadKey_messagesRoute from "@/pages/api/inbox/threads/[threadKey]/messages/route";
+import * as api_inbox_messages_messageId_reactionsRoute from "@/pages/api/inbox/messages/[messageId]/reactions/route";
+import * as api_inbox_messages_messageId_unsentRoute from "@/pages/api/inbox/messages/[messageId]/unsent/route";
 import * as api_notificationsRoute from "@/pages/api/notifications/route";
 import * as api_notifications_unreadRoute from "@/pages/api/notifications/unread/route";
 import * as api_profileRoute from "@/pages/api/profile/route";
@@ -172,6 +176,10 @@ export const routeModules: Array<{ path: string; module: RouteModule }> = [
   { path: "/api/notifications/read-all", module: api_notifications_read_allRoute },
   { path: "/api/ai/chat", module: api_ai_chatRoute },
   { path: "/api/tour/progress", module: api_tour_progressRoute },
+  { path: "/api/inbox/overview", module: api_inbox_overviewRoute },
+  { path: "/api/inbox/threads/:threadKey/messages", module: api_inbox_threads_threadKey_messagesRoute },
+  { path: "/api/inbox/messages/:messageId/reactions", module: api_inbox_messages_messageId_reactionsRoute },
+  { path: "/api/inbox/messages/:messageId/unsent", module: api_inbox_messages_messageId_unsentRoute },
   { path: "/api/notifications", module: api_notificationsRoute },
   { path: "/api/notifications/unread", module: api_notifications_unreadRoute },
   { path: "/api/profile", module: api_profileRoute },
